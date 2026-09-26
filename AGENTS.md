@@ -162,8 +162,9 @@ python3 scripts/format_architecture_blocks.py --check
 - 行末 `←` 表注解
 - **`【】` 分类标记**（详见 [分层森林图详细规则](FOR-AGENTS/分层森林图详细规则.md) §5.7）
   - **【外部X】** 标非目录层（外部设施 / 事件源 / 库）
-  - **【枢纽】** ＝ **持可变状态、被大量单元共享依赖**的核心数据源：改动扩散到所有层级，须串行窗口 + 全仓验证
-  - **【协调者】** ＝ **向下依赖一层、决定同层如何组合**的节点：改动须重验全部下游
+  - **角色标记** ＝ `<作用范围>的【角色】`，只标两类：
+    - **<作用范围>的【枢纽】** ＝ **持可变状态、被大量单元共享依赖**的核心数据源（如 `graph_store.ts` = 前端修改图数据的）：改动扩散到所有层级，须串行窗口 + 全仓验证
+    - **<作用范围>的【协调者】** ＝ **决定「<作用范围>」内各单元如何组合**的节点（如 `mediator.ts` = 工具层的、`views/Graph.vue` = 前端的）：改动须重验全部下游
   - 其余未标注者即**独立单元**（修改时请着重关注本层与本层各上下一层的信息）
 
 > 编写规则（心智模型、节点三元组、数据流块、层级即缩进、其他符号、排版、待定事项）见 [分层森林图详细规则](FOR-AGENTS/分层森林图详细规则.md)；本节是阅读者向简略内容，不得与该细则冲突。
@@ -190,7 +191,7 @@ Asterism
         ≝  承载视图单元与页面装配的装配层
         =   frontend/src/components/ + frontend/src/views/
             ├── components/      ≝ 视觉单元
-            └── views/Graph.vue  ≝ 装配层，并且是【协调者】
+            └── views/Graph.vue  ≝ 装配层，并且是前端的【协调者】
         s.t. 装配层渲染 GraphView ⇒ 经 renderer.syncFromGraphData
 
     用户交互【外部事件源】  ← 非目录层
@@ -226,7 +227,7 @@ Asterism
         ≝  负责操作、认知、布局与默认工具的管理与定义、把语义事件路由到活跃工具、工具自包含地完成选择/预览/确认的工具层
         ⊃  frontend/src/feature-tools/
             ├── types.ts         ≝ 工具系统类型契约接口
-            ├── mediator.ts      ≝ 工具生命周期管理的唯一入口，采用中介者模式，并且是【协调者】
+            ├── mediator.ts      ≝ 工具生命周期管理的唯一入口，采用中介者模式，并且是工具层的【协调者】
             │                    = { register, activate, deactivate, onCanvasClick, onNodeClick, onEdgeClick, onRightClick }
             │                    s.t. 同一时刻一个活跃工具 ∧ (deactivate ⇒ 恢复 default 工具) ∧ ¬存在"无工具"状态
             ├── default_tool.ts  ≝ 默认工具：点节点/边 → 浮空窗 → 确认后写入
@@ -245,7 +246,7 @@ Asterism
     Runtime 状态与图业务层
         ≝  持有 GraphData 状态、作为其唯一事实源与唯一写入口、编排引擎操作、封装业务用例、实现持久化的状态层
         ⊂  frontend/src/graph/ + frontend/src/ui/
-            ├── graph_store.ts              ≝ GraphData 的唯一事实源与所有修改的唯一合法入口，并且是【枢纽】
+            ├── graph_store.ts              ≝ GraphData 的唯一事实源与所有修改的唯一合法入口，并且是前端修改图数据的【枢纽】
             │                               = { loadGraphToView, commitBatchToGraphs, undo, redo }
             │                               s.t. (store 公开合法入口 ⟺ loadGraphToView ∨ commitBatchToGraphs ∨ undo ∨ redo)
             │                               s.t. ¬(Draft ∈ store) ∧ ¬(Cytoscape ∈ store)
