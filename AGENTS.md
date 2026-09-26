@@ -160,17 +160,22 @@ python3 scripts/format_architecture_blocks.py --check
   - 同一层再次出现（反馈 / 逆层序）时重锚
   - 也作为**列级来源/流向锚点**写在某列 `↓` 正上/下方
 - 行末 `←` 表注解
+- **`【】` 分类标记**（详见 [分层森林图详细规则](FOR-AGENTS/分层森林图详细规则.md) §5.7）
+  - **【外部X】** 标非目录层（外部设施 / 事件源 / 库）
+  - **【枢纽】** ＝ **持可变状态、被大量单元共享依赖**的核心数据源：改动扩散到所有层级，须串行窗口 + 全仓验证
+  - **【协调者】** ＝ **向下依赖一层、决定同层如何组合**的节点：改动须重验全部下游
+  - 其余未标注者即**独立单元**（修改时请着重关注本层与本层各上下一层的信息）
 
 > 编写规则（心智模型、节点三元组、数据流块、层级即缩进、其他符号、排版、待定事项）见 [分层森林图详细规则](FOR-AGENTS/分层森林图详细规则.md)；本节是阅读者向简略内容，不得与该细则冲突。
 
 ```text
 Asterism
-    ≝ 以"当前学习状态"为核心对象，以图论图为载体的可视化系统
+    ≝ 以"当前学习状态"为核心对象、以图论图为载体可视化学习状态的系统
     s.t. GraphData 唯一事实源 ∧ Cytoscape 仅 Renderer ∧ ¬内部代码标识符别名的使用
     s.t. ¬watch(deep:true)  ← GraphData 变更走引用替换，浅层 watch 足够；deep 有未知非预期行为；替代：去掉 deep 或窄化到叶子属性
 
     共享组合式函数
-        ≝  跨模块复用的 Vue 组合式函数  ← 设计意图见文末附
+        ≝  跨模块复用的 Vue 组合式函数的工具库  ← 设计意图见文末附
         =   frontend/src/composables/
             ├── useFloatingWindow.ts     ≝ 浮空窗单例
             ├── useCanvasFocus.ts        ≝ 画布视口定位请求单例
@@ -179,17 +184,17 @@ Asterism
             └── useAutoFade.ts           ≝ 依指针位置的通用自动淡化工厂
 
     浏览器本地存储（localStorage）【外部存储】  ← 外部设施，非目录层
-        ≝ 浏览器提供的同步键值存储，GraphData 与视图标记（`lastActiveRootId`）的唯一落点
+        ≝ 存取 GraphData 与视图标记（`lastActiveRootId`）的存储
 
     组件与装配层
-        ≝  承载视图单元与页面装配
+        ≝  承载视图单元与页面装配的装配层
         =   frontend/src/components/ + frontend/src/views/
             ├── components/      ≝ 视觉单元
-            └── views/Graph.vue  ≝ 装配层
+            └── views/Graph.vue  ≝ 装配层，并且是【协调者】
         s.t. 装配层渲染 GraphView ⇒ 经 renderer.syncFromGraphData
 
     用户交互【外部事件源】  ← 非目录层
-        ≝ 用户经过浏览器 DOM 产生的原生输入事件源
+        ≝ 产生用户经浏览器 DOM 的原生输入事件的事件源
     
     ↓
     Native DOM events: user click / double-click / hover / right-click
@@ -198,7 +203,7 @@ Asterism
     ↓
 
     Cytoscape 渲染与交互层
-        ≝  持有 Cytoscape 实例；渲染到画布并把 Cy 原始事件翻译为语义事件；对外暴露光标追踪/高亮/预览渲染 API
+        ≝  持有 Cytoscape 实例、渲染到画布并把 Cy 原始事件翻译为语义事件、对外暴露光标追踪/高亮/预览渲染 API 的渲染层
         =   frontend/src/cytoscape/
             ├── useRenderer.ts        ≝ 渲染运行时 Cy 单例唯一持有者
             │                         s.t. 渲染 GraphData ⇒ 经 syncFromGraphData 唯一入口
@@ -218,10 +223,10 @@ Asterism
     ↓ callbacks forward into mediator
 
     工具交互逻辑层
-        ≝  负责操作、认知、 布局与默认工具的管理与定义；把语义事件路由到活跃工具；工具自包含地完成选择/预览/确认
+        ≝  负责操作、认知、布局与默认工具的管理与定义、把语义事件路由到活跃工具、工具自包含地完成选择/预览/确认的工具层
         ⊃  frontend/src/feature-tools/
             ├── types.ts         ≝ 工具系统类型契约接口
-            ├── mediator.ts      ≝ 工具生命周期管理的唯一入口，采用中介者模式
+            ├── mediator.ts      ≝ 工具生命周期管理的唯一入口，采用中介者模式，并且是【协调者】
             │                    = { register, activate, deactivate, onCanvasClick, onNodeClick, onEdgeClick, onRightClick }
             │                    s.t. 同一时刻一个活跃工具 ∧ (deactivate ⇒ 恢复 default 工具) ∧ ¬存在"无工具"状态
             ├── default_tool.ts  ≝ 默认工具：点节点/边 → 浮空窗 → 确认后写入
@@ -238,9 +243,9 @@ Asterism
     ↓ single-graph `commitToCurrentGraph` / cross-graph `commitBatches`    ↓ `goToGraph` / `default_tool` double-click    ↓ `useGraphOperation.undo` / `redo`
 
     Runtime 状态与图业务层
-        ≝  持有 GraphData 状态，是其唯一事实源与唯一写入口；编排引擎操作、封装业务用例、并实现持久化
+        ≝  持有 GraphData 状态、作为其唯一事实源与唯一写入口、编排引擎操作、封装业务用例、实现持久化的状态层
         ⊂  frontend/src/graph/ + frontend/src/ui/
-            ├── graph_store.ts              ≝ GraphData 唯一事实源 + 所有修改的唯一合法入口
+            ├── graph_store.ts              ≝ GraphData 的唯一事实源与所有修改的唯一合法入口，并且是【枢纽】
             │                               = { loadGraphToView, commitBatchToGraphs, undo, redo }
             │                               s.t. (store 公开合法入口 ⟺ loadGraphToView ∨ commitBatchToGraphs ∨ undo ∨ redo)
             │                               s.t. ¬(Draft ∈ store) ∧ ¬(Cytoscape ∈ store)
@@ -257,7 +262,7 @@ Asterism
     ↓ `apply_batches`    ↓ `compose`
     
     GraphEngine
-        ≝  纯函数式编写的唯一图数据定义与转换入口
+        ≝  定义与转换图数据的纯函数式唯一入口
         =   packages/graph-engine/src/
             ├── types/           ≝ 类型定义
             ├── compose/         ≝ 有实际语义与用户价值的一次编排操作
@@ -294,7 +299,7 @@ Asterism
     ↓
 
     Cytoscape Renderer【外部渲染器】  ← 外部库，非目录层
-        ≝ 外部渲染库：消费 CyElements 并把图绘制到画布
+        ≝ 消费 CyElements 并把图绘制到画布的渲染器
 ```
 
 > 契约：本文件各层 `s.t.` 行与代码头「调用契约」。层间依赖**单向向下**：上层可 import 下层，反向禁止；`Runtime` 不得 import 上层，`cytoscape` 不得写 `graph_store`，`graph-engine` 不得 import `frontend`。
