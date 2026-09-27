@@ -176,7 +176,7 @@ Asterism
     s.t. ¬watch(deep:true)  ← GraphData 变更走引用替换，浅层 watch 足够；deep 有未知非预期行为；替代：去掉 deep 或窄化到叶子属性
 
     共享组合式函数
-        ≝  跨模块复用的 Vue 组合式函数的工具库  ← 设计意图见文末附
+        ≝  收纳跨模块复用的 Vue 组合式逻辑、供各层横切共享的工具库  ← 设计意图见文末附
         =   frontend/src/composables/
             ├── useFloatingWindow.ts     ≝ 浮空窗单例
             ├── useCanvasFocus.ts        ≝ 画布视口定位请求单例
@@ -185,13 +185,13 @@ Asterism
             └── useAutoFade.ts           ≝ 依指针位置的通用自动淡化工厂
 
     浏览器本地存储（localStorage）【外部存储】  ← 外部设施，非目录层
-        ≝ 存取 GraphData 与视图标记（`lastActiveRootId`）的存储
+        ≝ 存取 GraphData 与视图状态的存储
 
     组件与装配层
         ≝  承载视图单元与页面装配的装配层
         =   frontend/src/components/ + frontend/src/views/
             ├── components/      ≝ 视觉单元
-            └── views/Graph.vue  ≝ 装配层，并且是前端的【协调者】
+            └── views/Graph.vue  ≝ 承载页面装配的视图组件，并且是前端的【协调者】
         s.t. 装配层渲染 GraphView ⇒ 经 renderer.syncFromGraphData
 
     用户交互【外部事件源】  ← 非目录层
@@ -206,14 +206,14 @@ Asterism
     Cytoscape 渲染与交互层
         ≝  持有 Cytoscape 实例、渲染到画布并把 Cy 原始事件翻译为语义事件、对外暴露光标追踪/高亮/预览渲染 API 的渲染层
         =   frontend/src/cytoscape/
-            ├── useRenderer.ts        ≝ 渲染运行时 Cy 单例唯一持有者
+            ├── useRenderer.ts        ≝ 渲染运行时 Cy 单例唯一持有者，并且是渲染运行时状态的【枢纽】
             │                         s.t. 渲染 GraphData ⇒ 经 syncFromGraphData 唯一入口
             ├── cy_element_mapper.ts  ≝ GraphData → CyElements 的映射
-            ├── mapper-utils/         ≝ 私有 Cy 样式转换器：折叠过滤、视觉样式映射、高亮
+            ├── mapper-utils/         ≝ 私有 Cy 样式转换器  ← 含：折叠过滤、视觉样式映射、高亮
             ├── cy_style.ts           ≝ Cy 视觉样式配置
-            ├── cy_interaction.ts     ≝ Cy 原始事件 → 语义事件
+            ├── cy_interaction.ts     ≝ 把 Cy 原始事件翻译为语义事件回调的事件翻译器
             │                         s.t. ¬直接写图
-            ├── cy_popper.ts          ≝ 浮空窗元素的锚定
+            ├── cy_popper.ts          ≝ 把浮空窗元素锚定到 Cy 图元素上的定位适配器
             └── cy_canvas.d.ts        ≝ Cy 扩展类型声明
         s.t. ¬持有 GraphData 引用 ∧ ¬修改 GraphData
 
@@ -227,12 +227,12 @@ Asterism
         ≝  负责操作、认知、布局与默认工具的管理与定义、把语义事件路由到活跃工具、工具自包含地完成选择/预览/确认的工具层
         ⊃  frontend/src/feature-tools/
             ├── types.ts         ≝ 工具系统类型契约接口
-            ├── mediator.ts      ≝ 工具生命周期管理的唯一入口，采用中介者模式，并且是工具层的【协调者】
+            ├── mediator.ts      ≝ 工具生命周期管理的中介者，并且是工具层的【协调者】
             │                    = { register, activate, deactivate, onCanvasClick, onNodeClick, onEdgeClick, onRightClick }
             │                    s.t. 同一时刻一个活跃工具 ∧ (deactivate ⇒ 恢复 default 工具) ∧ ¬存在"无工具"状态
-            ├── default_tool.ts  ≝ 默认工具：点节点/边 → 浮空窗 → 确认后写入
+            ├── default_tool.ts  ≝ 无其他工具激活时承接画布点击的默认工具  ← 交互流程：点节点/边 → 浮空窗 → 确认后写入
             ├── toolbar/         ≝ 常驻（操作）工具栏的按钮配置与各工具处理器
-            ├── cognition/       ≝ 认知工具 handler  ← 设计意图见文末附
+            ├── cognition/       ≝ 认知工具的处理器  ← 设计意图见文末附
             │                    ⊃ {deconstruct}
             └── preview/         ≝ 预览模拟管道
                                  s.t. ¬写持久化 GraphData
@@ -246,14 +246,17 @@ Asterism
     Runtime 状态与图业务层
         ≝  持有 GraphData 状态、作为其唯一事实源与唯一写入口、编排引擎操作、封装业务用例、实现持久化的状态层
         ⊂  frontend/src/graph/ + frontend/src/ui/
-            ├── graph_store.ts              ≝ GraphData 的唯一事实源与所有修改的唯一合法入口，并且是前端修改图数据的【枢纽】
-            │                               = { loadGraphToView, commitBatchToGraphs, undo, redo }
-            │                               s.t. (store 公开合法入口 ⟺ loadGraphToView ∨ commitBatchToGraphs ∨ undo ∨ redo)
-            │                               s.t. ¬(Draft ∈ store) ∧ ¬(Cytoscape ∈ store)
-            ├── use-case/                   ≝ 图数据业务用例  ← 设计意图见文末附
-            ├── utils/                      ≝ graph/ 域下无状态私有纯函数
-            ├── graph_registry.ts           ≝ 多图注册表
-            └── ui/operation_controller.ts  ≝ 认知与布局操作编排  ← 历史遗留，待迁 feature-tools/
+            ├── graph_store.ts                 ≝ GraphData 的唯一事实源与所有修改的唯一合法入口，并且是前端修改图数据的【枢纽】
+            │                                  = { loadGraphToView, commitBatchToGraphs, undo, redo }
+            │                                  s.t. (store 公开合法入口 ⟺ loadGraphToView ∨ commitBatchToGraphs ∨ undo ∨ redo)
+            │                                  s.t. ¬(Draft ∈ store) ∧ ¬(Cytoscape ∈ store)
+            ├── use-case/useGraphOperation.ts  ≝ 承接工具层写入、把操作批次提交给 store 的图操作用例  ← 本层设计意图见文末附
+            ├── use-case/useNavigation.ts      ≝ 负责根图谱树的创建、重命名、删除与切图的导航用例，并且是图数据修改与持久化的【协调者】
+            ├── use-case/useLifecycle.ts       ≝ 负责启动装配与上次视图恢复的生命周期用例
+            ├── use-case/export_graphs.ts      ≝ 按根图树组装导出信封的导出用例
+            ├── utils/                         ≝ graph/ 域下无状态的私有辅助
+            ├── graph_registry.ts              ≝ 多图注册表
+            └── ui/operation_controller.ts     ≝ 认知与布局操作的编排控制器  ← 历史遗留，待迁 feature-tools/
         s.t. 内部单向依赖：业务 → 用例 → store
         ← frontend/src/persistence/ 本图暂未收录（待补）
         
@@ -263,15 +266,15 @@ Asterism
     ↓ `apply_batches`    ↓ `compose`
     
     GraphEngine
-        ≝  定义与转换图数据的纯函数式唯一入口
+        ≝  定义、转换 GraphData 的纯函数式引擎  ← 所有 GraphData 转换操作的唯一入口
         =   packages/graph-engine/src/
             ├── types/           ≝ 类型定义
-            ├── compose/         ≝ 有实际语义与用户价值的一次编排操作
+            ├── compose/         ≝ 承载"有实际语义与用户价值的一次编排操作"的编排函数集
             │                    s.t. 只产出 operations / batches ∧ ¬执行 ∧ 返回值由原子操作构成
-            ├── core/            ≝ 执行与事务
+            ├── core/            ≝ 执行原子操作、维护事务边界与日志回放的核心函数集
             │                    = {apply_batch、apply_batches、reversal、replay、derive、rules/、utils/}
             │                    s.t. 时间戳 = 调用方经 executedAt 传入 ∧ (replay 外 ¬new Date()) ∧ 对象级 createdAt/updatedAt = 操作携带值 ?? executedAt
-            ├── infrastructure/  ≝ 纯查询与计算几何
+            ├── infrastructure/  ≝ 纯查询与几何计算的算法集
             └── index.ts         ≝ 包的公开入口
         s.t. ¬副作用 ∧ ¬I/O ∧ ¬框架依赖 ∧ ¬持久化 ∧ ¬持有状态
     
