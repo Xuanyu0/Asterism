@@ -6,7 +6,7 @@ import type { EdgeId, GraphData, GraphId, GraphRegistry, NodeId } from '../../..
 
 import type { OperationBatch } from '../../../src/types/compose_types'
 
-import { deleteAbstractNode } from '../../../src/compose/cognitive/delete_abstract_node'
+import { deleteAbstractNode } from '../../../src/compose/delete/delete_abstract_node'
 import { applyBatches } from '../../../src/core/apply_batches'
 import { createNode, createEdge, assembleGraph } from '../../test_case_factory'
 

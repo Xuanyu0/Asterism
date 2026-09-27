@@ -1,16 +1,16 @@
 /**
- * 生命周期管理用例层：全量注册、上次视图恢复与兜底创建（模块级单例）。
+ * 生命周期管理用例层：全量注册、启动全量校验、上次视图恢复与兜底创建（模块级单例）。
  *
  * @remarks
  * 与 useNavigation / useGraphOperation 形态一致（懒创建 + 公开 interface）。
- * 消费方：Graph.vue 启动引导（registerAllGraphs → ensureWorkspaceRoot → loadGraphToView）。
+ * 消费方：Graph.vue 启动引导（registerAllGraphs → validateRegistryOnStartup → ensureWorkspaceRoot → loadGraphToView）。
  * 创建兜底根图走 store.commitBatchToGraphs 统一管道（add_graph 信号），
  * 不直接写持久化 / registerGraph——保证创建路径与用户操作路径一致。
  */
 
 import type { GraphId } from '@my-project/graph-engine'
 
-import { generateGraphId } from '@my-project/graph-engine'
+import { generateGraphId, validateRegistry } from '@my-project/graph-engine'
 
 import { useGraphStore } from '@/graph/graph_store'
 import { registerGraph } from '@/graph/graph_registry'
@@ -18,6 +18,7 @@ import { loadGraph, listGraphIds, loadLastActiveRootId, clearLastActiveRootId } 
 import {
     DATA_INTEGRITY_PREFIX,
     reportCorruptedGraph,
+    reportRegistryInvalid,
     reportStorageUnavailable,
 } from '@/graph/utils/data_integrity_reporter'
 import { createEmptyRootGraph } from '@/graph/utils/empty_root_graph'
@@ -35,6 +36,16 @@ export interface LifecycleAPI {
      * 只做注册，恢复上次视图由 {@link restoreLastActiveRootId} 负责。
      */
     registerAllGraphs(): void
+
+    /**
+     * 对全注册表跑一次引擎注册表体检（乐观模型 base case）。
+     *
+     * @remarks
+     * 启动时在 registerAllGraphs 之后、任何写入之前调用。合法 → baseValidationResult 置 null
+     * （正常路径静默）；违规 → baseValidationResult / lastValidationResult 同步为该结果并响亮报告，
+     * 此后 commitBatchToGraphs 守卫阻断一切写入（含 undo/redo），**不降级运行**。
+     */
+    validateRegistryOnStartup(): void
 
     /**
      * 恢复上次视图根图 ID。
@@ -104,6 +115,22 @@ function createLifecycle(): LifecycleAPI {
         }
     }
 
+    function validateRegistryOnStartup(): void {
+        const store = useGraphStore()
+        const result = validateRegistry(store.graphRegistry)
+
+        if (result.valid) {
+            // base case 成立：不产任何输出（正常路径静默）
+            store.baseValidationResult = null
+            return
+        }
+
+        // base case 不成立：置状态（守卫据此阻断写入）并响亮报告
+        store.baseValidationResult = result
+        store.lastValidationResult = result
+        reportRegistryInvalid(result)
+    }
+
     function restoreLastActiveRootId(): GraphId | null {
         const registry = useGraphStore().graphRegistry
         const lastRootId = loadLastActiveRootId()
@@ -144,6 +171,7 @@ function createLifecycle(): LifecycleAPI {
 
     return {
         registerAllGraphs,
+        validateRegistryOnStartup,
         restoreLastActiveRootId,
         ensureWorkspaceRoot,
     }

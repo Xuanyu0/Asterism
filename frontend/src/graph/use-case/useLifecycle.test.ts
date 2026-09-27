@@ -3,7 +3,8 @@
  *
  * 功能：
  *     生命周期用例层（useLifecycle）的单元测试。
- *     覆盖 registerAllGraphs 的全量注册（只注册）、restoreLastActiveRootId 的恢复与异常路径
+ *     覆盖 registerAllGraphs 的全量注册（只注册）、validateRegistryOnStartup 的 base case 校验、
+ *     restoreLastActiveRootId 的恢复与异常路径
  *     （kind 非 root / corrupted / missing / 无历史）、ensureWorkspaceRoot 的恢复复用与兜底创建。
  *
  * 规则：
@@ -15,12 +16,13 @@
  */
 
 import { useGraphStore, resetGraphStoreForTests } from '@/graph/graph_store'
+import { registerGraph } from '@/graph/graph_registry'
 import { commitGraphs, loadGraph, saveLastActiveRootId, loadLastActiveRootId } from '@/persistence'
 import * as medium from '@/persistence/medium/local_storage'
 import { createGoldenTestGraphV2 } from '@/dev/test_case_factory'
 import { useLifecycle } from './useLifecycle'
 
-import type { GraphId, NodeId } from '@my-project/graph-engine'
+import type { GraphData, GraphId, NodeId } from '@my-project/graph-engine'
 
 describe('useLifecycle', () => {
     beforeEach(() => {
@@ -176,5 +178,52 @@ describe('useLifecycle', () => {
 
         expect(rootId).toBe('graph-golden')
         expect(commitSpy).not.toHaveBeenCalled()
+    })
+
+    test('validateRegistryOnStartup：注册表合法 → baseValidationResult 为 null 且无 console 输出', () => {
+        const golden = createGoldenTestGraphV2()
+        commitGraphs({ upserts: [golden], deletes: [] })
+        const lifecycle = useLifecycle()
+        const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
+
+        lifecycle.registerAllGraphs()
+        lifecycle.validateRegistryOnStartup()
+
+        const store = useGraphStore()
+        expect(store.baseValidationResult).toBeNull()
+        expect(errorSpy).not.toHaveBeenCalled()
+    })
+
+    test('validateRegistryOnStartup：注册表含违规 → baseValidationResult / lastValidationResult 同步，响亮报告一次', () => {
+        const store = useGraphStore()
+        const broken: GraphData = {
+            id: 'graph-broken' as GraphId,
+            kind: 'subgraph',
+            title: '断链子图',
+            parentGraphId: 'graph-ghost' as GraphId,
+            ownerNodeId: 'node-x' as NodeId,
+            nodes: [],
+            edges: [],
+            cognitiveState: { foldedDependencies: [] },
+        }
+        registerGraph(store.graphRegistry, broken)
+        const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
+        const lifecycle = useLifecycle()
+
+        lifecycle.validateRegistryOnStartup()
+
+        const baseResult = store.baseValidationResult
+        expect(baseResult?.valid).toBe(false)
+        expect(baseResult?.issues.some((issue) => issue.code === 'GRAPH_ROOT_UNRESOLVABLE')).toBe(true)
+        // lastValidationResult 同步为同一结果
+        expect(store.lastValidationResult).toEqual(baseResult)
+        // 响亮报告一次：含违规数、错误码与补救指引
+        expect(errorSpy).toHaveBeenCalledTimes(1)
+        expect(errorSpy).toHaveBeenCalledWith(expect.stringContaining('[data-integrity]'))
+        expect(errorSpy).toHaveBeenCalledWith(expect.stringContaining('REGISTRY_INVALID'))
+        expect(errorSpy).toHaveBeenCalledWith(expect.stringContaining('GRAPH_ROOT_UNRESOLVABLE'))
+        expect(errorSpy).toHaveBeenCalledWith(expect.stringContaining('条违规'))
+        // 补救指引按「介质中立」措辞断言：不点名 localStorage（P2 起图数据落 IndexedDB，双介质并存）
+        expect(errorSpy).toHaveBeenCalledWith(expect.stringContaining('重新初始化'))
     })
 })

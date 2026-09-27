@@ -253,7 +253,9 @@ export {
     diverge,
     induce,
     internalize,
+    // delete
     deleteAbstractNode,
+    deleteGraphTree,
 } from './compose'
 export type {
     DraftPosition,
@@ -267,6 +269,7 @@ export type {
     InduceParams,
     InternalizeParams,
     DeleteAbstractNodeParams,
+    DeleteGraphTreeParams,
 } from './compose'
 
 // ═══════════════════════════════════════════════════════════════════
@@ -342,6 +345,22 @@ export { computeNodeRadius } from './infrastructure'
  *     if (!result.valid) { ... }  // 拒绝加载
  */
 export { validateGraph } from './core/rules/whole_graph_validator'
+
+/**
+ * 功能：
+ *
+ *     全注册表体检。检查整片森林的树级（孤儿 / 环 / 悬空引用）与森林级（跨树引用）不变量。
+ *
+ * 消费者：
+ *
+ *     前端写入口守卫 / 启动全量校验（乐观模型 base case）。
+ *
+ * 使用：
+ *
+ *     const result = validateRegistry(registry)
+ *     if (!result.valid) { ... }  // 启动时兜底 / 写入前守卫
+ */
+export { validateRegistry } from './core/rules/registry_validator'
 
 /**
  * 功能：

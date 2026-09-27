@@ -48,20 +48,22 @@ describe('useDeleteTool', () => {
     })
 
     test('两次点击同一节点确认删除', () => {
-        handler.onNodeClick!('node-g1')
-        expect(handler.highlightNode).toBe('node-g1')
-        handler.onNodeClick!('node-g1')
+        // 目标选 node-g2（无同树其他子图的引用节点指向它）——引用节点 sv-node-4（银图）指向
+        // node-g1，删除 node-g1 会使其引用悬空被树级不变量整批拒绝
+        handler.onNodeClick!('node-g2')
+        expect(handler.highlightNode).toBe('node-g2')
+        handler.onNodeClick!('node-g2')
 
         const store = useGraphStore()
         expect(store.graphView!.nodes.length).toBe(5)
     })
 
     test('删除节点级联删除关联边', () => {
-        handler.onNodeClick!('node-g1')
-        handler.onNodeClick!('node-g1')
+        handler.onNodeClick!('node-g2')
+        handler.onNodeClick!('node-g2')
 
         const store = useGraphStore()
-        // node-g1 是 edge-g12 (g1→g2) 与 edge-g51 (g5→g1) 的端点
+        // node-g2 是 edge-g12 (g1→g2) 与 edge-g23 (g2→g3) 的端点
         expect(store.graphView!.nodes.length).toBe(5)
         expect(store.graphView!.edges.length).toBe(2) // 4 → 2 (两条关联边被级联移除)
     })

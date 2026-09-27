@@ -104,7 +104,7 @@ function seedGoldenTree(): void {
 
     const gId = 'graph-golden' as GraphId
 
-    // — 金图节点（7 个，一批；node-g7 为银图挂入金图的抽象节点） —
+    // — 金图节点（6 个，一批；node-g7 为银图挂入金图的抽象节点。node-g5 引用银图 sv-node-1，单独后置） —
     operations.commitToCurrentGraph([
         {
             type: 'add_node',
@@ -158,20 +158,6 @@ function seedGoldenTree(): void {
         {
             type: 'add_node',
             node: {
-                role: 'reference',
-                id: 'node-g5' as NodeId,
-                graphId: gId,
-                referenceKind: 'communication',
-                label: '跳转银牌',
-                degree: 0,
-                position: { x: 50, y: 500 },
-                sourceGraphId: 'graph-silver' as GraphId,
-                sourceNodeId: 'sv-node-1' as NodeId,
-            },
-        },
-        {
-            type: 'add_node',
-            node: {
                 role: 'knowledge',
                 id: 'node-g6' as NodeId,
                 graphId: gId,
@@ -192,6 +178,43 @@ function seedGoldenTree(): void {
                 degree: 0,
                 position: { x: 650, y: 500 },
                 childGraphId: 'graph-silver' as GraphId,
+            },
+        },
+    ])
+
+    // — 银图跳转目标 sv-node-1 提前落盘：金图引用节点 node-g5 指向它 —
+    // 先建被引用节点，引用节点后建，使每次提交的后置状态自洽（树级「引用不悬空」）
+    graphStore.loadGraphToView('graph-silver' as GraphId)
+    operations.commitToCurrentGraph([
+        {
+            type: 'add_node',
+            node: {
+                role: 'knowledge',
+                id: 'sv-node-1' as NodeId,
+                graphId: 'graph-silver' as GraphId,
+                kind: 'real',
+                label: '跳转目标',
+                degree: 0,
+                position: { x: 50, y: 200 },
+            },
+        },
+    ])
+
+    // — 金图引用节点 node-g5（→ 银图 sv-node-1，现已落盘） —
+    graphStore.loadGraphToView(gId)
+    operations.commitToCurrentGraph([
+        {
+            type: 'add_node',
+            node: {
+                role: 'reference',
+                id: 'node-g5' as NodeId,
+                graphId: gId,
+                referenceKind: 'communication',
+                label: '跳转银牌',
+                degree: 0,
+                position: { x: 50, y: 500 },
+                sourceGraphId: 'graph-silver' as GraphId,
+                sourceNodeId: 'sv-node-1' as NodeId,
             },
         },
     ])
@@ -300,20 +323,8 @@ function seedGoldenTree(): void {
 
     const sId = 'graph-silver' as GraphId
 
-    // — 银图节点（5 个，一批） —
+    // — 银图节点（4 个，一批；sv-node-1 已提前落盘以先于金图引用节点 node-g5） —
     operations.commitToCurrentGraph([
-        {
-            type: 'add_node',
-            node: {
-                role: 'knowledge',
-                id: 'sv-node-1' as NodeId,
-                graphId: sId,
-                kind: 'real',
-                label: '跳转目标',
-                degree: 0,
-                position: { x: 50, y: 200 },
-            },
-        },
         {
             type: 'add_node',
             node: {

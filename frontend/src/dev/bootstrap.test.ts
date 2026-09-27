@@ -7,13 +7,13 @@
  *
  * 规则：
  *     1. 断言作用在持久化数据上（bootstrap 经操作路径写入的最终结果）。
- *     2. 树归属判定复用 graph_tree.ts 的 isInGraphTree，不另写遍历。
+ *     2. 树归属判定复用 graph_tree.ts 的 collectDescendantIds（向下 BFS），不另写遍历。
  */
 
 import type { GraphData, GraphId } from '@my-project/graph-engine'
 
 import { resetGraphStoreForTests } from '@/graph/graph_store'
-import { isInGraphTree } from '@/graph/utils/graph_tree'
+import { collectDescendantIds } from '@/graph/utils/graph_tree'
 import { listGraphIds, loadGraph } from '@/persistence'
 import * as medium from '@/persistence/medium/local_storage'
 
@@ -64,17 +64,18 @@ describe('bootstrapDevTools 种子', () => {
             ),
         ).toBe(true)
 
-        // 全部图同树；每个 childGraphId / sourceGraphId 目标存在且同树
+        // 全部图同树（collectDescendantIds(GOLDEN_ROOT) 收集金图整棵树）；
+        // 每个 childGraphId / sourceGraphId 目标存在且同树
+        const goldenTreeIds = new Set(collectDescendantIds(GOLDEN_ROOT, graphs))
         for (const graph of graphs) {
-            expect(isInGraphTree(graph, GOLDEN_ROOT)).toBe(true)
+            expect(goldenTreeIds.has(graph.id), `${graph.id} 不在金图树内`).toBe(true)
 
             for (const targetId of collectReferenceTargets(graph)) {
                 expect(
                     graphs.some((candidate) => candidate.id === targetId),
                     `${graph.id} 指向不存在的图 ${targetId}`,
                 ).toBe(true)
-                const target = graphs.find((candidate) => candidate.id === targetId)!
-                expect(isInGraphTree(target, GOLDEN_ROOT)).toBe(true)
+                expect(goldenTreeIds.has(targetId), `${graph.id} 引用的 ${targetId} 不在金图树内`).toBe(true)
             }
         }
     })

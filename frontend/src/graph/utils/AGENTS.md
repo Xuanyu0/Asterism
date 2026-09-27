@@ -36,18 +36,20 @@
 
 > 文件命名、注释、import 分组等通用规范见项目级 `AGENTS.md`，本文件不重复。
 
-## 现状：例外边界（待收敛）
+## 现状：例外边界
 
-本目录现存**一处**已知违规 —— 记录现状，**不代表认可**：
+本目录现存**零处**已知违规 —— 原「一处」为 `isInGraphTree`，它已随步骤 06 退役（其「祖先图从持久化惰性读取」与「读失败直接判 `false`」两处策略都属**消费者的取舍**；唯一消费者 `deleteGraphTree` 改走引擎编排后，该工具失去存在理由）。
+
+下表保留为后续违规的记录位：
 
 | 位置 | 违规点 | 去向 |
 | --- | --- | --- |
-| `graph_tree.ts` 的 `isInGraphTree` | 祖先图从**持久化**惰性读取（数据读取策略），并把「读失败」直接判为 `false`（失败策略）；且只服务单一消费者 `deleteGraphTree` | **步骤 07**：`deleteGraphTree` 改用 `collectDescendantIds` 后，本函数失去唯一消费者（与 `03 I-1` 一并裁决） |
+| -（当前无） | -（当前无） | -（无） |
 
 一条**不适用本规则**的特例：
 
 | 位置 | 为何不适用 |
 | --- | --- |
-| `data_integrity_reporter.ts` | 是**跨模块共用的开发者通道约定**（统一前缀 + 报告文案，供多处共用），不属于「单一消费者的策略」；其副作用仅限于 `console.warn` 报告 |
+| `data_integrity_reporter.ts` | 是**跨模块共用的开发者通道约定**（统一前缀 + 报告文案，供多处共用），不属于「单一消费者的策略」；其副作用仅限于开发者通道的 `console.warn` / `console.error` 报告 |
 
 其余文件（`collectDescendantIds` / `empty_root_graph.ts` / `operation_batches.ts` / `node_radius.ts` / `issue_guard.ts`）为合规纯函数。

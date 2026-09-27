@@ -3,10 +3,10 @@
  *
  * @remarks
  * 森林级 = 命题判定需要**树外数据**（目标在其他树 / 目标不在 registry）；与树级
- * （只依赖单棵树内部数据即可判定）相对。本文件当前只声明森林级规则：
- * 引用目标必须与源图同树。树级规则尚无实现，不建空占位。
+ * （只依赖单棵树内部数据即可判定）相对。本文件只声明森林级规则：
+ * 引用目标必须与源图同树。树级规则见 `tree.ts`。
  * 本文件只声明规则（check 函数 + FOREST_RULES 列表），不实现执行循环——
- * 遍历执行统一由 check_registry_invariants.ts 单一入口负责。
+ * 遍历执行统一由 registry_validator.ts 的 validateRegistry 负责。
  *
  * 无开关：森林级不变量**恒跑**，不提供任何规则开关 / 校验档位 / 布尔旁路参数，
  * 不受 applyBatch 的 skipValidate 影响（与硬性 STRUCTURAL_RULES 的「缺席配置面」一致）。
@@ -15,16 +15,19 @@
 import type { GraphData, GraphId, GraphRegistry, NodeData } from '../../../types/graph_data'
 import type { ValidationIssue } from '../../../types/validation'
 
+import type { RegistryTreeIndex } from './registry_tree_index'
+import { resolutionOf } from './registry_tree_index'
+
 // ═══════════ 规则注册列表 ═══════════
 
 /**
- * 森林级不变量规则注册列表。check_registry_invariants.ts 遍历本列表时**无条件执行**
+ * 森林级不变量规则注册列表。registry_validator.ts 遍历本列表时**无条件执行**
  * （不查询任何开关表，缺席配置面）——森林级不变量恒跑，不受 applyBatch 的 skipValidate 影响。
  */
 export const FOREST_RULES: Array<{
     code: string
-    check: (registry: GraphRegistry, graph: GraphData) => ValidationIssue[]
-}> = [{ code: 'CROSS_GRAPH_TREE_REFERENCE_FORBIDDEN', check: validateCrossTreeReferences }]
+    check: (registry: GraphRegistry, treeIndex: RegistryTreeIndex, graph: GraphData) => ValidationIssue[]
+}> = [{ code: 'CROSS_TREE_REFERENCE_FORBIDDEN', check: validateCrossTreeReferences }]
 
 // ═══════════ 规则函数 ═══════════
 
@@ -32,31 +35,37 @@ export const FOREST_RULES: Array<{
  * 森林级不变量：引用目标必须与源图同树。
  *
  * @remarks
- * 判定口径（唯一）：由节点 `sourceGraphId` / `childGraphId` 解析出的目标图 T，与源图 G
- * 各自的根图谱（沿 `parentGraphId` 回溯至 `parentGraphId === undefined` 的最顶祖先）都能
- * 解析出、且相等，才算通过；只要有一边解析不出（祖先缺失 / 目标图不在 registry / 链成环），
- * 即**不判定、不报错**——无法得出可靠结论时不得误报（误报会阻断合法写入）。代价是
- * 「真正指向森林之外的悬空引用」本规则不覆盖，属已知限制（结构完整性成为不变量后该情形才可判定）。
+ * 判定口径（唯一）：由节点 `sourceGraphId` / `childGraphId` 解析出的目标图 T，与源图 G 各自
+ * 的根图谱（`buildRegistryTreeIndex` 预计算的根归属）都能解析出、且相等，才算通过；只要有一边
+ * 解析不出（祖先缺失 / 目标图不在 registry / 链成环），即**不判定、不报错**——无法得出可靠结论
+ * 时不得误报（误报会阻断合法写入）。真正指向森林之外的悬空引用由树级规则 `TREE_RULES`
+ * （tree.ts）判定，本规则不覆盖。
  *
  * 同树内跨子图谱引用是「发散」的核心设计功能，必须继续被允许：只要两边根相同即通过。
  *
- * @param registry - 后置注册表，提供树外数据（根解析）
- * @param graph - 本批作用域内的源图
+ * @param registry - 后置注册表（根归属已由 treeIndex 提供，本规则不直接读它）
+ * @param treeIndex - 预计算的「图 → 根解析结局」索引，提供根归属
+ * @param graph - 待校验的源图
  * @returns CROSS_TREE_REFERENCE_FORBIDDEN error issues
  */
-export function validateCrossTreeReferences(registry: GraphRegistry, graph: GraphData): ValidationIssue[] {
+export function validateCrossTreeReferences(
+    registry: GraphRegistry,
+    treeIndex: RegistryTreeIndex,
+    graph: GraphData,
+): ValidationIssue[] {
     const issues: ValidationIssue[] = []
-    const sourceRootId = resolveRootId(registry, graph.id)
+    const sourceResolution = resolutionOf(treeIndex, graph.id)
 
     for (const node of graph.nodes) {
         const targetGraphId = resolveTargetGraphId(node)
         if (targetGraphId === undefined) continue
 
-        const targetRootId = resolveRootId(registry, targetGraphId)
+        const targetResolution = resolutionOf(treeIndex, targetGraphId)
 
-        if (sourceRootId === null || targetRootId === null) continue
+        // 这段交给树级规则判定
+        if (sourceResolution.kind !== 'resolved' || targetResolution.kind !== 'resolved') continue
 
-        if (sourceRootId !== targetRootId) {
+        if (sourceResolution.rootId !== targetResolution.rootId) {
             issues.push({
                 severity: 'error',
                 code: 'CROSS_TREE_REFERENCE_FORBIDDEN',
@@ -81,27 +90,4 @@ function resolveTargetGraphId(node: NodeData): GraphId | undefined {
     }
 
     return node.childGraphId
-}
-
-/**
- * 解析图所属根图谱 id：沿 parentGraphId 回溯至最顶祖先。
- *
- * @returns 最顶祖先的 id；祖先不在 registry（链不可解析）或链成环时返回 null（调用方不判定）。
- */
-function resolveRootId(registry: GraphRegistry, startGraphId: GraphId): GraphId | null {
-    const visited = new Set<GraphId>()
-    let currentId = startGraphId
-
-    while (true) {
-        // 成环 = 数据损坏：不判定，交由别的机制暴露
-        if (visited.has(currentId)) return null
-        visited.add(currentId)
-
-        const graph = registry.get(currentId)
-        if (!graph) return null
-
-        if (graph.parentGraphId === undefined) return graph.id
-
-        currentId = graph.parentGraphId
-    }
 }

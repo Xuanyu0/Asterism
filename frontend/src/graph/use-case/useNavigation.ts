@@ -12,21 +12,14 @@ import { computed, type ComputedRef } from 'vue'
 
 import type { GraphData, GraphId, ValidationResult } from '@my-project/graph-engine'
 
-import { generateGraphId } from '@my-project/graph-engine'
+import * as graphEngine from '@my-project/graph-engine'
 
 import { useGraphStore } from '@/graph/graph_store'
-import {
-    commitGraphs,
-    listRootGraphIds,
-    listGraphIds,
-    loadGraph,
-    loadLastActiveRootId,
-    clearLastActiveRootId,
-} from '@/persistence'
-import { lookupGraph, unregisterGraph } from '@/graph/graph_registry'
+import { useGraphOperation } from '@/graph/use-case/useGraphOperation'
+import { listRootGraphIds, loadGraph, loadLastActiveRootId, clearLastActiveRootId } from '@/persistence'
+import { lookupGraph } from '@/graph/graph_registry'
 import { reportStorageUnavailable } from '@/graph/utils/data_integrity_reporter'
 import { createEmptyRootGraph } from '@/graph/utils/empty_root_graph'
-import { isInGraphTree } from '@/graph/utils/graph_tree'
 
 /**
  * 根图谱列表项的摘要信息，供导航卡片展示根图谱列表。
@@ -137,6 +130,11 @@ export interface NavigationAPI {
     /**
      * 级联删除根图及其全部子孙子图；若 rootId 为当前视图所在根图则拒绝。
      *
+     * @remarks
+     * 经引擎 compose `deleteGraphTree` 编排、单次 `commitBatchToGraphs` 提交：
+     * 整棵树在一批事务内删除，任一校验失败整批丢弃（无半删）。
+     * `recordLog: false` —— 根图谱树是操作日志与 undo/redo 的边界，删除不记日志、不可撤销。
+     *
      * @param rootId - 要删除的根图 ID，与其全部子孙子图一并删除。
      */
     deleteGraphTree(rootId: GraphId): void
@@ -206,7 +204,7 @@ function createNavigation(): NavigationAPI {
     }
 
     function createRootGraph(title: string, opts?: { id?: GraphId }): GraphId {
-        const id = opts?.id ?? generateGraphId()
+        const id = opts?.id ?? graphEngine.generateGraphId()
 
         // 幂等：指定 ID 且图已存在时直接返回原 ID，不覆盖
         if (opts?.id && loadGraph(opts.id).ok) {
@@ -267,39 +265,23 @@ function createNavigation(): NavigationAPI {
     function deleteGraphTree(rootId: GraphId): void {
         const graphStore = useGraphStore()
 
-        // 防御：禁止删除当前视图所在的根图。
+        // 防御：禁止删除当前视图所在的根图（当前视图是其后代时同样命中）
         const currentRootId = graphStore.graphPath[0]
         if (currentRootId !== undefined && currentRootId === rootId) {
             return
         }
 
-        // 收集整棵树的成员。
-        const listed = listGraphIds()
-        if (!listed.ok) {
-            // 介质不可用：无法枚举树成员，中止删除（避免误删 / 半删）
-            reportStorageUnavailable('deleteGraphTree')
+        // 引擎 compose：注册表驱动枚举整棵树（无 I/O），产出后序 DFS 的清空 / 注销批
+        const result = graphEngine.deleteGraphTree({ rootGraphId: rootId, registry: graphStore.graphRegistry })
+
+        // compose 层 error（如目标不在注册表）→ 写入 lastValidationResult 并阻断，不提交
+        if (useGraphOperation().reportComposeValidation(result.issues, 'graph', rootId)) {
             return
         }
 
-        const treeIds: GraphId[] = []
-        for (const graphId of listed.value) {
-            if (graphId === rootId) {
-                treeIds.push(graphId)
-                continue
-            }
-
-            const result = loadGraph(graphId)
-            if (!result.ok || !isInGraphTree(result.value, rootId)) continue
-
-            treeIds.push(graphId)
-        }
-
-        // 收集完后，统一删除
-        for (const graphId of treeIds) {
-            if (commitGraphs({ upserts: [], deletes: [graphId] }).ok) {
-                unregisterGraph(useGraphStore().graphRegistry, graphId)
-            }
-        }
+        // 唯一写入口单次提交：整批事务（无半删）；
+        // recordLog: false 使整树删除不记日志、不可撤销（根图谱树 = 日志与 undo/redo 的边界）
+        graphStore.commitBatchToGraphs(result.batches, { recordLog: false })
 
         if (loadLastActiveRootId() === rootId) {
             clearLastActiveRootId()

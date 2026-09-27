@@ -7,7 +7,7 @@
  * 唯一切换（loadGraphToView）∨ 唯一图操作（commitBatchToGraphs）∨ 唯一回溯（undo / redo）。
  * 生命周期管理（恢复 / 创建根图）与校验清理已下沉至用例层（useLifecycle / 操作用例层）。
  *
- * 响应式策略：graphViewId / graphPath / lastValidationResult / graphRegistry 为 shallowReactive
+ * 响应式策略：graphViewId / graphPath / lastValidationResult / baseValidationResult / graphRegistry 为 shallowReactive
  * 顶层属性（引用替换触发更新）；graphView 为派生 accessor（按 graphViewId 从 graphRegistry 查询）；
  * operationLog / redoStack 为普通字段（raw 无代理），引擎 structuredClone 可直接克隆，
  * 无需 toRaw / markRaw 解包。
@@ -28,7 +28,7 @@ import type {
 
 import { applyBatches } from '@my-project/graph-engine'
 
-import { createRegistry, registerGraph, lookupGraph } from '@/graph/graph_registry'
+import { createRegistry, lookupGraph } from '@/graph/graph_registry'
 
 import { commitGraphs, loadGraph, saveLastActiveRootId, type WriteFailureReason } from '@/persistence'
 
@@ -51,7 +51,7 @@ export interface StorageError {
  *
  * @remarks
  * 状态按职责分组：
- * - 视图态（响应式）：graphViewId / graphPath / lastValidationResult / storageError（graphView 为派生 accessor）
+ * - 视图态（响应式）：graphViewId / graphPath / lastValidationResult / baseValidationResult / storageError（graphView 为派生 accessor）
  * - 多图注册表（响应式，引用替换）：graphRegistry
  * - 撤销日志（普通字段）：operationLog / redoStack
  */
@@ -63,6 +63,15 @@ export interface GraphStoreAPI {
     readonly graphView: GraphData | null
     graphPath: GraphId[]
     lastValidationResult: ValidationResult | null
+
+    /**
+     * 启动全量校验（乐观模型 base case）的结果；null 表示 base case 成立。
+     *
+     * @remarks
+     * 注册表本身已违规时非 null，此后所有写入（含 undo/redo 重放批）被拒绝。
+     * 由用例层 validateRegistryOnStartup 赋值，与 lastValidationResult 同风格。
+     */
+    baseValidationResult: ValidationResult | null
 
     /**
      * 最近一次持久化写入失败的错误；null 表示无存储错误。
@@ -120,11 +129,12 @@ export function resetGraphStoreForTests(): void {
 
 function createGraphStore(): GraphStoreAPI {
     // 嵌套对象（GraphData / 数组 / Map）保持 raw——引擎 structuredClone 可安全克隆
-    let store: GraphStoreAPI = shallowReactive({
+    const store: GraphStoreAPI = shallowReactive({
         // ── 响应式状态：顶层属性替换触发更新（Graph.vue watch / 导航 computed 消费）──
         graphViewId: null as GraphId | null,
         graphPath: [] as GraphId[],
         lastValidationResult: null as ValidationResult | null,
+        baseValidationResult: null as ValidationResult | null,
         storageError: null as StorageError | null,
 
         // 派生 accessor：graphView 按 graphViewId 从 graphRegistry 查询。
@@ -159,7 +169,7 @@ function createGraphStore(): GraphStoreAPI {
      * 错误出口：
      * 1. missing（图不存在）→ 静默返回 false，不写任何状态（正常状态，UI 兜底逻辑不变）
      * 2. corrupted（图损坏）→ 走开发者通道（console.warn）后返回 false，不写 lastValidationResult
-     * 3. 祖先链断裂 / 环 → 由 buildGraphPath 回溯时走开发者通道（console.warn），图本身加载成功返回 true
+     * 3. 祖先链断裂 / 环 → 报告归引擎注册表不变量；本函数只停止回溯，图本身加载成功返回 true
      *
      * @param graphId - 目标图谱 ID
      * @returns 加载成功 true；图不存在或损坏 false。
@@ -188,15 +198,16 @@ function createGraphStore(): GraphStoreAPI {
             store.redoStack = []
         }
 
-        // 祖先链断裂 / 环的检测与开发者通道记录在 buildGraphPath 回溯过程中完成，
-        // 此处不再重复报告（否则同一异常会产出两条相同 console.warn）
         // 记录最后活跃的根图 ID：下次启动时 useLifecycle.restoreLastActiveRootId 据此恢复上次视图
         if (terminal.kind === 'root') {
             saveLastActiveRootId(terminal.id)
         }
 
-        // 切换图谱：旧图的校验结果（错误提示）不再适用于新视图，一并清空
-        store.lastValidationResult = null
+        // 切换图谱：清空上一次操作的校验结果（旧图的错误提示不再适用于新视图）。
+        // 豁免 base 失败：它是注册表级事实，不随视图切换失效（由 baseValidationResult 持有）
+        if (store.baseValidationResult === null) {
+            store.lastValidationResult = null
+        }
 
         return true
     }
@@ -221,6 +232,8 @@ function createGraphStore(): GraphStoreAPI {
      * 3. options.recordLog 默认 true；false（undo/redo 执行）不追加 entry、不动 cursor、不清 redoStack
      * 4. 落盘失败不推进内存：注册表不替换、日志不追加，置 storageError 并返回含
      *    STORAGE_WRITE_FAILED 的失败校验结果（不写 lastValidationResult，避免与业务校验混淆）
+     * 5. 初始校验不成立（baseValidationResult !== null）时一律拒绝写入并回放 base 校验结果，
+     *    不落盘、不替换注册表、不写日志
      *
      * @param operationBatch - 多批次操作（图内 / 图级判别联合）
      * @param options - [可选] recordLog：是否写入操作日志（默认 true）；
@@ -243,6 +256,14 @@ function createGraphStore(): GraphStoreAPI {
             executedAt?: string
         },
     ): { validation: ValidationResult } {
+        // 初始校验不成立：注册表本身已违规，禁止任何写入（含 undo/redo 的重放批）。
+        // 归因明确指向既有坏数据，而不是"这次写入坏了"。
+        const baseFailure = store.baseValidationResult
+        if (baseFailure !== null) {
+            store.lastValidationResult = baseFailure
+            return { validation: baseFailure }
+        }
+
         // 时间源：缺省时内部生成当前时刻（前端即 Runtime，是合法的时间源）
         const executedAt = options?.executedAt ?? new Date().toISOString()
 
@@ -321,7 +342,7 @@ function createGraphStore(): GraphStoreAPI {
      * parentIndex 并把 entry 索引推入 redoStack；视图图被注销时切到最近可达图
      * （优先 applyLogEntry 附带提取的父图 hint，否则 root 兜底）。
      *
-     * @returns 存在可撤销历史且撤销成功 true；无历史或逆元执行失败（防御，正常不可达）false。
+     * @returns 存在可撤销历史且撤销成功 true；无历史或逆元提交未成功 false。
      */
     function undo(): boolean {
         if (store.operationLog.cursor < 0) {
@@ -346,7 +367,7 @@ function createGraphStore(): GraphStoreAPI {
      * 从 redoStack 弹出 entry 索引并正向执行（applyLogEntry 'redo'），成功后游标前进到该 entry；
      * 视图图被注销时切到最近可达图（applyLogEntry 附带 hint，redo 下通常为 undefined → root 兜底）。
      *
-     * @returns 存在可重做历史且重做成功 true；无历史或执行失败（防御，正常不可达）false。
+     * @returns 存在可重做历史且重做成功 true；无历史或提交未成功 false。
      */
     function redo(): boolean {
         const entryIndex = store.redoStack.pop()
@@ -361,7 +382,7 @@ function createGraphStore(): GraphStoreAPI {
             return true
         }
 
-        // 防御：applyLogEntry 失败（正常不可达）时回滚已弹出的索引，避免 redo 指针丢失
+        // 防御：提交未成功时回滚已弹出的索引，避免 redo 指针丢失
         store.redoStack.push(entryIndex)
         return false
     }
@@ -414,7 +435,7 @@ function createGraphStore(): GraphStoreAPI {
             })
 
             if (result.validation.valid === false) {
-                reportReversalApplyFailure(entryIndex, direction) // 防御：正常不可达
+                reportReversalApplyFailure(entryIndex, direction)
                 return { ok: false }
             }
         }
@@ -494,15 +515,14 @@ function createGraphStore(): GraphStoreAPI {
      * 沿 parentGraphId 链回溯，为任意图构建从根图到该图的完整路径（根→叶）。
      *
      * @remarks
-     * 回溯途中：祖先图不在 registry 时由 findParentGraph 惰性加载并注册
-     * （保证后续引用一致）；链完整性异常（环 / 父图缺失）就地写入开发者通道记录，
-     * 并在断裂处停止回溯。
+     * 回溯途中：祖先图不在 registry 时由 findParentGraph 从持久化读取（只查询、不注册）。
+     * 链完整性异常（环 / 父图缺失）不在此报告——已归引擎注册表不变量；此处只在断裂处
+     * 停止回溯（环经 visited 终止），terminal 停在断裂处。
      *
      * 调用契约：
      * 1. 输入图需在 registry 或持久化中可达（祖先链可回溯）
-     * 2. 假定图链为树结构（单亲、无环）——环检测防御该假设被破坏
+     * 2. 假定图链为树结构（单亲、无环）——环数据下 visited 保证终止，不死循环
      * 3. 返回 terminal：链末端图（根图或断裂处），调用方据此判断是否到达根
-     * 4. 环 / 父缺失的 console.warn 记录在回溯处就地完成，调用方无需重复报告
      *
      * @param graph - 起始图
      * @returns path（根→叶的 ID 序列）与 terminal（链末端图）。
@@ -517,19 +537,13 @@ function createGraphStore(): GraphStoreAPI {
         while (currentGraph.parentGraphId) {
             const parentId = currentGraph.parentGraphId
 
-            // 环检测：链应构成森林（无环），异常数据成环时防止无限循环
-            if (visited.has(parentId)) {
-                reportCycleDetected(parentId)
-                break
-            }
+            // 循环终止保障：环数据由引擎注册表不变量在启动时响亮报告（此处不产任何输出）
+            if (visited.has(parentId)) break
             visited.add(parentId)
 
-            // 父图缺失（registry 与持久化均不可达）：链在此中断，terminal 停在断裂处
             const parent = findParentGraph(store.graphRegistry, parentId)
-            if (!parent) {
-                reportBrokenAncestorChain(graph.id, currentGraph.id, parentId)
-                break
-            }
+            // 链不可解析：引擎校验负责报告；此处只停止回溯，terminal 停在断裂处
+            if (!parent) break
 
             path.unshift(parentId)
             currentGraph = parent
@@ -545,7 +559,10 @@ function createGraphStore(): GraphStoreAPI {
 
 /**
  * 查找父图：优先取 registry 中的运行时引用（避免反序列化新对象、保持引用一致），
- * 未命中则从持久化惰性加载并注册（保证后续回溯与导航引用同一对象）。
+ * 未命中则从持久化读取兜底。
+ *
+ * @remarks
+ * 只做查询，不写注册表——注册表写入只发生在启动 registerAllGraphs 与统一写入口。
  *
  * @param registry - 图注册表
  * @param parentId - 父图 ID
@@ -557,7 +574,6 @@ function findParentGraph(registry: GraphRegistry, parentId: GraphId): GraphData 
 
     const result = loadGraph(parentId)
     if (result.ok) {
-        registerGraph(registry, result.value)
         return result.value
     }
 
@@ -565,24 +581,6 @@ function findParentGraph(registry: GraphRegistry, parentId: GraphId): GraphData 
 }
 
 // ── 私有辅助（开发者通道报告） ──
-
-/**
- * 祖先链断裂报告（开发者通道）。沿 parentGraphId 回溯时父图不可达（缺失或损坏）时调用。
- */
-function reportBrokenAncestorChain(graphId: GraphId, terminalId: GraphId, missingParentId: GraphId): void {
-    console.warn(
-        `${DATA_INTEGRITY_PREFIX} [ANCESTOR_CHAIN_BROKEN] 图谱 "${graphId}" 的父链在 "${terminalId}" 处中断：祖先图谱 "${missingParentId}" 不可达`,
-    )
-}
-
-/**
- * 环检测报告（开发者通道）。parentGraphId 链检测到环、回溯被迫中断时调用。
- */
-function reportCycleDetected(parentId: GraphId): void {
-    console.warn(
-        `${DATA_INTEGRITY_PREFIX} [CYCLE_DETECTED] parentGraphId 链检测到环：图谱 "${parentId}" 被重复访问，已中断回溯`,
-    )
-}
 
 /**
  * buildBatchesFromLogItems 组装 batch 时 registry 解析失败报告（开发者通道）。
@@ -595,12 +593,15 @@ function reportRegistryResolveFailure(graphId: GraphId, context: string): void {
 }
 
 /**
- * applyLogEntry 执行校验失败报告（开发者通道）。
- * 正常流程不可达（逆元目标存在由 validate 保证），防御性处理。
+ * applyLogEntry 的重放批提交未成功报告（开发者通道）。
+ *
+ * @remarks
+ * 可达成因：base 校验未成立时写入口守卫阻断（回放 base 校验结果）、逆元批自身校验失败，
+ * 或落盘失败。
  */
 function reportReversalApplyFailure(entryIndex: number, direction: 'undo' | 'redo'): void {
     console.warn(
-        `${DATA_INTEGRITY_PREFIX} [REVERSAL_APPLY_FAILED] ${direction} 执行 entry #${entryIndex} 时校验失败（正常流程不可达），已中断`,
+        `${DATA_INTEGRITY_PREFIX} [REVERSAL_APPLY_FAILED] ${direction} 执行 entry #${entryIndex} 时提交未成功（base 守卫阻断 / 逆元校验失败 / 落盘失败），已中断`,
     )
 }
 
