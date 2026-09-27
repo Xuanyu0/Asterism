@@ -6,23 +6,32 @@
  *     通用的窗口拖拽能力。
  *     捕获 Pointer Events
  *     实现拖拽、视口边界钳制、松手后边缘吸附
- *     以及 localStorage 位置持久化。
+ *     以及可选的注入式位置持久化。
  *
  * 规则：
  *
  *     1. 默认以 pointer capture 锁定到首个 pointerdown 事件的目标元素。
  *     2. 拖拽期间实时 clamp 到视口，距视口边缘 ≥ margin。
  *     3. pointerup 时若提供 snap 参数，执行边缘吸附 → 触发 onDragEnd 回调
- *        → 若提供 storageKey 则持久化到 localStorage。
- *     4. 接口不包含拖拽 DOM 结构之外的任何领域概念。
+ *        → 若提供 storage 则持久化。
+ *     4. 接口不包含拖拽 DOM 结构之外的任何领域概念：位置的读写与形状校验
+ *        由调用方注入的适配器承担，本 composable 不认识存储介质与领域键名。
  */
 
 import type { Ref } from 'vue'
 import { ref } from 'vue'
 
 export function useDragPosition(options: {
-    /** localStorage 存储键。不提供则不做持久化。 */
-    storageKey?: string
+    /**
+     * 位置存储适配器。不提供则不做持久化。
+     *
+     * read 返回 null 表示无有效位置（缺失或损坏）；write 的失败由适配器自行处理，
+     * 本 composable 不感知、不重试。
+     */
+    storage?: {
+        read(): { x: number; y: number } | null
+        write(value: { x: number; y: number }): void
+    }
     /** 初始位置。 */
     defaultPosition: { x: number; y: number }
     /** 视口边距（px），默认 8。 */
@@ -51,60 +60,18 @@ export function useDragPosition(options: {
     /** 以当前 elementRef 的实际尺寸将位置钳制到视口内。 */
     clampToViewport: () => void
 } {
-    const { storageKey, defaultPosition, margin = 8, snapthreshold, onDragEnd } = options
+    const { storage, defaultPosition, margin = 8, snapthreshold, onDragEnd } = options
 
-    const position = ref<{ x: number; y: number }>(loadPersistedPosition())
+    // setup 阶段同步取回——首帧即落在恢复位置；
+    // 调用方 read 返回 null（缺失或损坏）时静默回退默认位置。
+    // 不做视口钳制——尺寸未知，由 clampToViewport 在挂载后负责。
+    const position = ref<{ x: number; y: number }>(storage?.read() ?? { ...defaultPosition })
     const elementRef = ref<HTMLElement | null>(null)
     const isDragging = ref(false)
 
     // 拖拽时的中间变量——非响应式，拖拽期间有效。
     const dragPointerOffset = { x: 0, y: 0 }
     const dragElementSize = { width: 0, height: 0 }
-
-    /**
-     * 功能：
-     *
-     *     读取 localStorage 中持久化的位置，数据缺失或损坏时回退默认位置。
-     *
-     * 规则：
-     *
-     *     1. 在 setup 阶段同步调用——首帧即落在恢复位置。
-     *     2. 不做视口钳制——尺寸未知，由 clampToViewport 在挂载后负责。
-     */
-    function loadPersistedPosition(): { x: number; y: number } {
-        if (!storageKey) return { ...defaultPosition }
-
-        try {
-            const raw = localStorage.getItem(storageKey)
-            if (raw) {
-                const parsed: unknown = JSON.parse(raw)
-                if (
-                    typeof parsed === 'object' &&
-                    parsed !== null &&
-                    'x' in parsed &&
-                    'y' in parsed &&
-                    typeof (parsed as Record<string, unknown>).x === 'number' &&
-                    typeof (parsed as Record<string, unknown>).y === 'number'
-                ) {
-                    return parsed as { x: number; y: number }
-                }
-            }
-        } catch {
-            // 损坏数据静默回退默认位置
-        }
-        return { ...defaultPosition }
-    }
-
-    /**
-     * 功能：
-     *
-     *     将当前位置持久化到 localStorage。
-     */
-    function persistPosition(): void {
-        if (storageKey) {
-            localStorage.setItem(storageKey, JSON.stringify(position.value))
-        }
-    }
 
     // 内部函数
     function clampCardToViewport(x: number, y: number, width: number, height: number): { x: number; y: number } {
@@ -219,7 +186,9 @@ export function useDragPosition(options: {
         isDragging.value = false
         position.value = snapToEdges(position.value)
         onDragEnd?.(position.value)
-        persistPosition()
+        // 有意忽略 write 的失败结果：位置丢失只是体验退化，不该打扰核心拖拽逻辑
+        //（与旧实现「写异常直接上浮」相比，这是有意的行为变更）
+        storage?.write(position.value)
     }
 
     return {

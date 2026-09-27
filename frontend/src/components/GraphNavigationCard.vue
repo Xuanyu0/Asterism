@@ -31,6 +31,7 @@ import { useCanvasFocus } from '@/composables/useCanvasFocus'
 import { useToolMediator } from '@/feature-tools/mediator'
 import { useDragPosition } from '@/composables/useDragPosition'
 import { useAutoFade } from '@/composables/useAutoFade'
+import { loadNavCardPosition, saveNavCardPosition } from '@/persistence'
 
 import type { PanelKind } from '@/components/navigation-card/types'
 import Dock from '@/components/navigation-card/Dock.vue'
@@ -41,8 +42,13 @@ const canvasFocus = useCanvasFocus()
 const mediator = useToolMediator()
 
 // ── 拖拽 ──
+// 位置持久化经 persistence 层：适配器把 composable 的读写接到视图状态类别函数，
+// 写失败结果（persistence 返回判别联合、不抛异常）在此被忽略。
 const drag = useDragPosition({
-    storageKey: 'nav-card-position',
+    storage: {
+        read: loadNavCardPosition,
+        write: saveNavCardPosition,
+    },
     defaultPosition: { x: 64, y: 16 },
     margin: 16,
     snapthreshold: 32,
