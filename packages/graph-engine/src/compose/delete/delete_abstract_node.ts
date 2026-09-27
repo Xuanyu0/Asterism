@@ -147,7 +147,7 @@ function collectAbstractSubtree(node: KnowledgeNodeData, registry: GraphRegistry
  * 骨架是图级操作的逆元载体——undo 时经 add_graph 原样恢复注册，
  * 内容由重放批重建。cognitiveState 取空折叠列表（级联删除后亦为空）。
  */
-function buildEmptyGraphSkeleton(graph: GraphData): GraphData {
+export function buildEmptyGraphSkeleton(graph: GraphData): GraphData {
     return {
         id: graph.id,
         kind: graph.kind,

@@ -17,7 +17,7 @@
 
 import type { GraphId, NodeId } from '@my-project/graph-engine'
 
-import { commitGraphs, loadGraph } from '@/persistence'
+import { commitGraphs, loadGraph, saveLastActiveRootId, loadLastActiveRootId } from '@/persistence'
 import * as medium from '@/persistence/medium/local_storage'
 import { createGoldenTestGraphV2 } from '@/dev/test_case_factory'
 
@@ -27,6 +27,7 @@ describe('useNavigation', () => {
     let navigation: NavigationAPI
     let storeModule: typeof import('@/graph/graph_store')
     let lifecycleModule: typeof import('./useLifecycle')
+    let persistenceModule: typeof import('@/persistence')
 
     beforeEach(async () => {
         // 模块级单例的 computed 缓存首次求值时的 store 依赖；重置模块使每个用例
@@ -39,6 +40,7 @@ describe('useNavigation', () => {
         storeModule = await import('@/graph/graph_store')
         storeModule.resetGraphStoreForTests()
         lifecycleModule = await import('./useLifecycle')
+        persistenceModule = await import('@/persistence')
         const mod = await import('./useNavigation')
         navigation = mod.useNavigation()
     })
@@ -192,6 +194,8 @@ describe('useNavigation', () => {
             ],
             deletes: [],
         })
+        // 新实现经注册表枚举树成员——子图须先全量注册（与启动时序一致）
+        lifecycleModule.useLifecycle().registerAllGraphs()
 
         expect(navigation.listRootGraphInfos().some((info) => info.id === rootId)).toBe(true)
 
@@ -210,6 +214,92 @@ describe('useNavigation', () => {
         navigation.deleteGraphTree('graph-golden' as GraphId)
 
         expect(navigation.listRootGraphInfos().some((info) => info.id === 'graph-golden')).toBe(true)
+    })
+
+    test('deleteGraphTree 只触发一次持久化提交：deletes 含整树全部 id、upserts 为空，且不记日志', () => {
+        const store = loadGoldenGraph()
+        const rootId = navigation.createRootGraph('待删根图')
+
+        commitGraphs({
+            upserts: [
+                {
+                    id: 'sub-todelete' as GraphId,
+                    kind: 'subgraph',
+                    title: '待删子图',
+                    parentGraphId: rootId,
+                    ownerNodeId: 'node-x' as NodeId,
+                    nodes: [],
+                    edges: [],
+                    cognitiveState: { foldedDependencies: [] },
+                },
+            ],
+            deletes: [],
+        })
+        lifecycleModule.useLifecycle().registerAllGraphs()
+
+        // 先经一次记日志的操作（rename 默认 recordLog: true）建立非空日志，
+        // 使「删除不进日志」的断言有意义
+        navigation.renameRootGraph('graph-golden' as GraphId, '金牌改名图')
+        const entriesBefore = store.operationLog.entries.length
+        const cursorBefore = store.operationLog.cursor
+        expect(entriesBefore).toBeGreaterThan(0)
+
+        const commitSpy = vi.spyOn(persistenceModule, 'commitGraphs')
+        navigation.deleteGraphTree(rootId)
+
+        // 整树删除只触发一次持久化提交，一批事务删净整棵树
+        expect(commitSpy).toHaveBeenCalledTimes(1)
+        const change = commitSpy.mock.calls[0]![0]
+        expect(change.upserts).toEqual([])
+        expect([...change.deletes].sort()).toEqual([rootId, 'sub-todelete'].sort())
+
+        // recordLog: false —— 不记日志、不可撤销（条目数与游标均不变）
+        expect(store.operationLog.entries.length).toBe(entriesBefore)
+        expect(store.operationLog.cursor).toBe(cursorBefore)
+    })
+
+    test('deleteGraphTree 持久化提交失败：注册表与持久化均无变化（无半删），错误经 storageError 可见', () => {
+        const store = loadGoldenGraph()
+        const rootId = navigation.createRootGraph('待删根图')
+
+        commitGraphs({
+            upserts: [
+                {
+                    id: 'sub-todelete' as GraphId,
+                    kind: 'subgraph',
+                    title: '待删子图',
+                    parentGraphId: rootId,
+                    ownerNodeId: 'node-x' as NodeId,
+                    nodes: [],
+                    edges: [],
+                    cognitiveState: { foldedDependencies: [] },
+                },
+            ],
+            deletes: [],
+        })
+        lifecycleModule.useLifecycle().registerAllGraphs()
+
+        vi.spyOn(persistenceModule, 'commitGraphs').mockReturnValue({ ok: false, reason: 'quota-exceeded' })
+
+        navigation.deleteGraphTree(rootId)
+
+        // 落盘失败不推进内存：注册表与持久化均保持原样（无半删）
+        expect(store.storageError?.reason).toBe('quota-exceeded')
+        expect(store.graphRegistry.has(rootId)).toBe(true)
+        expect(store.graphRegistry.has('sub-todelete' as GraphId)).toBe(true)
+        expect(loadGraph(rootId).ok).toBe(true)
+        expect(loadGraph('sub-todelete' as GraphId).ok).toBe(true)
+    })
+
+    test('deleteGraphTree 删除后清除 lastActiveRootId（当它指向被删根图）', () => {
+        loadGoldenGraph()
+        const rootId = navigation.createRootGraph('待删根图')
+        saveLastActiveRootId(rootId)
+
+        // rootId 非当前视图（当前视图为金图）→ 允许删除
+        navigation.deleteGraphTree(rootId)
+
+        expect(loadLastActiveRootId()).toBeNull()
     })
 
     test('renameRootGraph 提交 update_graph 批：registry / 持久化更新、进操作日志、逆元携带旧 title', () => {

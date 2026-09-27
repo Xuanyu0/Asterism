@@ -1,45 +1,11 @@
 /**
- * 图谱树归属判定与树成员收集的工具。
+ * 图谱树成员收集的工具（{@link collectDescendantIds}）。
  *
  * @remarks
- * 本模块不持有状态：
- * - {@link isInGraphTree}：沿 parentGraphId 向上回溯的树归属判定（祖先图从持久化惰性加载）。
- * - {@link collectDescendantIds}：向下的树成员收集纯算法 —— 数据源与失败策略由调用方负责，
- *   本函数不碰 I/O、无失败通道。
+ * 纯算法、不持有状态：数据源与失败策略由调用方提供，本模块不碰 I/O、无失败通道。
  */
 
-import type { GraphData, GraphId } from '@my-project/graph-engine'
-
-import { loadGraph } from '@/persistence'
-
-/**
- * 沿 parentGraphId 链回溯，判断 graph 是否属于指定图谱树。
- *
- * @remarks
- * 祖先图从持久化惰性加载；环检测防止异常数据导致无限循环。
- * 供导航用例层 deleteGraphTree（级联删除树成员收集）使用。
- *
- * @param graph - 待判定归属的图
- * @param rootId - 根图 ID
- * @returns graph 自身或任一祖先图等于 rootId 时为 true。
- */
-export function isInGraphTree(graph: GraphData, rootId: GraphId): boolean {
-    if (graph.id === rootId) return true
-
-    let current = graph
-    const visited = new Set<GraphId>([graph.id])
-    while (current.parentGraphId) {
-        if (current.parentGraphId === rootId) return true
-        if (visited.has(current.parentGraphId)) return false // 环检测
-        visited.add(current.parentGraphId)
-
-        const result = loadGraph(current.parentGraphId)
-        if (!result.ok) return false
-
-        current = result.value
-    }
-    return false // 抵达某根图（parentGraphId === undefined），但不是我们的根图
-}
+import type { GraphId } from '@my-project/graph-engine'
 
 /**
  * 从 rootId 起做 BFS，收集自身与全部后代的图 id。

@@ -138,8 +138,9 @@ onMounted(() => {
     // 错误通知外部交互关闭：点击面板外任意处清错，随组件卸载移除
     window.addEventListener('pointerdown', handleErrorPanelPointerdown)
 
-    // 时序编排：全量注册 → 恢复上次视图根图（无则兜底创建）→ 切换视图
+    // 时序编排：全量注册 → 启动全量校验（base case，失败则阻断写入）→ 恢复上次视图根图（无则兜底创建）→ 切换视图
     useLifecycle().registerAllGraphs()
+    useLifecycle().validateRegistryOnStartup()
     const rootId = useLifecycle().ensureWorkspaceRoot()
     graphStore.loadGraphToView(rootId)
 

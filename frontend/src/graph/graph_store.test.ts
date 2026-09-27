@@ -3,26 +3,27 @@
  *
  * 功能：
  *     graph_store 错误出口行为的单元测试（08.2 行为变更断言 + 08.3 补全 + oracle 防回归）。
- *     覆盖 loadGraphToView 的 missing / corrupted 出口、祖先链断裂与环检测的开发者通道迁移。
+ *     覆盖 loadGraphToView 的 missing / corrupted 出口、祖先链断裂与环的终止行为、
+ *     base 校验（乐观模型 base case）写入口守卫与视图切换时的存活。
  *     （createRootGraph 幂等保护已随创建逻辑下沉至 useNavigation，测试见其对应文件。）
  *
  * 规则：
  *     1. validation 通道（lastValidationResult）= 图规则校验专用；missing 静默；
- *        corrupted 与链断裂 / 环走开发者通道（console.warn）。
+ *        corrupted 走开发者通道（console.warn）。
  *     2. missing / corrupted 断言以预置 sentinel 证明"既不写也不清 lastValidationResult"。
- *     3. 祖先链断裂 / 环的开发者通道报告在 buildGraphPath 回溯过程中产出且恰好一次
- *        （loadGraphToView 不重复报告），断言 message 含关键 id。
+ *     3. 祖先链断裂 / 环的报告归引擎注册表不变量；buildGraphPath 只终止回溯（visited），
+ *        不再产出开发者通道输出，断言其不死循环（graphPath 终止断言）。
  *     4. 规则校验路径（commitBatchToGraphs / 工具层）的 lastValidationResult 行为由
  *        useGraphOperation 测试覆盖，不在此重复。
  */
 
 import { useGraphStore, resetGraphStoreForTests } from '@/graph/graph_store'
 import { registerGraph } from '@/graph/graph_registry'
-import { commitGraphs } from '@/persistence'
+import { commitGraphs, loadGraph } from '@/persistence'
 import * as medium from '@/persistence/medium/local_storage'
 import { createGoldenTestGraphV2, createNode } from '@/dev/test_case_factory'
 
-import type { GraphData, GraphId, NodeId } from '@my-project/graph-engine'
+import type { GraphData, GraphId, NodeId, ValidationResult } from '@my-project/graph-engine'
 
 describe('graph_store loadGraphToView 错误出口（08.2）', () => {
     beforeEach(() => {
@@ -80,7 +81,7 @@ describe('graph_store loadGraphToView 错误出口（08.2）', () => {
         expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('graph-corrupt'))
     })
 
-    test('祖先链断裂：图加载成功返回 true，不再写 lastValidationResult，message 含三要素（graphId / terminalId / 缺失父图 id）', () => {
+    test('祖先链断裂：图加载成功返回 true，不再走开发者通道，且回溯在断裂处终止', () => {
         // 子图的父图不存在 → buildGraphPath 回溯在子图处中断
         commitGraphs({
             upserts: [
@@ -104,16 +105,13 @@ describe('graph_store loadGraphToView 错误出口（08.2）', () => {
 
         expect(loaded).toBe(true)
         expect(store.lastValidationResult).toBeNull()
-        // 恰好一次：报告只在 buildGraphPath 断裂点产出，loadGraphToView 不重复报告
-        expect(warnSpy).toHaveBeenCalledTimes(1)
-        expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('[data-integrity]'))
-        expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('ANCESTOR_CHAIN_BROKEN'))
-        // 三要素：发起回溯的 graphId / 断裂处 terminalId（此处同为断裂子图）/ 缺失父图 id
-        expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('graph-broken-sub'))
-        expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('graph-missing-parent'))
+        // 报告归引擎注册表不变量：buildGraphPath 不再产出开发者通道输出
+        expect(warnSpy).not.toHaveBeenCalled()
+        // 回溯在断裂处终止：path 只到断裂子图（不死循环）
+        expect(store.graphPath).toEqual(['graph-broken-sub'])
     })
 
-    test('环检测：parentGraphId 链成环（A→B→A），console.warn 恰好一次且含 CYCLE_DETECTED 与环入口 id', () => {
+    test('环检测：parentGraphId 链成环（A→B→A）不死循环，回溯在环入口终止', () => {
         // 构造成环的持久化数据：A.parentGraphId = B，B.parentGraphId = A
         commitGraphs({
             upserts: [
@@ -143,17 +141,15 @@ describe('graph_store loadGraphToView 错误出口（08.2）', () => {
         const store = useGraphStore()
         const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {})
 
-        // 加载 A 触发 buildGraphPath：A → B → 回溯到 A 时命中环检测
+        // 加载 A 触发 buildGraphPath：A → B → 回溯到 A 时命中 visited，终止
         const loaded = store.loadGraphToView('graph-cyc-a' as GraphId)
 
         expect(loaded).toBe(true)
         expect(store.lastValidationResult).toBeNull()
-        // 恰好一次：环检测报告只在 buildGraphPath 环 break 处产出
-        expect(warnSpy).toHaveBeenCalledTimes(1)
-        expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('[data-integrity]'))
-        expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('CYCLE_DETECTED'))
-        // 环入口 id（被重复访问的父图）应在 message 中
-        expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('graph-cyc-a'))
+        // 报告归引擎注册表不变量：buildGraphPath 不再产出开发者通道输出
+        expect(warnSpy).not.toHaveBeenCalled()
+        // visited 终止环：path = [环入口 cyc-b, cyc-a]，调用正常返回（未死循环）
+        expect(store.graphPath).toEqual(['graph-cyc-b', 'graph-cyc-a'])
     })
 
     test('落盘失败：内存注册表不前进、storageError 置位、返回 STORAGE_WRITE_FAILED', () => {
@@ -195,5 +191,186 @@ describe('graph_store loadGraphToView 错误出口（08.2）', () => {
         // 内存不前进：注册表未替换、日志未追加
         expect(store.graphRegistry.get('graph-write-fail' as GraphId)!.nodes).toHaveLength(0)
         expect(store.operationLog.entries).toHaveLength(0)
+    })
+})
+
+describe('base 校验守卫（乐观模型 base case）', () => {
+    beforeEach(() => {
+        resetGraphStoreForTests()
+        medium.resetMediumForTests()
+        vi.restoreAllMocks()
+    })
+
+    afterAll(() => {
+        medium.resetMediumForTests()
+        vi.restoreAllMocks()
+    })
+
+    /** base 校验失败结果（模拟引擎注册表体检失败）。 */
+    function baseFailure(): ValidationResult {
+        return {
+            valid: false,
+            issues: [
+                {
+                    severity: 'error',
+                    code: 'GRAPH_ROOT_UNRESOLVABLE',
+                    message: '注册表体检失败',
+                    targetType: 'graph',
+                    targetId: 'graph-base',
+                },
+            ],
+        }
+    }
+
+    /** 注册一张空根图，返回 store 与图。 */
+    function registerBaseGraph() {
+        const store = useGraphStore()
+        const graph: GraphData = {
+            id: 'graph-base' as GraphId,
+            kind: 'root',
+            title: 'base 图',
+            nodes: [],
+            edges: [],
+            cognitiveState: { foldedDependencies: [] },
+        }
+        registerGraph(store.graphRegistry, graph)
+        return { store, graph }
+    }
+
+    /** 构造一张空根图（不落盘；供 loadGraphToView 视图切换用例）。 */
+    function createRootGraphForLoad(id: GraphId, title: string): GraphData {
+        return {
+            id,
+            kind: 'root',
+            title,
+            nodes: [],
+            edges: [],
+            cognitiveState: { foldedDependencies: [] },
+        }
+    }
+
+    test('baseValidationResult === null 时写入正常（守卫不误伤）', () => {
+        const { store, graph } = registerBaseGraph()
+        expect(store.baseValidationResult).toBeNull()
+
+        const { validation } = store.commitBatchToGraphs([
+            {
+                kind: 'inGraph',
+                graph,
+                operations: [
+                    {
+                        type: 'add_node',
+                        node: createNode({
+                            id: 'node-ok' as NodeId,
+                            graphId: graph.id,
+                            label: '正常节点',
+                            position: { x: 0, y: 0 },
+                        }),
+                    },
+                ],
+            },
+        ])
+
+        expect(validation.valid).toBe(true)
+        expect(store.graphRegistry.get('graph-base' as GraphId)!.nodes).toHaveLength(1)
+        expect(store.operationLog.entries).toHaveLength(1)
+    })
+
+    test('baseValidationResult !== null 时 commitBatchToGraphs 拒绝写入：注册表 / 持久化 / 日志均不变', () => {
+        const { store, graph } = registerBaseGraph()
+        const failure = baseFailure()
+        store.baseValidationResult = failure
+
+        const { validation } = store.commitBatchToGraphs([
+            {
+                kind: 'inGraph',
+                graph,
+                operations: [
+                    {
+                        type: 'add_node',
+                        node: createNode({
+                            id: 'node-blocked' as NodeId,
+                            graphId: graph.id,
+                            label: '被拒节点',
+                            position: { x: 0, y: 0 },
+                        }),
+                    },
+                ],
+            },
+        ])
+
+        // 回放 base 校验结果，归因指向既有坏数据
+        expect(validation).toEqual(failure)
+        expect(store.lastValidationResult).toEqual(failure)
+        // 注册表 / 持久化 / 日志均不变
+        expect(store.graphRegistry.get('graph-base' as GraphId)!.nodes).toHaveLength(0)
+        expect(loadGraph('graph-base' as GraphId).ok).toBe(false)
+        expect(store.operationLog.entries).toHaveLength(0)
+    })
+
+    test('base 校验失败阻断 undo / redo 重放批', () => {
+        const { store, graph } = registerBaseGraph()
+        const failure = baseFailure()
+
+        // 正常提交一条日志
+        store.commitBatchToGraphs([
+            {
+                kind: 'inGraph',
+                graph,
+                operations: [
+                    {
+                        type: 'add_node',
+                        node: createNode({
+                            id: 'node-1' as NodeId,
+                            graphId: graph.id,
+                            label: '节点1',
+                            position: { x: 0, y: 0 },
+                        }),
+                    },
+                ],
+            },
+        ])
+        expect(store.operationLog.cursor).toBe(0)
+
+        // undo 被阻断：游标与注册表不变
+        store.baseValidationResult = failure
+        expect(store.undo()).toBe(false)
+        expect(store.operationLog.cursor).toBe(0)
+        expect(store.graphRegistry.get('graph-base' as GraphId)!.nodes).toHaveLength(1)
+
+        // 清 base 失败，正常 undo 建立 redoStack
+        store.baseValidationResult = null
+        expect(store.undo()).toBe(true)
+        expect(store.redoStack).toEqual([0])
+        expect(store.graphRegistry.get('graph-base' as GraphId)!.nodes).toHaveLength(0)
+
+        // redo 被阻断
+        store.baseValidationResult = failure
+        expect(store.redo()).toBe(false)
+        expect(store.operationLog.cursor).toBe(-1)
+        expect(store.graphRegistry.get('graph-base' as GraphId)!.nodes).toHaveLength(0)
+    })
+
+    test('base 失败在视图切换时存活；base 成立后切图恢复清空', () => {
+        const store = useGraphStore()
+        const failure = baseFailure()
+
+        // 两张可加载根图：loadGraphToView 只切换视图，不要求预注册
+        const first = createRootGraphForLoad('graph-view-a' as GraphId, '视图图 A')
+        const second = createRootGraphForLoad('graph-view-b' as GraphId, '视图图 B')
+        commitGraphs({ upserts: [first, second], deletes: [] })
+
+        store.baseValidationResult = failure
+        store.lastValidationResult = failure
+
+        expect(store.loadGraphToView(first.id)).toBe(true)
+        // base 失败是注册表级事实：切图不清空，且 baseValidationResult 不变
+        expect(store.lastValidationResult).toEqual(failure)
+        expect(store.baseValidationResult).toEqual(failure)
+
+        // base 成立后，切图恢复清空 lastValidationResult（原行为不回归）
+        store.baseValidationResult = null
+        expect(store.loadGraphToView(second.id)).toBe(true)
+        expect(store.lastValidationResult).toBeNull()
     })
 })

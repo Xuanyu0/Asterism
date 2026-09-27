@@ -209,6 +209,9 @@ describe('双存接线（commitBatchToGraphs → CommitLog）', () => {
             parentGraphId: ROOT,
             ownerNodeId: 'node-owner' as NodeId,
         })
+        // 父根图一并入夹具 registry（与真实 store 一致：registry 是全量注册的），
+        // 否则 add_graph 的 parentGraphId 悬空被树级不变量拒绝
+        registerGraphs(store, makeGraph(ROOT))
 
         store.commitBatchToGraphs([
             {
@@ -698,6 +701,8 @@ describe('图级操作（add_graph / delete_graph）与视图一致性', () => {
             parentGraphId: ROOT,
             ownerNodeId: 'node-owner' as NodeId,
         })
+        // 父根图一并入夹具 registry，避免 add_graph 的 parentGraphId 悬空
+        registerGraphs(store, makeGraph(ROOT))
 
         // 模拟 induce 子图批：add_graph 空壳（graphLevel 批）+ 子图内 add_node 填充（inGraph 批）
         store.commitBatchToGraphs([
@@ -759,6 +764,8 @@ describe('图级操作（add_graph / delete_graph）与视图一致性', () => {
             parentGraphId: ROOT,
             ownerNodeId: 'node-owner' as NodeId,
         })
+        // 父根图一并入夹具 registry，避免 add_graph 的 parentGraphId 悬空
+        registerGraphs(store, makeGraph(ROOT))
 
         // 先注册 sub（add_graph 批注册 + 持久化）
         store.commitBatchToGraphs([
@@ -802,6 +809,8 @@ describe('图级操作（add_graph / delete_graph）与视图一致性', () => {
         // root 先持久化并加载为视图（保证 undo 上溯时父图在 registry 中可达）
         commitGraphs({ upserts: [root], deletes: [] })
         store.loadGraphToView(ROOT)
+        // loadGraphToView 不注册——父根图显式入 registry，避免 add_graph 的 parentGraphId 悬空
+        registerGraphs(store, root)
 
         // 提交 add_graph + 子图内 add_node 的批
         store.commitBatchToGraphs([
@@ -849,6 +858,8 @@ describe('图级操作（add_graph / delete_graph）与视图一致性', () => {
 
         commitGraphs({ upserts: [root], deletes: [] })
         store.loadGraphToView(ROOT)
+        // loadGraphToView 不注册——父根图显式入 registry，避免 add_graph 的 parentGraphId 悬空
+        registerGraphs(store, root)
         store.commitBatchToGraphs([
             {
                 kind: 'graphLevel',
