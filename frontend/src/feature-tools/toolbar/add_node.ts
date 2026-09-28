@@ -16,7 +16,8 @@
  *        碰撞时叠加 preview-collision 红色高亮。
  *     2. onCanvasClick 将预览节点定格在点击位置并创建 DraftNode；confirm 前
  *        画布保留预览节点，提交后经 GraphData 更新无缝替换为真实节点。
- *     3. onConfirm 校验 label → 构造 NodeData → 经用例层 commitToCurrentGraph → 清 draft → deactivate。
+ *     3. onConfirm 先经 semantic_gate.gateNodeAddition（空标签 / 碰撞）→ 通过才构造
+ *        NodeData → commitToCurrentGraph → 清 draft；命中则保留 draft。
  *     4. deactivate / onCancel 时停止光标追踪、清除草稿与预览。
  */
 
@@ -24,11 +25,13 @@ import { ref, computed } from 'vue'
 
 import { useGraphStore } from '@/graph/graph_store'
 import { useGraphOperation } from '@/graph/use-case/useGraphOperation'
+import { gateNodeAddition } from '@/graph/use-case/semantic_gate'
+import { computeNodeRadiusOverrides } from '@/graph/utils/node_radius'
 import { generateNodeId } from '@my-project/graph-engine'
 import { useRenderer } from '@/cytoscape/useRenderer'
 import { previewAddNode } from '@/feature-tools/preview/preview_engine'
 
-import type { KnowledgeNodeKind, NodePosition } from '@my-project/graph-engine'
+import type { KnowledgeNodeData, KnowledgeNodeKind, NodePosition } from '@my-project/graph-engine'
 
 import type { ToolId, ToolHandler, ToolNotification } from '../types'
 
@@ -61,7 +64,7 @@ export function useAddNodeTool(kind: 'real' | 'virtual'): ToolHandler {
     const isActive = ref(false)
     const draftNode = ref<DraftNode | null>(null)
 
-    /** 碰撞通知消息。null = 无通知。点击碰撞位置时设置，下次成功点击清除。 */
+    /** 校验失败通知消息。null = 无通知。提交前 gate（碰撞 / 空标签）命中时设置，成功提交或取消时清除。 */
     const collisionMessage = ref<string | null>(null)
 
     // ── 命令式变量 ──
@@ -72,8 +75,8 @@ export function useAddNodeTool(kind: 'real' | 'virtual'): ToolHandler {
         return isActive.value ? 'cursor-crosshair' : null
     })
 
-    // 碰撞消息 → 工具通知面板（Graph.vue 消费 activeHandler.notification 渲染）。
-    // 点击碰撞位置时置入；再次点击无碰撞处或取消时清除。
+    // 校验失败消息 → 工具通知面板（Graph.vue 消费 activeHandler.notification 渲染）。
+    // 点击碰撞位置或确认时 gate 命中时置入；再次点击无碰撞处或取消时清除。
     const notification = computed<ToolNotification | null>(() => {
         if (!isActive.value || collisionMessage.value === null) return null
 
@@ -143,12 +146,10 @@ export function useAddNodeTool(kind: 'real' | 'virtual'): ToolHandler {
             return
         }
 
-        // 空 label 不再前端预校验构造——提交后由引擎 validateAddNode 拒绝（EMPTY_LABEL），
-        // 校验结果经 commitBatchToGraphs 同步到 lastValidationResult，draftNode 保留不清空
         const trimmedLabel = label.trim()
 
-        const node = {
-            role: 'knowledge' as const,
+        const node: KnowledgeNodeData = {
+            role: 'knowledge',
             id: generateNodeId(),
             graphId: graphStore.graphView.id,
             kind,
@@ -160,6 +161,19 @@ export function useAddNodeTool(kind: 'real' | 'virtual'): ToolHandler {
                 y: draftNode.value.y,
             },
         }
+
+        // 提交前语义 gate（空标签 / 碰撞）：命中则不提交并保留 draft，让用户就地修改
+        const gate = gateNodeAddition({
+            graph: graphStore.graphView,
+            node,
+            nodeRadiusOverrides: computeNodeRadiusOverrides(graphStore.graphView),
+        })
+        if (gate.blocked) {
+            collisionMessage.value = gate.message
+            return
+        }
+
+        collisionMessage.value = null
 
         const validation = operations.commitToCurrentGraph(
             [

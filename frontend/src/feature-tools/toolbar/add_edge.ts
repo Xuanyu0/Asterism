@@ -12,11 +12,12 @@ import { ref, computed } from 'vue'
 
 import { useGraphStore } from '@/graph/graph_store'
 import { useGraphOperation } from '@/graph/use-case/useGraphOperation'
+import { gateEdgeAddition } from '@/graph/use-case/semantic_gate'
 import { useRenderer } from '@/cytoscape/useRenderer'
 import { previewAddEdge } from '@/feature-tools/preview/preview_engine'
 import { generateEdgeId } from '@my-project/graph-engine'
 
-import type { GraphData, NodeId } from '@my-project/graph-engine'
+import type { EdgeData, GraphData, NodeId } from '@my-project/graph-engine'
 
 import type { ToolId, ToolHandler, ToolNotification } from '../types'
 
@@ -32,12 +33,25 @@ export function useAddEdgeTool(kind: 'real' | 'virtual', direction: 'directed' |
     /** 当前预览的目标节点。非空 = 画布处于预览态；供 hover 离开 / 提交成功 / deactivate 复位，deactivate 据此判断是否切回真实图。 */
     const hoverTargetId = ref<NodeId | null>(null)
 
+    /** 提交前语义 gate（端点 kind / 环）命中的消息。null = 无通知。 */
+    const gateMessage = ref<string | null>(null)
+
     const cursorClass = computed<string | null>(() => {
         if (!isActive.value) return null
         return sourceNodeId.value !== null ? 'cursor-cell' : 'cursor-crosshair'
     })
 
-    const notification = computed<ToolNotification | null>(() => null)
+    const notification = computed<ToolNotification | null>(() => {
+        if (!isActive.value || gateMessage.value === null) return null
+
+        return {
+            visible: true,
+            message: gateMessage.value,
+            onCancel: () => {
+                gateMessage.value = null
+            },
+        }
+    })
 
     // ── 生命周期 ──
 
@@ -66,6 +80,7 @@ export function useAddEdgeTool(kind: 'real' | 'virtual', direction: 'directed' |
         }
 
         sourceNodeId.value = null
+        gateMessage.value = null
         isActive.value = false
     }
 
@@ -123,12 +138,13 @@ export function useAddEdgeTool(kind: 'real' | 'virtual', direction: 'directed' |
     /**
      * 说明：
      *
-     *     处理节点点击。第一次点击记录 source，第二次点击碰撞校验通过后创建边。
+     *     处理节点点击。第一次点击记录 source，第二次点击碰撞 + 语义校验通过后创建边。
      *
      * 调用契约：
      *
-     *     1. 校验失败或任一端碰撞 → 忽略点击，sourceNodeId 保持可重试。
-     *     2. Graph.vue 内的 watch(graphView) 会自动触发 syncFromGraphData 同步真实图，无需手动 sync。
+     *     1. 碰撞校验失败或任一端碰撞 → 忽略点击，sourceNodeId 保持可重试。
+     *     2. 语义 gate（端点 kind / 环）命中 → 设 notification + 忽略点击，sourceNodeId 保持可重试。
+     *     3. Graph.vue 内的 watch(graphView) 会自动触发 syncFromGraphData 同步真实图，无需手动 sync。
      */
     function onNodeClick(nodeId: NodeId): void {
         // 第一次点击：记录 source 并施加起点高亮
@@ -158,7 +174,7 @@ export function useAddEdgeTool(kind: 'real' | 'virtual', direction: 'directed' |
             return
         }
 
-        const edge = {
+        const edge: EdgeData = {
             id: generateEdgeId(),
             graphId: graphStore.graphView.id,
             source: sourceNodeId.value,
@@ -167,6 +183,15 @@ export function useAddEdgeTool(kind: 'real' | 'virtual', direction: 'directed' |
             direction,
             label: '',
         }
+
+        // 提交前语义 gate（端点 kind / 有向实边环）：命中则不提交并保持 source 选中，便于用户改选目标
+        const gate = gateEdgeAddition({ graph: graphStore.graphView, edge })
+        if (gate.blocked) {
+            gateMessage.value = gate.message
+            return
+        }
+
+        gateMessage.value = null
 
         const validation = operations.commitToCurrentGraph(
             [

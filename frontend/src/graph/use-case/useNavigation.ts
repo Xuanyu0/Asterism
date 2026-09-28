@@ -21,6 +21,8 @@ import { lookupGraph } from '@/graph/graph_registry'
 import { reportStorageUnavailable } from '@/graph/utils/data_integrity_reporter'
 import { createEmptyRootGraph } from '@/graph/utils/empty_root_graph'
 
+import { gateRootTitle } from './semantic_gate'
+
 /**
  * 根图谱列表项的摘要信息，供导航卡片展示根图谱列表。
  * 只包含列表展示所需的最小字段，不携带 nodes / edges。
@@ -100,15 +102,14 @@ export interface NavigationAPI {
      * 不直接写持久化 / registerGraph。opts.id 指定固定 GraphId（幂等——已存在则跳过创建）：
      * dev 种子数据（bootstrap）用它保证跨图引用（sourceGraphId）指向稳定 ID；
      * 生产路径（NavigationPanel）不传，走随机 ID。
-     * 空名 / 重名（root 图间 title 唯一）由引擎 add_graph 校验兜底（EMPTY_TITLE /
-     * TITLE_DUPLICATE），校验失败整批丢弃、图不落库——本函数无失败信号通道，
-     * 调用方应在提交前完成重名预检（导航面板新建表单）。
+     * 提交前经 gateRootTitle 判定空名（EMPTY_TITLE）/ 重名（TITLE_DUPLICATE），命中则
+     * 不提交、写 lastValidationResult 并返回 null——调用方据此避免切换到不存在的图。
      *
      * @param title - 根图名称
      * @param opts - [可选] 指定固定 GraphId
-     * @returns 根图 ID（新建或已存在的原 ID）。
+     * @returns 新建（或已存在）根图 ID；title gate 命中时 null（不落库）。
      */
-    createRootGraph(title: string, opts?: { id?: GraphId }): GraphId
+    createRootGraph(title: string, opts?: { id?: GraphId }): GraphId | null
 
     /**
      * 重命名根图谱：整图替换并提交 update_graph 图级批（recordLog 默认 true，进操作日志）。
@@ -118,8 +119,8 @@ export interface NavigationAPI {
      * （不抛异常、不提交）。正常路径构造全量新图 { ...target, title, updatedAt: undefined } 提交——
      * updatedAt 显式剔除由引擎按 executedAt 补写（刷新时间戳）；逆元快照携带旧图
      * （含旧 updatedAt），undo 经 update_graph 逆元恢复历史时刻。
-     * 空名（EMPTY_TITLE）/ 重名（TITLE_DUPLICATE）由引擎校验返回，commitBatchToGraphs
-     * 内部已写入 lastValidationResult。
+     * 提交前经 gateRootTitle 判定空名（EMPTY_TITLE）/ 重名（TITLE_DUPLICATE），命中则
+     * 不提交、写 lastValidationResult 并返回同 issues 的失败结果。
      *
      * @param graphId - 目标根图谱 ID（须在注册表）
      * @param title - 新标题（trim 后入库）
@@ -203,7 +204,8 @@ function createNavigation(): NavigationAPI {
         return infos.sort((a, b) => a.title.localeCompare(b.title, 'zh-Hans-CN'))
     }
 
-    function createRootGraph(title: string, opts?: { id?: GraphId }): GraphId {
+    function createRootGraph(title: string, opts?: { id?: GraphId }): GraphId | null {
+        const graphStore = useGraphStore()
         const id = opts?.id ?? graphEngine.generateGraphId()
 
         // 幂等：指定 ID 且图已存在时直接返回原 ID，不覆盖
@@ -211,11 +213,16 @@ function createNavigation(): NavigationAPI {
             return id
         }
 
+        // 提交前 title gate：空名 / 重名 → 不提交、写 lastValidationResult、返回 null（消除幽灵 id）
+        const gate = gateRootTitle({ registry: graphStore.graphRegistry, graphId: id, title })
+        if (gate.blocked) {
+            return null
+        }
+
         const graph = createEmptyRootGraph(id, title)
 
-        // 创建走 commitBatchToGraphs 统一管道（add_graph 信号 → 注册 + 持久化）；
-        // 空名 / 重名由引擎 add_graph 校验兜底（EMPTY_TITLE / TITLE_DUPLICATE），失败整批丢弃
-        useGraphStore().commitBatchToGraphs(
+        // 创建走 commitBatchToGraphs 统一管道（add_graph 信号 → 注册 + 持久化）
+        graphStore.commitBatchToGraphs(
             [
                 {
                     kind: 'graphLevel',
@@ -225,7 +232,7 @@ function createNavigation(): NavigationAPI {
             { recordLog: false },
         )
 
-        return id
+        return graph.id
     }
 
     function renameRootGraph(graphId: GraphId, title: string): ValidationResult {
@@ -248,12 +255,19 @@ function createNavigation(): NavigationAPI {
             return validation
         }
 
+        const trimmedTitle = title.trim()
+
+        // 提交前 title gate：空名 / 重名 → 不提交、写 lastValidationResult，返回同 issues 的失败结果
+        const gate = gateRootTitle({ registry: graphStore.graphRegistry, graphId, title: trimmedTitle })
+        if (gate.blocked) {
+            return { valid: false, issues: gate.issues }
+        }
+
         // 显式剔除 updatedAt：引擎按"携带值 ?? executedAt"补写（刷新为本次执行时刻）；
         // 逆元快照仍携带旧 updatedAt，undo 时经 update_graph 逆元恢复历史时刻
-        const nextGraph: GraphData = { ...target, title: title.trim(), updatedAt: undefined }
+        const nextGraph: GraphData = { ...target, title: trimmedTitle, updatedAt: undefined }
 
-        // recordLog 默认 true：更名反映用户认知活动，进操作日志（undo / redo 可回溯）；
-        // 空名 / 重名由引擎 update_graph 校验返回（EMPTY_TITLE / TITLE_DUPLICATE），内部已写 lastValidationResult
+        // recordLog 默认 true：更名反映用户认知活动，进操作日志（undo / redo 可回溯）
         return graphStore.commitBatchToGraphs([
             {
                 kind: 'graphLevel',

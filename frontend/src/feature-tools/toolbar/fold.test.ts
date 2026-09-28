@@ -67,6 +67,16 @@ describe('useFoldTool', () => {
         expect(after).toBe(before)
     })
 
+    test('对无依赖节点折叠被 gate 拦住（不提交、有 notification）', () => {
+        // node-g6 无有向实边前置依赖 → gateDependencyCollapse 命中 NO_DEPENDENCY_TO_COLLAPSE
+        const store = useGraphStore()
+        const before = store.graphView!.cognitiveState.foldedDependencies.length
+        handler.onNodeClick!('node-g6')
+
+        expect(store.graphView!.cognitiveState.foldedDependencies.length).toBe(before)
+        expect(handler.notification).not.toBeNull()
+    })
+
     test('deactivate 取消激活', () => {
         handler.deactivate()
         expect(handler.isActive).toBe(false)

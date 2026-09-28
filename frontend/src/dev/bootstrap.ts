@@ -32,6 +32,7 @@ export function bootstrapDevTools(): void {
     const GOLDEN_ID = navigation.createRootGraph('金牌测试图', {
         id: 'graph-golden' as GraphId,
     })
+    if (GOLDEN_ID === null) return
     graphStore.loadGraphToView(GOLDEN_ID)
 
     // 首次创建：空图 = 未曾构造过节点/边/子图

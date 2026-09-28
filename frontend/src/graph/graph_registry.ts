@@ -26,7 +26,3 @@ export function registerGraph(registry: GraphRegistry, graph: GraphData): void {
 export function lookupGraph(registry: GraphRegistry, graphId: GraphId): GraphData | undefined {
     return registry.get(graphId)
 }
-
-export function unregisterGraph(registry: GraphRegistry, graphId: GraphId): boolean {
-    return registry.delete(graphId)
-}

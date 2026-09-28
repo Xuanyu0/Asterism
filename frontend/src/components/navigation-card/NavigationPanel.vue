@@ -9,7 +9,7 @@
  * 3. 更名 = 行内编辑：点击铅笔进入输入态（预填 + 聚焦），Enter / 失焦确认，Esc 取消。
  * 4. 删除需二次点击确认；当前根图不渲染删除按钮（更名按钮仍渲染，更名对当前根图允许）。
  * 5. 编辑态与删除 armed 态互斥：同一行同一时刻只处于一种操作状态。
- * 6. 本组件自管理 rootInfos / newRootTitle / editingId / editTitle / armedDeleteId / noticeText 状态。
+ * 6. 本组件自管理 rootInfos / newRootTitle / editingId / editTitle / armedDeleteId 状态；校验失败**不就地提示** —— 错误消息统一由画布通知面板展示，组件只按 gate 结果拦截并保持编辑态。
  * 7. 导出选择弹窗为受控子组件：显隐（exportDialogVisible）与导出调用在本组件，
  *    弹窗只上报选中项与关闭。一次操作只导出一棵图谱树（规避浏览器连续多文件下载拦截）。
  */
@@ -25,12 +25,12 @@ import AsterismLogo from '@/assets/icon-asterism.svg?component'
 import { useGraphStore } from '@/graph/graph_store'
 import { useNavigation } from '@/graph/use-case/useNavigation'
 import { useGraphExport } from '@/graph/use-case/export_graphs'
+import { hasEmptyRootTitle } from '@/graph/use-case/semantic_gate'
 
 import GraphExportDialog from './GraphExportDialog.vue'
 
 // ── 常量（新建与更名流程共用） ──
 const ROOT_TITLE_MAX_LENGTH = 40
-const DUPLICATE_TITLE_NOTICE = '已存在同名根图谱'
 
 // 导出失败文案（按用例层 ExportResult 的失败成因区分），经既有存储错误通道展示
 const EXPORT_FAILURE_MESSAGES: Record<'unavailable' | 'unknown', string> = {
@@ -52,9 +52,6 @@ const emits = defineEmits<{
 const navigation = useNavigation()
 const graphExport = useGraphExport()
 
-// 新建 + 重命名共用的轻量提示文本（空名 / 重名 / 失败拦截反馈）
-const noticeText = ref('')
-
 // ── 根图谱列表 ──
 const rootInfos = ref<RootGraphInfo[]>([])
 function refreshRootInfos(): void {
@@ -73,21 +70,18 @@ function selectRootGraph(info: RootGraphInfo): void {
 
 // ── 新建根图谱 ──
 const newRootTitle = ref('')
-const canCreate = computed(() => newRootTitle.value.trim().length > 0)
+const canCreate = computed(() => !hasEmptyRootTitle(newRootTitle.value))
 function createAndSwitch(): void {
     const title = newRootTitle.value.trim()
-    if (!title) return
 
-    // 重名预检：createRootGraph 无失败信号通道（重名时拒绝创建但返回请求 ID），由 UI 先行拦截
-    // trim 语义与用例层一致：对已有标题与输入均 trim 后比较
-    if (rootInfos.value.some((info) => info.title.trim() === title.trim())) {
-        noticeText.value = DUPLICATE_TITLE_NOTICE
+    const graphId = navigation.createRootGraph(title)
+    if (graphId === null) {
+        // 失败（空名 / 重名）：不切图，也不在本组件就地提示；
+        // 错误消息由用例层写入统一校验通道，由画布通知面板展示
         return
     }
 
-    const graphId = navigation.createRootGraph(title)
     newRootTitle.value = ''
-    noticeText.value = ''
 
     emits('switchRootGraph', graphId)
     refreshRootInfos()
@@ -136,7 +130,6 @@ const editInputEl = ref<HTMLInputElement | null>(null)
 function startRename(info: RootGraphInfo): void {
     editingId.value = info.id
     editTitle.value = info.title
-    noticeText.value = ''
     armedDeleteId.value = null
     void nextTick(() => editInputEl.value?.focus())
 }
@@ -144,41 +137,26 @@ function startRename(info: RootGraphInfo): void {
 function cancelRename(): void {
     editingId.value = null
     editTitle.value = ''
-    noticeText.value = ''
 }
 
 /**
- * 提交行内更名：空名本地拦截（保持编辑态 + 轻量提示，不提交）；
- * 重名由引擎 update_graph 校验返回 TITLE_DUPLICATE issue（保持编辑态）；
+ * 提交行内更名：空名 / 重名由用例层 gate 判定（EMPTY_TITLE / TITLE_DUPLICATE issue 写入
+ * lastValidationResult 并随返回值透传，保持编辑态，不提交）；
  * 成功（validation.valid）退出编辑态并刷新列表。
+ * 失败消息不在本组件就地展示 —— 由画布通知面板统一呈现。
  */
 function confirmRename(): void {
     const targetId = editingId.value
     if (targetId === null) return
 
     const title = editTitle.value.trim()
-    if (!title) {
-        noticeText.value = '名称不能为空'
-        return
-    }
 
     const validation = navigation.renameRootGraph(targetId, title)
     if (validation.valid) {
         cancelRename()
         refreshRootInfos()
-        return
     }
-
-    // 失败（含引擎 EMPTY_TITLE / TITLE_DUPLICATE）：保持编辑态 + 按 issue 提示
-    if (validation.issues.some((issue) => issue.code === 'TITLE_DUPLICATE')) {
-        noticeText.value = DUPLICATE_TITLE_NOTICE
-        return
-    }
-    if (validation.issues.some((issue) => issue.code === 'EMPTY_TITLE')) {
-        noticeText.value = '名称不能为空'
-        return
-    }
-    noticeText.value = '重命名失败，请重试'
+    // 失败（含 gate 的 EMPTY_TITLE / TITLE_DUPLICATE）：保持编辑态，消息由画布通知面板展示
 }
 
 /**
@@ -289,8 +267,6 @@ function handleExportRootGraph(rootId: GraphId): void {
             </li>
         </ul>
 
-        <p v-if="noticeText" class="panel-notice">{{ noticeText }}</p>
-
         <form class="create-row" v-on:submit.prevent="createAndSwitch">
             <input
                 v-model="newRootTitle"
@@ -298,7 +274,6 @@ function handleExportRootGraph(rootId: GraphId): void {
                 class="text-input"
                 placeholder="新根图谱名称…"
                 v-bind:maxlength="ROOT_TITLE_MAX_LENGTH"
-                v-on:input="noticeText = ''"
             />
             <button type="submit" class="create-btn" v-bind:disabled="!canCreate" v-bind:title="'创建并切换'">
                 <PlusIcon class="size-4" />
@@ -475,14 +450,6 @@ function handleExportRootGraph(rootId: GraphId): void {
     border-color: #dc2626;
     color: #ffffff;
     font-weight: 600;
-}
-
-/* 轻量提示（空名 / 重名拦截等） */
-.panel-notice {
-    margin: 0;
-    padding: 0 2px;
-    font-size: 11px;
-    color: #dc2626;
 }
 
 .create-row {

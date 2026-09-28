@@ -20,7 +20,7 @@
  * 3. 每用例独立环境：resetGraphStoreForTests() + resetMediumForTests() + vi.restoreAllMocks()。
  * 4. 010.1 缺陷 #1（删除带关联边节点的撤销失败）与缺陷 #2（多级 undo 链 DataCloneError）
  *    已由 010.1 回流修复（D1 操作级逆序、D2 状态去 proxy 化）；后续 EDGE 端点检查迁入
- *    Phase 3 不变量、undo/redo 撤销 skipValidate 改走完整校验后，D1 的批内依赖误报被根治。
+ *    Phase 3 不变量、undo/redo 撤销改走完整校验后，D1 的批内依赖误报被根治。
  *    原「已知缺陷暴露」describe 的两条测试现为回归保护，不再预期失败。
  */
 
@@ -1056,8 +1056,8 @@ describe('边界', () => {
  *     [add_edge, add_node]）。
  *     修复（两层）：
  *     1. 逆元改「操作级逆序」（perOpReversals.reverse().flat()）——保证单 op 逆元内部序；
- *     2. EDGE 端点检查迁入 Phase 3 悬空边不变量 + undo/redo 撤销 skipValidate（走完整
- *        Phase 1 + Phase 3 校验）——批内 add_edge 依赖同批 add_node 重建端点的场景由
+ *     2. EDGE 端点检查迁入 Phase 3 悬空边不变量 + undo/redo 撤销改走完整校验（Phase 1 + Phase 3）——
+ *        批内 add_edge 依赖同批 add_node 重建端点的场景由
  *        Phase 3 在 dry-run 结果图校验，不再基于输入图必然误报。
  *
  * 缺陷 #2 —— 多级 undo 链抛 DataCloneError（已修复，D2）：

@@ -122,15 +122,16 @@ describe('useAddNodeTool', () => {
         expect(store.graphView!.nodes.length).toBe(7)
     })
 
-    test('空 label 提交由引擎拒绝（EMPTY_LABEL）', () => {
+    test('空 label 提交由工具 gate 拦住（EMPTY_LABEL：不提交、draft 保留、有 notification）', () => {
         handler.onCanvasClick!({ x: 999, y: 999 })
         handler.onConfirm!('', '摘要')
 
         const store = useGraphStore()
         expect(store.graphView!.nodes.length).toBe(6)
-        expect(store.lastValidationResult).not.toBeNull()
-        expect(store.lastValidationResult!.valid).toBe(false)
-        expect(store.lastValidationResult!.issues.some((issue) => issue.code === 'EMPTY_LABEL')).toBe(true)
+        expect(handler.draftNode).not.toBeNull()
+        expect(handler.notification).not.toBeNull()
+        expect(handler.notification!.message).toContain('标签')
+        expect(store.lastValidationResult?.issues.some((issue) => issue.code === 'EMPTY_LABEL')).toBe(true)
     })
 
     test('deactivate 清除草稿', () => {

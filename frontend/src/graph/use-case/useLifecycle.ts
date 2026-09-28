@@ -23,6 +23,8 @@ import {
 } from '@/graph/utils/data_integrity_reporter'
 import { createEmptyRootGraph } from '@/graph/utils/empty_root_graph'
 
+import { findAvailableRootTitle } from './semantic_gate'
+
 /**
  * useLifecycle 返回的生命周期用例单例 API。
  */
@@ -68,8 +70,10 @@ export interface LifecycleAPI {
      *
      * @remarks
      * 无副作用（不做注册）——注册由 registerAllGraphs 负责，本函数只恢复或创建。
-     * 创建兜底根图（title '新图谱'）经 store.commitBatchToGraphs 统一管道
-     * （add_graph 信号操作，recordLog: false），不直接写持久化 / registerGraph。
+     * 创建兜底根图经 store.commitBatchToGraphs 统一管道（add_graph 信号操作，recordLog: false），
+     * 不直接写持久化 / registerGraph。
+     * 标题优先取「新图谱」，重名时经 findAvailableRootTitle 避让（追加序号），不阻断创建——
+     * 并存同名根图不得使兜底创建失败（否则落空为空白工作区）。
      *
      * @returns 可用的根图 ID（恢复的或新建的）。
      */
@@ -154,9 +158,19 @@ function createLifecycle(): LifecycleAPI {
         const restoredRootId = restoreLastActiveRootId()
         if (restoredRootId) return restoredRootId
 
+        const store = useGraphStore()
+        const graphId = generateGraphId()
+
+        // 重名避让（非阻断）：并存同名根图不得使兜底创建失败
+        const title = findAvailableRootTitle({
+            registry: store.graphRegistry,
+            graphId,
+            preferred: '新图谱',
+        })
+
         // 无健康根图：构造空根图并走统一管道创建（add_graph 信号 → 注册 + 持久化）
-        const graph = createEmptyRootGraph(generateGraphId(), '新图谱')
-        useGraphStore().commitBatchToGraphs(
+        const graph = createEmptyRootGraph(graphId, title)
+        store.commitBatchToGraphs(
             [
                 {
                     kind: 'graphLevel',

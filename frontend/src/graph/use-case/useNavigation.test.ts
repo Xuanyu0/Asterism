@@ -4,8 +4,8 @@
  * 功能：
  *     导航用例层（useNavigation）的集成测试。
  *     覆盖单例性、导航派生（面包屑 / currentRootId / isAtRoot / parentGraphId / hasCurrentGraph）、
- *     切图与图谱树管理、createRootGraph 统一管道创建（含 opts.id 幂等，重名由引擎 add_graph 校验兜底）、
- *     renameRootGraph 更名（update_graph 批构造 / TARGET_NOT_FOUND·引擎 EMPTY_TITLE·TITLE_DUPLICATE 防御 / 列表重排 / undo·redo 集成）。
+ *     切图与图谱树管理、createRootGraph 统一管道创建（含 opts.id 幂等，空名 / 重名由调用方 title gate 拦住）、
+ *     renameRootGraph 更名（update_graph 批构造 / TARGET_NOT_FOUND·gate EMPTY_TITLE·TITLE_DUPLICATE 防御 / 列表重排 / undo·redo 集成）。
  *
  * 规则：
  *     1. 使用金牌图（graph-golden 根图 + sub-golden 子图）作为测试数据。
@@ -127,7 +127,7 @@ describe('useNavigation', () => {
     test('createRootGraph 创建根图：registry 可查、持久化可见、listRootGraphInfos 可见', () => {
         loadGoldenGraph()
 
-        const id = navigation.createRootGraph('新建根图')
+        const id = navigation.createRootGraph('新建根图')!
         expect(id).toBeTruthy()
         // registry 可查（add_graph 信号已注册）
         expect(storeModule.useGraphStore().graphRegistry.has(id)).toBe(true)
@@ -167,7 +167,7 @@ describe('useNavigation', () => {
     test('deleteGraphTree 级联删除根图，listRootGraphInfos 不再可见', () => {
         loadGoldenGraph()
 
-        const id = navigation.createRootGraph('待删除图')
+        const id = navigation.createRootGraph('待删除图')!
         expect(navigation.listRootGraphInfos().some((info) => info.id === id)).toBe(true)
 
         navigation.deleteGraphTree(id)
@@ -176,7 +176,7 @@ describe('useNavigation', () => {
 
     test('deleteGraphTree 级联删除根图及其子图', () => {
         loadGoldenGraph()
-        const rootId = navigation.createRootGraph('待删根图')
+        const rootId = navigation.createRootGraph('待删根图')!
 
         // 构造子图并持久化（模拟子图创建结果）
         commitGraphs({
@@ -218,7 +218,7 @@ describe('useNavigation', () => {
 
     test('deleteGraphTree 只触发一次持久化提交：deletes 含整树全部 id、upserts 为空，且不记日志', () => {
         const store = loadGoldenGraph()
-        const rootId = navigation.createRootGraph('待删根图')
+        const rootId = navigation.createRootGraph('待删根图')!
 
         commitGraphs({
             upserts: [
@@ -260,7 +260,7 @@ describe('useNavigation', () => {
 
     test('deleteGraphTree 持久化提交失败：注册表与持久化均无变化（无半删），错误经 storageError 可见', () => {
         const store = loadGoldenGraph()
-        const rootId = navigation.createRootGraph('待删根图')
+        const rootId = navigation.createRootGraph('待删根图')!
 
         commitGraphs({
             upserts: [
@@ -293,7 +293,7 @@ describe('useNavigation', () => {
 
     test('deleteGraphTree 删除后清除 lastActiveRootId（当它指向被删根图）', () => {
         loadGoldenGraph()
-        const rootId = navigation.createRootGraph('待删根图')
+        const rootId = navigation.createRootGraph('待删根图')!
         saveLastActiveRootId(rootId)
 
         // rootId 非当前视图（当前视图为金图）→ 允许删除
@@ -373,7 +373,7 @@ describe('useNavigation', () => {
         expect(spy).not.toHaveBeenCalled()
     })
 
-    test('renameRootGraph 防御：trim 后空名由引擎返回 EMPTY_TITLE 且不落库', () => {
+    test('renameRootGraph 防御：trim 后空名由调用方 gate 拦住（EMPTY_TITLE，不落库）', () => {
         loadGoldenGraph()
         const store = storeModule.useGraphStore()
 
@@ -386,7 +386,7 @@ describe('useNavigation', () => {
         expect(store.operationLog.entries).toHaveLength(0)
     })
 
-    test('renameRootGraph 防御：与已有根图谱重名由引擎返回 TITLE_DUPLICATE 且不落库', () => {
+    test('renameRootGraph 防御：与已有根图谱重名由调用方 gate 拦住（TITLE_DUPLICATE，不落库）', () => {
         loadGoldenGraph()
         const store = storeModule.useGraphStore()
         navigation.createRootGraph('并列根图')
@@ -399,19 +399,31 @@ describe('useNavigation', () => {
         expect(store.operationLog.entries).toHaveLength(0)
     })
 
-    test('createRootGraph 重名：引擎 add_graph 校验兜底拒绝（不落库）', () => {
+    test('createRootGraph 重名：调用方 title gate 拦住（返回 null、不落库）', () => {
         loadGoldenGraph()
         const beforeCount = navigation.listRootGraphInfos().filter((info) => info.title === '金牌测试图').length
 
         const id = navigation.createRootGraph('金牌测试图')
-        // 引擎 TITLE_DUPLICATE 校验兜底：重名根图数量不变，返回的 ID 未被持久化
+        // gate TITLE_DUPLICATE：返回 null（不再产生幽灵 id），重名根图数量不变
+        expect(id).toBeNull()
         expect(navigation.listRootGraphInfos().filter((info) => info.title === '金牌测试图')).toHaveLength(beforeCount)
-        expect(loadGraph(id).ok).toBe(false)
+    })
+
+    test('createRootGraph 空名：调用方 title gate 拦住（返回 null、不落库、EMPTY_TITLE）', () => {
+        loadGoldenGraph()
+        const store = storeModule.useGraphStore()
+        const beforeCount = navigation.listRootGraphInfos().length
+
+        const id = navigation.createRootGraph('   ')
+        // gate EMPTY_TITLE：返回 null（不产生幽灵 id），根图数量不变
+        expect(id).toBeNull()
+        expect(navigation.listRootGraphInfos()).toHaveLength(beforeCount)
+        expect(store.lastValidationResult?.issues.some((issue) => issue.code === 'EMPTY_TITLE')).toBe(true)
     })
 
     test('renameRootGraph 成功后列表按新标题重排', () => {
         loadGoldenGraph()
-        const 丙Id = navigation.createRootGraph('丙图')
+        const 丙Id = navigation.createRootGraph('丙图')!
         navigation.createRootGraph('丁图')
 
         const result = navigation.renameRootGraph(丙Id, '阿图')

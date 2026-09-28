@@ -219,6 +219,19 @@ describe('两次点击添加边', () => {
         expect(store.graphView!.edges.length).toBe(4)
         expect(handler.cursorClass).toBe('cursor-cell')
     })
+
+    test('端点 kind 违规（虚节点接有向实边）被 gate 拦住（不提交、有 notification）', () => {
+        // node-g4 是虚节点：虚节点只能通过无向虚边连接，real + directed 命中 VIRTUAL_NODE_EDGE_TYPE_INVALID
+        handler.onNodeClick!('node-g4')
+        handler.onNodeClick!('node-g6')
+
+        const store = useGraphStore()
+        expect(store.graphView!.edges.length).toBe(4)
+        expect(handler.notification).not.toBeNull()
+        expect(
+            store.lastValidationResult?.issues.some((issue) => issue.code === 'VIRTUAL_NODE_EDGE_TYPE_INVALID'),
+        ).toBe(true)
+    })
 })
 
 // ── hover 预览 ──

@@ -21,9 +21,8 @@ import type { AddEdgeOperation, AddNodeOperation, GraphData, NodeId, NodePositio
  *
  * @remarks
  * 预览节点是占位形态（空 label / 空 summary / degree 0），仅用于渲染层半透明展示
- * 与碰撞探测，不进入真实图。预览节点 label 恒为空且位置可能与其他节点重叠——
- * applyBatch 必须跳过 Phase 1 校验（EMPTY_LABEL / NODE_COLLISION 会拒绝占位预览），
- * 碰撞判定由 hasCollisionAt 独立承担。
+ * 与碰撞探测，不进入真实图。空 label / 位置重叠属语义族，不在 applyBatch 必经校验内，
+ * 故占位预览可直接过管线；碰撞判定由 hasCollisionAt 独立承担。
  *
  * @param graph - 操作前的 GraphData 快照。入参不被修改（structuredClone 克隆隔离）
  * @param position - 待添加节点的模型坐标
@@ -59,12 +58,8 @@ export function previewAddNode(
         },
     }
 
-    // 跳过 Phase 1 前提校验：占位节点空 label 会被 UX 前置 EMPTY_LABEL 拒绝，
-    // 碰撞判定由下方 hasCollisionAt 独立承担——skipValidate 为 preview 专用旁路
-    // （undo/redo 已改走完整校验，不再使用本参数）
     const result = applyBatch(clone, [addNodeOp], {
         executedAt: new Date().toISOString(),
-        skipValidate: true,
     })
 
     if (result.validation.valid === false) {
