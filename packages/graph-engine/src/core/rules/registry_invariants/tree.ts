@@ -2,19 +2,18 @@
  * 树级注册表不变量规则声明。
  *
  * @remarks
- * 树级 = 只依赖单棵树内部数据即可判定；与森林级（命题判定需要树外数据，见 forest.ts）相对。
- * 本文件声明两条规则，各自对应一个不变量、只产一个码；同一不变量的两个成因**共用一码**，
- * 靠 message 区分：
+ * 树级与森林级（forest.ts）的划分依据是**规则族**，而非「是否只依赖单棵树内部数据」：
+ * 本文件两条规则在判定时都会读到源图之外的数据——父链解析需遍历注册表；引用可解析性
+ * 需查目标图（目标图可能位于另一棵树）及其节点。两条规则各自对应一个不变量，成因靠
+ * message 区分：
  * 1. 树的定义：`parentGraphId` 关系必须在注册表上构成森林 ⟺ 每个图都能沿 `parentGraphId`
  *    回溯到唯一根；成因：父链外指（父图不在注册表）/ 父链成环。
  * 2. 引用可解析：节点的引用必须解析到存在的目标；成因：目标图缺失 / 目标节点缺失。
  *
- * 跨树情形不在本文件判定（目标图在注册表但属另一棵树 → 归森林级），同一违规只产一个码。
  * 本文件只声明规则（check 函数 + TREE_RULES 列表），不实现执行循环——
  * 遍历执行统一由 registry_validator.ts 的 validateRegistry 负责。
  *
- * 恒跑：树级不变量不提供任何规则开关 / 校验档位 / 布尔旁路参数，不受 applyBatch 的
- * skipValidate 影响（与森林级 / 硬性 STRUCTURAL_RULES 的「缺席配置面」一致）。
+ * 恒跑：树级不变量不提供任何规则开关 / 校验档位 / 布尔旁路参数（缺席配置面）。
  */
 
 import type { GraphData, GraphId, GraphRegistry, NodeData, NodeId } from '../../../types/graph_data'
@@ -27,15 +26,11 @@ import { resolutionOf } from './registry_tree_index'
 
 /**
  * 树级不变量规则注册列表。registry_validator.ts 遍历本列表时**无条件执行**
- * （不查询任何开关表，缺席配置面）。每个元素的 code = 该规则实际产出的唯一码。
+ * （不查询任何开关表，缺席配置面）。
  */
 export const TREE_RULES: Array<{
-    code: string
     check: (registry: GraphRegistry, treeIndex: RegistryTreeIndex, graph: GraphData) => ValidationIssue[]
-}> = [
-    { code: 'GRAPH_ROOT_UNRESOLVABLE', check: validateGraphParentIntegrity },
-    { code: 'TREE_REFERENCE_UNRESOLVABLE', check: validateTreeReferences },
-]
+}> = [{ check: validateGraphParentIntegrity }, { check: validateTreeReferences }]
 
 // ═══════════ 规则函数 ═══════════
 

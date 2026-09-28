@@ -14,10 +14,12 @@ import {
     STRUCTURAL_RULES,
     validateSelfLoops,
     validateDuplicateEdges,
-    validateRealDirectedCycle,
+    validateNodeIdUniqueness,
+    validateEdgeIdUniqueness,
     validateEdgeSourceExists,
     validateEdgeTargetExists,
 } from '../../../src/core/rules/invariants/structural'
+import { validateRealDirectedCycle } from '../../../src/core/rules/semantic/structural_semantics'
 import { checkInvariants } from '../../../src/core/rules/invariants/check_invariants'
 import { createNode, createEdge, assembleGraph } from '../../test_case_factory'
 
@@ -188,6 +190,58 @@ describe('validateDuplicateEdges', () => {
 
         const issues = validateDuplicateEdges(graph)
         expect(issues.some((i) => i.code === 'DUPLICATE_EDGE_FORBIDDEN')).toBe(true)
+    })
+})
+
+describe('validateNodeIdUniqueness / validateEdgeIdUniqueness', () => {
+    test('节点 id 重复检出 NODE_ID_DUPLICATED', () => {
+        const graph = makeBase()
+        graph.nodes.push(createNode({ id: 'n0' as NodeId, graphId: G }))
+
+        const issues = validateNodeIdUniqueness(graph)
+        expect(issues).toHaveLength(1)
+        expect(issues[0]?.code).toBe('NODE_ID_DUPLICATED')
+        expect(issues[0]?.targetId).toBe('n0')
+    })
+
+    test('边 id 重复检出 EDGE_ID_DUPLICATED', () => {
+        const graph = makeBase()
+        graph.edges.push(
+            createEdge({
+                id: 'e0' as NodeId,
+                graphId: G,
+                source: 'n0' as NodeId,
+                target: 'n1' as NodeId,
+                kind: 'real',
+                direction: 'directed',
+            }),
+            createEdge({
+                id: 'e0' as NodeId,
+                graphId: G,
+                source: 'n0' as NodeId,
+                target: 'n1' as NodeId,
+                kind: 'real',
+                direction: 'directed',
+            }),
+        )
+
+        const issues = validateEdgeIdUniqueness(graph)
+        expect(issues).toHaveLength(1)
+        expect(issues[0]?.code).toBe('EDGE_ID_DUPLICATED')
+        expect(issues[0]?.targetId).toBe('e0')
+    })
+
+    test('无重复返回空', () => {
+        const graph = makeBase()
+        expect(validateNodeIdUniqueness(graph)).toHaveLength(0)
+        expect(validateEdgeIdUniqueness(graph)).toHaveLength(0)
+    })
+
+    test('checkInvariants 检出重复节点 id（硬性恒跑）', () => {
+        const graph = makeBase()
+        graph.nodes.push(createNode({ id: 'n0' as NodeId, graphId: G }))
+
+        expect(checkInvariants(graph).some((i) => i.code === 'NODE_ID_DUPLICATED')).toBe(true)
     })
 })
 

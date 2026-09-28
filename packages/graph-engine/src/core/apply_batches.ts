@@ -16,8 +16,9 @@
  *
  * 事务性：任一操作校验失败整批丢弃，注册表不变。
  *
- * 校验分两段：批循环内单图 / 图级校验，批循环结束后对后置注册表跑一次注册表级不变量
- * （森林级 + 树级，全量扫描、恒跑、无开关），失败同样整批丢弃。
+ * 校验分两段：批循环内单图前提（applyBatch Phase 1）/ 图级前提校验；批循环结束后对
+ * 后置状态跑不变量——图级操作写入的图逐图跑 Phase 3（结构类 + 元素 id 唯一），
+ * 注册表整体跑一次注册表级（森林级 + 树级），全量扫描、恒跑、无开关，失败同样整批丢弃。
  */
 
 import type { GraphData, GraphId, GraphRegistry } from '../types/graph_data'
@@ -29,6 +30,7 @@ import { applyBatch } from './apply_batch'
 import { createGraphReversal } from './create_graph_reversal'
 import { createReversalInGraph } from './create_reversal_in_graph'
 import { executeGraphOperation } from './execute_graph_operation'
+import { checkInvariants } from './rules/invariants/check_invariants'
 import { validateGraphOperation } from './rules/preconditions/graph_level'
 import { validateRegistry } from './rules/registry_validator'
 import { isGraphLevelType, isInGraphType } from './utils/operation_guards'
@@ -54,9 +56,6 @@ export interface ApplyBatchesOptions {
     /** 时间戳来源（必传），透传 applyBatch / executeOperation。语义 = 本批次执行的时刻。 */
     executedAt: string
 
-    /** 透传 applyBatch，跳过 Phase 1 前提校验（preview 占位预览专用，⑤ 迁出后退役）。 */
-    skipValidate?: boolean
-
     /** 是否收集逆元（默认 true）。undo/redo 执行（recordLog: false）不收集。 */
     recordLog?: boolean
 }
@@ -67,17 +66,16 @@ export interface ApplyBatchesOptions {
  * @remarks
  * 逐批遍历，按 kind if-else 直接分派（单循环，融合而非拼接）：
  * - inGraph 批：委托 applyBatch（单图批事务）执行，逆元经 createReversalInGraph 构造；
- * - graphLevel 批：经路由函数 executeGraphOperation 兑现（add_graph 注册 /
- *   delete_graph 注销 / update_graph 整图替换），逆元经 createGraphReversal 构造。
+ * - graphLevel 批：经路由函数 executeGraphOperation 兑现，逆元经 createGraphReversal 构造。
  *
  * 事务性：任一操作校验失败整批丢弃，返回入参注册表（不变）。
  *
- * 批循环结束后对后置注册表跑一次注册表级（森林级 + 树级）不变量——违反（引用跨树 / 孤儿 /
- * 环 / 悬空引用）同样整批丢弃，且该不变量恒跑、不受 skipValidate 影响。
+ * 批循环结束后对后置状态跑不变量：图级操作（add_graph / update_graph）写入的图逐图跑 Phase 3
+ * 图不变量，注册表整体跑一次注册表级（森林级 + 树级）不变量——违反同样整批丢弃；两条不变量恒跑、无开关。
  *
  * @param registry - 操作前的多图注册表（不修改）
  * @param batches - 多批次操作（图内 / 图级判别联合）
- * @param options - 配置（executedAt 必传；skipValidate / recordLog 可选）
+ * @param options - 配置（executedAt 必传；recordLog 可选）
  * @returns 新注册表 + 聚合校验 + 逆元序列。
  */
 export function applyBatches(
@@ -86,7 +84,6 @@ export function applyBatches(
     options: ApplyBatchesOptions,
 ): ApplyBatchesResult {
     const executedAt = options.executedAt
-    const skipValidate = options.skipValidate ?? false
     const recordLog = options.recordLog ?? true
 
     // 纯函数：构建新 Map（复用未变化图引用，不深拷贝），失败时丢弃返回入参
@@ -125,7 +122,6 @@ export function applyBatches(
 
             const { graph, validation } = applyBatch(inputGraph, batch.operations, {
                 executedAt,
-                skipValidate,
                 onBeforeEachOperation:
                     recordLog === false
                         ? undefined // undo/redo 执行时不收集逆元（日志已有）
@@ -176,8 +172,18 @@ export function applyBatches(
                 newRegistry = executeGraphOperation(newRegistry, op, executedAt)
 
                 if (op.type === 'add_graph' || op.type === 'update_graph') {
+                    // Phase 3（图级路径）：对本批图级操作实际写入的图跑结果图不变量。
+                    // 与 apply_batch.ts 的 Phase 3 同口径（复用 checkInvariants、偏好表缺省），
+                    // 覆盖 add_graph / update_graph 全量替换，失败整批丢弃（复用 aborted）。
+                    const writtenGraph = newRegistry.get(op.graph.id)!
+                    const graphIssues = checkInvariants(writtenGraph)
+                    if (graphIssues.some((issue) => issue.severity === 'error')) {
+                        return aborted(registry, { valid: false, issues: graphIssues })
+                    }
+                    allIssues.push(...graphIssues)
+
                     // 同步操作后的注册图：同图后续 inGraph 批基于它执行（如 add_graph 补写的时间戳 / update_graph 替换的字段）
-                    latestGraphs.set(op.graph.id, newRegistry.get(op.graph.id)!)
+                    latestGraphs.set(op.graph.id, writtenGraph)
                 }
             }
         }

@@ -4,6 +4,7 @@
 
 import type { GraphData, NodeId, GraphId } from '../../src/types/graph_data'
 import { validateOperationInGraph } from '../../src/core/rules/preconditions/in_graph'
+import { validateEmptyLabel, validateCollapseDependency } from '../../src/core/rules/semantic/in_graph_semantics'
 import { createNode, createEdge, assembleGraph } from '../test_case_factory'
 
 const G = 'test-v' as GraphId
@@ -41,60 +42,39 @@ describe('validate add_node', () => {
         expect(result.valid).toBe(true)
     })
 
-    test('ID 重复', () => {
+    test('ID 重复不在 Phase 1 拒绝（升为 Phase 3 不变量）', () => {
         const graph = makeGraph(2)
         const result = validateOperationInGraph(graph, {
             type: 'add_node',
             node: createNode({ id: 'n0' as NodeId, graphId: G }),
         })
-        expect(result.valid).toBe(false)
-        expect(result.issues.some((i) => i.code === 'NODE_ID_DUPLICATED')).toBe(true)
+        expect(result.valid).toBe(true)
     })
 
-    test('label 为空字符串 → EMPTY_LABEL', () => {
-        const graph = makeGraph(2)
-        const result = validateOperationInGraph(graph, {
-            type: 'add_node',
-            node: createNode({
-                id: 'n-empty' as NodeId,
-                graphId: G,
-                label: '',
-            }),
-        })
-        expect(result.valid).toBe(false)
-        const issue = result.issues.find((i) => i.code === 'EMPTY_LABEL')
-        expect(issue).toBeDefined()
-        expect(issue!.message).toBe('节点标签不能为空。')
-        expect(issue!.targetType).toBe('node')
-        expect(issue!.targetId).toBe('n-empty')
+    test('label 为空字符串 → 语义规则 validateEmptyLabel 产 EMPTY_LABEL', () => {
+        const issues = validateEmptyLabel('n-empty' as NodeId, '')
+        expect(issues).toHaveLength(1)
+        expect(issues[0]?.code).toBe('EMPTY_LABEL')
+        expect(issues[0]?.message).toBe('节点标签不能为空。')
+        expect(issues[0]?.targetType).toBe('node')
+        expect(issues[0]?.targetId).toBe('n-empty')
     })
 
     test('label 为纯空白 → EMPTY_LABEL（trim 语义）', () => {
-        const graph = makeGraph(2)
-        const result = validateOperationInGraph(graph, {
-            type: 'add_node',
-            node: createNode({
-                id: 'n-blank' as NodeId,
-                graphId: G,
-                label: '   ',
-            }),
-        })
-        expect(result.valid).toBe(false)
-        expect(result.issues.some((i) => i.code === 'EMPTY_LABEL')).toBe(true)
+        expect(validateEmptyLabel('n-blank' as NodeId, '   ')).toHaveLength(1)
     })
 
     test('正常 label → 无 EMPTY_LABEL', () => {
+        expect(validateEmptyLabel('n-ok' as NodeId, '知识节点')).toHaveLength(0)
+    })
+
+    test('空 label 不再是 Phase 1 前提（语义族撤出必经入口）', () => {
         const graph = makeGraph(2)
         const result = validateOperationInGraph(graph, {
             type: 'add_node',
-            node: createNode({
-                id: 'n-ok' as NodeId,
-                graphId: G,
-                label: '知识节点',
-            }),
+            node: createNode({ id: 'n-empty' as NodeId, graphId: G, label: '' }),
         })
         expect(result.valid).toBe(true)
-        expect(result.issues.some((i) => i.code === 'EMPTY_LABEL')).toBe(false)
     })
 })
 
@@ -312,25 +292,34 @@ describe('validate collapse/expand', () => {
         expect(result.valid).toBe(true)
     })
 
-    test('带 foldedNodeIds 时跳过依赖拓扑检查（依赖已破坏的图）', () => {
-        // n2 无任何前置依赖（依赖边已被删）：原重算路径会报 NO_DEPENDENCY_TO_COLLAPSE
+    test('依赖域为空：Phase 1 不拦，语义规则产 NO_DEPENDENCY_TO_COLLAPSE', () => {
+        // n2 无任何前置依赖（依赖边已被删）
         const graph = makeGraph(3)
         const result = validateOperationInGraph(graph, {
             type: 'collapse_dependency',
             targetNodeId: 'n2' as NodeId,
-            foldedNodeIds: ['n0' as NodeId, 'n1' as NodeId],
         })
         expect(result.valid).toBe(true)
+        expect(validateCollapseDependency(graph, 'n2' as NodeId).map((issue) => issue.code)).toContain(
+            'NO_DEPENDENCY_TO_COLLAPSE',
+        )
     })
 
-    test('不带 foldedNodeIds 时依赖拓扑检查保持既有行为（依赖已破坏的图仍报错）', () => {
-        const graph = makeGraph(3)
-        const result = validateOperationInGraph(graph, {
-            type: 'collapse_dependency',
-            targetNodeId: 'n2' as NodeId,
-        })
-        expect(result.valid).toBe(false)
-        expect(result.issues.map((issue) => issue.code)).toContain('NO_DEPENDENCY_TO_COLLAPSE')
+    test('依赖域含无向边：语义规则产 DEPENDENCY_REGION_HAS_UNDIRECTED_EDGE', () => {
+        const graph = makeGraph(3, 2) // n0→n1→n2，n2 的依赖域 = {n1, n0}
+        graph.edges.push(
+            createEdge({
+                id: 'e-undir' as NodeId,
+                graphId: G,
+                source: 'n0' as NodeId,
+                target: 'n2' as NodeId,
+                kind: 'real',
+                direction: 'undirected',
+            }),
+        )
+        expect(validateCollapseDependency(graph, 'n2' as NodeId).map((issue) => issue.code)).toContain(
+            'DEPENDENCY_REGION_HAS_UNDIRECTED_EDGE',
+        )
     })
 
     test('带 foldedNodeIds 时目标节点存在性检查仍生效', () => {

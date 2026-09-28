@@ -83,8 +83,10 @@ export interface InduceParams {
  *     3. 父图批：delete_node（被选）→ add_node（抽象）→ add_edge（抽象→邻居）。
  *
  *     批按"节点 → 边"拆分：validate-all-first 下 add_edge 端点依赖批内 add_node，
- *     同批会误报 EDGE_SOURCE/TARGET_NOT_FOUND。delete_node 独立成批先执行，
- *     因为 NODE_COLLISION 校验不排除即将删除的被选节点。
+ *     同批会误报 EDGE_SOURCE/TARGET_NOT_FOUND。delete_node 独立成批排在 add_node 之前。
+ *
+ *     批序遗留：原批序理由依赖 Phase 1 NODE_COLLISION（该校验不排除即将删除的被选节点），
+ *     该规则已撤出；批序是否仍必需**未验证**，待未来 induce 任务评估。
  *
  * 参数：
  *

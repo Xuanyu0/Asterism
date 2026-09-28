@@ -34,7 +34,7 @@
 import type { NodeId, NodePosition, NodeData } from '../../types/graph_data'
 import type { NodeRadiusMap } from '../../types/infrastructure_types'
 import type { ComposeResult, DraftPosition } from '../../types/compose_types'
-import { hasCollisionAt } from '../../infrastructure/collision'
+import { validateNodeCollision } from '../../core/rules/semantic/in_graph_semantics'
 
 /**
  * 功能：
@@ -43,9 +43,9 @@ import { hasCollisionAt } from '../../infrastructure/collision'
  *
  * 规则：
  *
- *     1. 碰撞检测使用 hasCollisionAt——只查草稿位置是否与已有节点重叠。
+ *     1. 碰撞检测复用语义规则 validateNodeCollision（判定单源，与 add_node 同一条公式）。
  *        不存在草稿互碰（单节点）。
- *     2. 目标节点不在 allNodes 中时，hasCollisionAt 内部用 unitDistance 回退。
+ *     2. 目标节点不在 allNodes 中时，碰撞函数内部用 unitDistance 回退。
  *
  * 参数：
  *
@@ -62,22 +62,23 @@ export function moveNode(params: {
 }): ComposeResult<DraftPosition> {
     const { nodeId, desiredPosition, allNodes, nodeRadiusOverrides } = params
 
-    const blocked = hasCollisionAt(nodeId, desiredPosition, allNodes, nodeRadiusOverrides)
+    const collisionIssues = validateNodeCollision(nodeId, desiredPosition, allNodes, nodeRadiusOverrides)
 
     const draft: DraftPosition = {
         nodeId,
         position: desiredPosition,
     }
 
-    const issues = blocked
-        ? [
-              {
-                  severity: 'error' as const,
-                  code: 'MOVE_NODE_COLLISION',
-                  message: `节点 ${nodeId} 在目标位置与已有节点碰撞，无法放置。`,
-              },
-          ]
-        : []
+    const issues =
+        collisionIssues.length > 0
+            ? [
+                  {
+                      severity: 'error' as const,
+                      code: 'MOVE_NODE_COLLISION',
+                      message: `节点 ${nodeId} 在目标位置与已有节点碰撞，无法放置。`,
+                  },
+              ]
+            : []
 
     const operations = [
         {

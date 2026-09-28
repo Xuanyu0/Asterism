@@ -51,14 +51,6 @@ export interface BatchOptions {
      * 之前调用，入参为该操作与其执行前的图状态（中间态）。未传时不调用（零行为变化）。
      */
     onBeforeEachOperation?: (op: AtomicOperationInGraph, graphBeforeOp: GraphData) => void
-
-    /**
-     * 跳过 Phase 1 逐条前提校验（默认 false）。preview 占位预览专用：占位节点空 label
-     * 会被 Phase 1 EMPTY_LABEL（UX 前置）拒绝，故预览模拟时跳过前提校验（⑤ 迁出后
-     * 整体退役）。跳过校验后 execute 仍逐操作顺序执行（依赖由操作内部顺序保证），
-     * Phase 3 不变量规则仍运行。
-     */
-    skipValidate?: boolean
 }
 
 /** 单个操作的批处理结果。 */
@@ -92,29 +84,24 @@ export interface BatchResult {
  *
  * @param graph - 操作前的 GraphData 快照
  * @param ops - 待执行的操作序列
- * @param options - 批处理配置（executedAt 必传；其余 dryRun / stopOnFirst / preferenceRulesTable / onBeforeEachOperation / skipValidate 可选）
+ * @param options - 批处理配置（executedAt 必传；其余 dryRun / stopOnFirst / preferenceRulesTable / onBeforeEachOperation 可选）
  * @returns 新图 + 聚合校验 + 每操作独立结果。
  */
 export function applyBatch(graph: GraphData, ops: AtomicOperationInGraph[], options: BatchOptions): BatchResult {
     const executedAt = options.executedAt
     const dryRun = options.dryRun ?? false
     const stopOnFirst = options.stopOnFirst ?? false
-    const skipValidate = options.skipValidate ?? false
     const preferenceRulesTable = options.preferenceRulesTable ?? DEFAULT_PREFERENCE_RULES_TABLE
 
     // Phase 1 — 逐条校验操作前提条件
-    // skipValidate（preview 占位预览专用）：跳过全部前提校验，直接 Phase 2——
-    // 占位节点空 label 会被 EMPTY_LABEL（UX 前置）拒绝（⑤ 迁出后该参数整体退役）
     const results: PerOpResult[] = []
 
-    if (!skipValidate) {
-        for (const op of ops) {
-            const validation = validateOperationInGraph(graph, op)
+    for (const op of ops) {
+        const validation = validateOperationInGraph(graph, op)
 
-            results.push({ operation: op, validation })
+        results.push({ operation: op, validation })
 
-            if (!validation.valid && stopOnFirst) break
-        }
+        if (!validation.valid && stopOnFirst) break
     }
 
     const preconditionsIssues = results.flatMap((r) => r.validation.issues)

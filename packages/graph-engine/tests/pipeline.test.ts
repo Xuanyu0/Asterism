@@ -82,9 +82,8 @@ describe('applyBatch', () => {
 
     test('stops on first failure with stopOnFirst', () => {
         const graph = emptyGraph()
-        const ops = [
-            addNodeOp('x', 'Valid'),
-            addNodeOp('x', 'Dupe'), // 重复 ID → 校验失败（graph 中不存在 x）
+        const ops: AtomicOperationInGraph[] = [
+            { type: 'delete_node', nodeId: 'n-x' }, // 不存在 → Phase 1 NODE_NOT_FOUND
             addNodeOp('y', 'Valid'),
         ]
 
@@ -93,11 +92,53 @@ describe('applyBatch', () => {
             stopOnFirst: true,
         })
 
-        // validate-all-first：所有校验都针对原始 graph（空图），
-        // 第二个 x 也不重复（原图没有 x）→ 全部通过。
-        // stopOnFirst 在"已有独立校验失败"时生效——本测试验证此场景下行为一致。
+        // stopOnFirst 只作用于 Phase 1 逐条前提校验：第一个失败即停
+        expect(result.validation.valid).toBe(false)
+        expect(result.results).toHaveLength(1)
+    })
+
+    test('stopOnFirst 全部通过：validate-all-first 下不截断、全部操作完成', () => {
+        const graph = emptyGraph()
+        // add_edge 无 Phase 1 前提（端点存在性由 Phase 3 兜底）：三个操作对原图逐条校验
+        // 全部通过，执行后结果图合法——验证无失败时 stopOnFirst 不截断、全部操作完成。
+        const ops: AtomicOperationInGraph[] = [
+            addNodeOp('x', 'Node X'),
+            addNodeOp('y', 'Node Y'),
+            {
+                type: 'add_edge',
+                edge: {
+                    id: 'e0',
+                    graphId: 'test-graph',
+                    source: 'x',
+                    target: 'y',
+                    kind: 'real',
+                    direction: 'directed',
+                    label: '',
+                },
+            },
+        ]
+
+        const result = applyBatch(graph, ops, {
+            executedAt: TEST_NOW,
+            stopOnFirst: true,
+        })
+
         expect(result.validation.valid).toBe(true)
         expect(result.results).toHaveLength(3)
+        expect(result.graph.nodes).toHaveLength(2)
+        expect(result.graph.edges).toHaveLength(1)
+    })
+
+    test('结果图重复节点 id 由 Phase 3 拦截（不再依赖 Phase 1）', () => {
+        const graph = emptyGraph()
+        const ops = [addNodeOp('x', 'Valid'), addNodeOp('x', 'Dupe')]
+
+        const result = applyBatch(graph, ops, { executedAt: TEST_NOW })
+
+        // 重复 id 是结果图性质：Phase 1 对原图逐条校验均通过，Phase 3 检出后整批丢弃
+        expect(result.validation.valid).toBe(false)
+        expect(result.validation.issues.some((i) => i.code === 'NODE_ID_DUPLICATED')).toBe(true)
+        expect(result.graph).toBe(graph)
     })
 
     test('validation fails when op violates rules on original graph', () => {

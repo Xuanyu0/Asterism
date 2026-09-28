@@ -1,12 +1,12 @@
 /**
- * 硬性图不变量规则声明（结构类 + 语义类，8 条）。
+ * 硬性图不变量规则声明（结构类 7 条）。
  *
  * @remarks
  * 硬性不变量违反后数据 / 引擎无法被正确解释或操作，属不可配置项——不读取偏好阈值、
- * 不参与偏好开关表条目（缺席配置面）。按性质分为两组：
- * - 结构类：SELF_LOOP_FORBIDDEN / DUPLICATE_EDGE_FORBIDDEN / DANGLING_REFERENCE /
- *   EDGE_SOURCE_NOT_FOUND / EDGE_TARGET_NOT_FOUND（悬空边，与 DANGLING_REFERENCE 同族）
- * - 语义类：REAL_DIRECTED_CYCLE_FORBIDDEN / VIRTUAL_NODE_EDGE_TYPE_INVALID / HEURISTIC_NODE_EDGE_TYPE_INVALID
+ * 不参与偏好开关表条目（缺席配置面）。七条：
+ * - 自环 / 重边 / 悬空边 / 悬空引用：SELF_LOOP_FORBIDDEN / DUPLICATE_EDGE_FORBIDDEN /
+ *   EDGE_SOURCE_NOT_FOUND / EDGE_TARGET_NOT_FOUND / DANGLING_REFERENCE
+ * - 元素 id 唯一：NODE_ID_DUPLICATED / EDGE_ID_DUPLICATED
  * 本文件只声明规则（check 函数 + STRUCTURAL_RULES 列表），不实现执行循环——
  * 遍历执行统一由 check_invariants.ts 单一入口负责，硬性规则在该入口**无条件执行、不查表**。
  */
@@ -15,6 +15,70 @@ import type { GraphData } from '../../../types/graph_data'
 import type { ValidationIssue } from '../../../types/validation'
 
 import { indexNodesById } from '../../utils/graph_index'
+
+// ═══════════ 元素 id 唯一 ═══════════
+
+/**
+ * 节点 id 唯一：同一图内出现重复节点 id 即违规。
+ *
+ * @remarks
+ * 同一 id 的元素会被渲染层静默丢弃，且按 id 删除会误删多条。
+ * 是结果图性质，故住 Phase 3 覆盖全部写入路径（含 update_graph 全量替换）。
+ *
+ * @param graph - 待校验的 GraphData
+ * @returns 每个重复出现的节点一条 NODE_ID_DUPLICATED error issue；否则空数组
+ */
+export function validateNodeIdUniqueness(graph: GraphData): ValidationIssue[] {
+    const issues: ValidationIssue[] = []
+    const seen = new Set<string>()
+
+    for (const node of graph.nodes) {
+        if (seen.has(node.id)) {
+            issues.push({
+                severity: 'error',
+                code: 'NODE_ID_DUPLICATED',
+                message: `节点 id 重复：${node.id}。`,
+                targetType: 'node',
+                targetId: node.id,
+            })
+        } else {
+            seen.add(node.id)
+        }
+    }
+
+    return issues
+}
+
+/**
+ * 边 id 唯一：同一图内出现重复边 id 即违规。
+ *
+ * @remarks
+ * 同一 id 的元素会被渲染层静默丢弃，且按 id 删除会误删多条。
+ * 是结果图性质，故住 Phase 3 覆盖全部写入路径（含 update_graph 全量替换）。
+ *
+ * @param graph - 待校验的 GraphData
+ * @returns 每个重复出现的边一条 EDGE_ID_DUPLICATED error issue；否则空数组
+ */
+export function validateEdgeIdUniqueness(graph: GraphData): ValidationIssue[] {
+    const issues: ValidationIssue[] = []
+    const seen = new Set<string>()
+
+    for (const edge of graph.edges) {
+        if (seen.has(edge.id)) {
+            issues.push({
+                severity: 'error',
+                code: 'EDGE_ID_DUPLICATED',
+                message: `边 id 重复：${edge.id}。`,
+                targetType: 'edge',
+                targetId: edge.id,
+            })
+        } else {
+            seen.add(edge.id)
+        }
+    }
+
+    return issues
+}
 
 // ═══════════ 结构类规则 ═══════════
 
@@ -141,110 +205,6 @@ export function validateEdgeTargetExists(graph: GraphData): ValidationIssue[] {
     return validateMissingEdgeEndpoint(graph, 'target')
 }
 
-// ═══════════ 语义类规则 ═══════════
-
-export function validateVirtualNodeEdgeType(graph: GraphData): ValidationIssue[] {
-    const issues: ValidationIssue[] = []
-    const nodeMap = indexNodesById(graph)
-
-    for (const edge of graph.edges) {
-        const sourceNode = nodeMap.get(edge.source)
-        const targetNode = nodeMap.get(edge.target)
-
-        if (!sourceNode || !targetNode) continue
-        if (sourceNode.role !== 'knowledge' || targetNode.role !== 'knowledge') continue
-        if (sourceNode.kind !== 'virtual' && targetNode.kind !== 'virtual') continue
-
-        if (edge.kind !== 'virtual' || edge.direction !== 'undirected') {
-            issues.push({
-                severity: 'error',
-                code: 'VIRTUAL_NODE_EDGE_TYPE_INVALID',
-                message: '虚节点只能通过无向虚边与其他节点连接。',
-                targetType: 'edge',
-                targetId: edge.id,
-            })
-        }
-    }
-
-    return issues
-}
-
-export function validateHeuristicReferences(graph: GraphData): ValidationIssue[] {
-    const issues: ValidationIssue[] = []
-    const nodeMap = indexNodesById(graph)
-
-    for (const edge of graph.edges) {
-        const sourceNode = nodeMap.get(edge.source)
-        const targetNode = nodeMap.get(edge.target)
-
-        const sourceIsHeuristic = sourceNode?.role === 'reference' && sourceNode.referenceKind === 'heuristic'
-        const targetIsHeuristic = targetNode?.role === 'reference' && targetNode.referenceKind === 'heuristic'
-
-        if (!sourceIsHeuristic && !targetIsHeuristic) continue
-
-        if (edge.kind !== 'virtual' || edge.direction !== 'directed') {
-            issues.push({
-                severity: 'error',
-                code: 'HEURISTIC_NODE_EDGE_TYPE_INVALID',
-                message: '启发节点只能通过有向虚边连接。',
-                targetType: 'edge',
-                targetId: edge.id,
-            })
-        }
-    }
-
-    return issues
-}
-
-export function validateRealDirectedCycle(graph: GraphData): ValidationIssue[] {
-    const adjacency = new Map<string, string[]>()
-
-    for (const node of graph.nodes) {
-        adjacency.set(node.id, [])
-    }
-
-    for (const edge of graph.edges) {
-        if (edge.kind === 'real' && edge.direction === 'directed') {
-            adjacency.get(edge.source)?.push(edge.target)
-        }
-    }
-
-    const visited = new Set<string>()
-    const visiting = new Set<string>()
-
-    const dfs = (nodeId: string): boolean => {
-        if (visiting.has(nodeId)) return true
-        if (visited.has(nodeId)) return false
-
-        visiting.add(nodeId)
-
-        for (const next of adjacency.get(nodeId) ?? []) {
-            if (dfs(next)) return true
-        }
-
-        visiting.delete(nodeId)
-        visited.add(nodeId)
-
-        return false
-    }
-
-    for (const node of graph.nodes) {
-        if (dfs(node.id)) {
-            return [
-                {
-                    severity: 'error',
-                    code: 'REAL_DIRECTED_CYCLE_FORBIDDEN',
-                    message: '禁止只通过有向实边形成环。',
-                    targetType: 'graph',
-                    targetId: graph.id,
-                },
-            ]
-        }
-    }
-
-    return []
-}
-
 // ═══════════ 规则注册列表 ═══════════
 
 /**
@@ -255,7 +215,8 @@ export const STRUCTURAL_RULES: Array<{
     code: string
     check: (graph: GraphData) => ValidationIssue[]
 }> = [
-    // 结构类
+    { code: 'NODE_ID_DUPLICATED', check: validateNodeIdUniqueness },
+    { code: 'EDGE_ID_DUPLICATED', check: validateEdgeIdUniqueness },
     { code: 'SELF_LOOP_FORBIDDEN', check: validateSelfLoops },
     { code: 'DUPLICATE_EDGE_FORBIDDEN', check: validateDuplicateEdges },
     {
@@ -267,14 +228,4 @@ export const STRUCTURAL_RULES: Array<{
         check: validateEdgeTargetExists,
     },
     { code: 'DANGLING_REFERENCE', check: validateReferenceNodeConsistency },
-    // 语义类
-    { code: 'REAL_DIRECTED_CYCLE_FORBIDDEN', check: validateRealDirectedCycle },
-    {
-        code: 'VIRTUAL_NODE_EDGE_TYPE_INVALID',
-        check: validateVirtualNodeEdgeType,
-    },
-    {
-        code: 'HEURISTIC_NODE_EDGE_TYPE_INVALID',
-        check: validateHeuristicReferences,
-    },
 ]

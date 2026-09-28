@@ -2,9 +2,10 @@
  * 图内前置条件校验：校验单步图内原子操作的前提条件。
  *
  * @remarks
- * 只校验操作前提（ID 重复、节点存在、位置有效、折叠条件等）；GraphData 不变量
- * （标签长度、自环、重边、悬空边、成环等）由 applyBatch Phase 3 统一校验——
- * 规则声明与执行见 core/rules/invariants/。
+ * 只校验操作前提（节点存在、位置有效等）；GraphData 不变量
+ * （自环、重边、悬空边、元素 id 唯一等）由 applyBatch Phase 3 统一校验——
+ * 规则声明与执行见 core/rules/invariants/。语义规则（空 label、位置碰撞、折叠依赖域）
+ * 已撤出必经入口，见 core/rules/semantic/。
  * 图级操作（add_graph / delete_graph / update_graph）不在此校验——由同目录
  * graph_level.ts 在多图上下文校验。
  */
@@ -13,9 +14,7 @@ import type { GraphData, NodeData, EdgeData, NodeId } from '../../../types/graph
 import type { AtomicOperationInGraph } from '../../../types/atomic_operations'
 import type { ValidationIssue, ValidationResult } from '../../../types/validation'
 
-import { collectDependencyNodeIds } from '../../utils/traversal'
 import { toValidationResult } from '../../utils/validation_result'
-import { hasCollisionAt } from '../../../infrastructure/collision'
 
 /**
  * 校验单步图内原子操作的前提条件。
@@ -68,41 +67,9 @@ function hasNode(graph: GraphData, nodeId: NodeId): boolean {
 // ═══════════ 操作校验 ═══════════
 
 function validateAddNode(graph: GraphData, operation: { type: 'add_node'; node: NodeData }): ValidationResult {
-    const issues: ValidationIssue[] = []
-
-    // 图规则：label 非空（trim 后），空标签节点禁止添加
-    if (operation.node.label.trim() === '') {
-        issues.push({
-            severity: 'error',
-            code: 'EMPTY_LABEL',
-            message: '节点标签不能为空。',
-            targetType: 'node',
-            targetId: operation.node.id,
-        })
-    }
-
-    if (graph.nodes.some((node) => node.id === operation.node.id)) {
-        issues.push({
-            severity: 'error',
-            code: 'NODE_ID_DUPLICATED',
-            message: '不能添加 id 已存在的节点。',
-            targetType: 'node',
-            targetId: operation.node.id,
-        })
-    }
-
-    // 新节点位置碰撞检测：Phase 1 局部规则，只检测新节点与已有节点是否重叠
-    if (operation.node.position && hasCollisionAt(operation.node.id, operation.node.position, graph.nodes, new Map())) {
-        issues.push({
-            severity: 'error',
-            code: 'NODE_COLLISION',
-            message: '节点位置与已有节点碰撞，无法放置。',
-            targetType: 'node',
-            targetId: operation.node.id,
-        })
-    }
-
-    return toValidationResult(issues)
+    // 无前置条件
+    // 元素 id 唯一已升为 Phase 3 不变量；空 label / 位置碰撞属语义族
+    return toValidationResult([])
 }
 
 function validateAddEdge(graph: GraphData, operation: { type: 'add_edge'; edge: EdgeData }): ValidationResult {
@@ -215,13 +182,9 @@ function validateCollapseDependency(
     operation: {
         type: 'collapse_dependency'
         targetNodeId: NodeId
-        foldedNodeIds?: NodeId[]
     },
 ): ValidationResult {
     const issues: ValidationIssue[] = []
-    // 显式折叠成员（undo 逆元路径）：成员来自操作前快照，必然非空，
-    // 依赖拓扑重算无意义且可能误报（如折叠后依赖边被删，undo 重算为空）——跳过依赖拓扑类检查。
-    const hasExplicitMembers = operation.foldedNodeIds !== undefined
 
     if (!hasNode(graph, operation.targetNodeId)) {
         issues.push({
@@ -231,30 +194,6 @@ function validateCollapseDependency(
             targetType: 'node',
             targetId: operation.targetNodeId,
         })
-    }
-
-    if (!hasExplicitMembers) {
-        const dependencyNodeIds = collectDependencyNodeIds(graph, operation.targetNodeId)
-
-        if (dependencyNodeIds.length === 0) {
-            issues.push({
-                severity: 'error',
-                code: 'NO_DEPENDENCY_TO_COLLAPSE',
-                message: '目标节点没有可折叠的有向实边前置依赖。',
-                targetType: 'node',
-                targetId: operation.targetNodeId,
-            })
-        }
-
-        if (hasUndirectedEdgeInsideNodeSet(graph, [...dependencyNodeIds, operation.targetNodeId])) {
-            issues.push({
-                severity: 'error',
-                code: 'DEPENDENCY_REGION_HAS_UNDIRECTED_EDGE',
-                message: '依赖折叠区域内存在无向边，暂不允许折叠。',
-                targetType: 'node',
-                targetId: operation.targetNodeId,
-            })
-        }
     }
 
     return toValidationResult(issues)
@@ -277,12 +216,4 @@ function validateExpandDependency(
     }
 
     return toValidationResult(issues)
-}
-
-function hasUndirectedEdgeInsideNodeSet(graph: GraphData, nodeIds: NodeId[]): boolean {
-    const nodeIdSet = new Set(nodeIds)
-
-    return graph.edges.some(
-        (edge) => edge.direction === 'undirected' && nodeIdSet.has(edge.source) && nodeIdSet.has(edge.target),
-    )
 }

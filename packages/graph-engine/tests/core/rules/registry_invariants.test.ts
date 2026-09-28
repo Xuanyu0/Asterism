@@ -243,10 +243,10 @@ describe('森林级不变量：全量作用域', () => {
     })
 })
 
-// ═══════════ 恒跑：不受 skipValidate 影响 ═══════════
+// ═══════════ 恒跑：注册表级不变量无条件执行 ═══════════
 
 describe('森林级不变量：恒跑', () => {
-    test('skipValidate: true 时跨树引用仍被拒', () => {
+    test('跨树引用无条件被拒（无校验旁路）', () => {
         const { rootA, rootB } = makeCrossTreePair()
         const registry = makeRegistry(rootA, rootB)
 
@@ -255,7 +255,6 @@ describe('森林级不变量：恒跑', () => {
             [{ kind: 'inGraph', graph: rootA, operations: [addNodeOp('a2', rootA.id)] }],
             {
                 executedAt: TEST_NOW,
-                skipValidate: true,
             },
         )
 

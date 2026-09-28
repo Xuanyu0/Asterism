@@ -362,6 +362,43 @@ export { validateGraph } from './core/rules/whole_graph_validator'
  */
 export { validateRegistry } from './core/rules/registry_validator'
 
+// ═══════════════════════════════════════════════════════════════════
+// semantic — 语义规则（引擎纯函数，调用方按需调用）
+//
+// 消费者：
+//     前端写入口（统一语义校验 helper）——引擎只提供判定，
+//     不驻必经入口，调用方自行决定何时调用（判据三段式见
+//     core/rules/invariants/check_invariants.ts 的文件头）。
+// ═══════════════════════════════════════════════════════════════════
+
+/**
+ * 功能：
+ *
+ *     语义规则纯函数族。违反后软件不崩、数据仍可渲染可持久化，但偏离 L1 强语义；
+ *     义务在调用方——引擎不将其挂进必经校验入口。
+ *
+ * 消费者：
+ *
+ *     前端写入口（统一语义校验 helper，见 frontend/src/graph/use-case/semantic_gate.ts）；
+ *     引擎内 compose/arrangement/move.ts 复用 validateNodeCollision（判定单源）。
+ *
+ * 使用：
+ *
+ *     const issues = validateEmptyLabel(nodeId, label)
+ *     const cycleIssues = validateRealDirectedCycle(graph)
+ */
+export {
+    validateRealDirectedCycle,
+    validateVirtualNodeEdgeType,
+    validateHeuristicReferences,
+} from './core/rules/semantic/structural_semantics'
+export {
+    validateEmptyLabel,
+    validateNodeCollision,
+    validateCollapseDependency,
+} from './core/rules/semantic/in_graph_semantics'
+export { validateEmptyTitle, validateDuplicateRootTitle } from './core/rules/semantic/graph_level_semantics'
+
 /**
  * 功能：
  *

@@ -9,7 +9,7 @@ import { deconstruct } from '../../src/compose/cognitive/deconstruct'
 import type { GraphData, GraphId, GraphRegistry, NodeId } from '../../src/types/graph_data'
 import type { OperationBatch } from '../../src/types/compose_types'
 import type { AtomicGraphOperation, AtomicOperationInGraph } from '../../src/types/atomic_operations'
-import { createNode, assembleGraph, createDeconstructInputGraph } from '../test_case_factory'
+import { createNode, createEdge, assembleGraph, createDeconstructInputGraph } from '../test_case_factory'
 
 const G = 'parent' as GraphId
 const CHILD = 'child' as GraphId
@@ -546,19 +546,23 @@ describe('applyBatches update_graph（整图替换）', () => {
     })
 })
 
-// ═══════════ update_graph title 校验（EMPTY_TITLE / TITLE_DUPLICATE 整批丢弃） ═══════════
+// ═══════════ update_graph 语义（title 已撤出；不变量兜底整批丢弃） ═══════════
 
-describe('applyBatches update_graph title 校验', () => {
-    test('title trim 后为空：EMPTY_TITLE，整批丢弃、注册表不变', () => {
-        const parent = makeParentGraph()
+describe('applyBatches update_graph 语义与不变量', () => {
+    test('update_graph 全量替换带入重复节点 id：Phase 3 NODE_ID_DUPLICATED，整批丢弃、注册表不变', () => {
+        const parent = makeParentGraph() // n0, n1
         const registry = makeRegistry(parent)
+        const dupIdGraph: GraphData = {
+            ...parent,
+            nodes: [...parent.nodes, { ...parent.nodes[0]! }],
+        }
 
         const result = applyBatches(
             registry,
             [
                 {
                     kind: 'graphLevel',
-                    operations: [{ type: 'update_graph', graph: { ...parent, title: '   ' } }],
+                    operations: [{ type: 'update_graph', graph: dupIdGraph }],
                 },
             ],
             { executedAt: TEST_NOW },
@@ -566,26 +570,36 @@ describe('applyBatches update_graph title 校验', () => {
 
         expect(result.validation.valid).toBe(false)
         expect(result.registry).toBe(registry)
-        expect(result.validation.issues[0]?.code).toBe('EMPTY_TITLE')
+        expect(result.validation.issues.some((i) => i.code === 'NODE_ID_DUPLICATED')).toBe(true)
     })
 
-    test('root 图与另一 root 图同名：TITLE_DUPLICATE，整批丢弃、注册表不变', () => {
-        const parent = makeParentGraph() // root，title 'parent'
-        const peerRoot = assembleGraph({
-            id: 'root-peer' as GraphId,
-            kind: 'root',
-            title: '新标题',
-            nodes: [],
-            edges: [],
+    test('update_graph 全量替换带入重复边 id：Phase 3 EDGE_ID_DUPLICATED，整批丢弃、注册表不变', () => {
+        const parent = assembleGraph({
+            id: G,
+            nodes: [createNode({ id: 'n0' as NodeId, graphId: G }), createNode({ id: 'n1' as NodeId, graphId: G })],
+            edges: [
+                createEdge({
+                    id: 'e0' as NodeId,
+                    graphId: G,
+                    source: 'n0' as NodeId,
+                    target: 'n1' as NodeId,
+                    kind: 'real',
+                    direction: 'directed',
+                }),
+            ],
         })
-        const registry = makeRegistry(parent, peerRoot)
+        const registry = makeRegistry(parent)
+        const dupEdgeGraph: GraphData = {
+            ...parent,
+            edges: [...parent.edges, { ...parent.edges[0]! }],
+        }
 
         const result = applyBatches(
             registry,
             [
                 {
                     kind: 'graphLevel',
-                    operations: [{ type: 'update_graph', graph: { ...parent, title: '新标题' } }],
+                    operations: [{ type: 'update_graph', graph: dupEdgeGraph }],
                 },
             ],
             { executedAt: TEST_NOW },
@@ -593,10 +607,10 @@ describe('applyBatches update_graph title 校验', () => {
 
         expect(result.validation.valid).toBe(false)
         expect(result.registry).toBe(registry)
-        expect(result.validation.issues[0]?.code).toBe('TITLE_DUPLICATE')
+        expect(result.validation.issues.some((i) => i.code === 'EDGE_ID_DUPLICATED')).toBe(true)
     })
 
-    test('子图改为与 root 同名：不拦截（子图不做唯一性校验）', () => {
+    test('子图改为与 root 同名：不拦截（title 唯一性已撤出引擎）', () => {
         const parent = makeParentGraph() // root，title 'parent'
         const child = makeEmptyChildGraph() // 子图，title 'child'
         const registry = makeRegistry(parent, child)
@@ -616,7 +630,7 @@ describe('applyBatches update_graph title 校验', () => {
         expect(result.registry.get(CHILD)!.title).toBe('parent')
     })
 
-    test('改回自身当前 title：不报重名（排除自身 id）', () => {
+    test('改回自身当前 title：不拦截', () => {
         const parent = makeParentGraph() // root，title 'parent'
         const registry = makeRegistry(parent)
 

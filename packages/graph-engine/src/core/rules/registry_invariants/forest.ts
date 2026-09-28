@@ -2,14 +2,13 @@
  * 森林级注册表不变量规则声明。
  *
  * @remarks
- * 森林级 = 命题判定需要**树外数据**（目标在其他树 / 目标不在 registry）；与树级
- * （只依赖单棵树内部数据即可判定）相对。本文件只声明森林级规则：
- * 引用目标必须与源图同树。树级规则见 `tree.ts`。
+ * 森林级与树级（tree.ts）的划分依据是**规则族**：本文件只声明森林级规则——
+ * 引用目标必须与源图同树（目标在其他树即违规；目标不在 registry 的悬空引用归树级判定）。
+ * 树级规则见 `tree.ts`。
  * 本文件只声明规则（check 函数 + FOREST_RULES 列表），不实现执行循环——
  * 遍历执行统一由 registry_validator.ts 的 validateRegistry 负责。
  *
- * 无开关：森林级不变量**恒跑**，不提供任何规则开关 / 校验档位 / 布尔旁路参数，
- * 不受 applyBatch 的 skipValidate 影响（与硬性 STRUCTURAL_RULES 的「缺席配置面」一致）。
+ * 无开关：森林级不变量**恒跑**，不提供任何规则开关 / 校验档位 / 布尔旁路参数（缺席配置面）。
  */
 
 import type { GraphData, GraphId, GraphRegistry, NodeData } from '../../../types/graph_data'
@@ -22,12 +21,11 @@ import { resolutionOf } from './registry_tree_index'
 
 /**
  * 森林级不变量规则注册列表。registry_validator.ts 遍历本列表时**无条件执行**
- * （不查询任何开关表，缺席配置面）——森林级不变量恒跑，不受 applyBatch 的 skipValidate 影响。
+ * （不查询任何开关表，缺席配置面）——森林级不变量恒跑。
  */
 export const FOREST_RULES: Array<{
-    code: string
     check: (registry: GraphRegistry, treeIndex: RegistryTreeIndex, graph: GraphData) => ValidationIssue[]
-}> = [{ code: 'CROSS_TREE_REFERENCE_FORBIDDEN', check: validateCrossTreeReferences }]
+}> = [{ check: validateCrossTreeReferences }]
 
 // ═══════════ 规则函数 ═══════════
 

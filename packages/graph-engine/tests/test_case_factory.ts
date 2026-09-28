@@ -11,8 +11,7 @@
  *
  *     1. 原子构建：createNode / createEdge / assembleGraph
  *     2. 布局辅助：layoutChain / layoutGrid
- *     3. 基础拓扑生成器：chainDAG / edgeMatrix / virtualNode / abstractNode
- *                          communication / heuristic / deleteUndo / golden
+ *     3. 基础拓扑生成器：chainDAG / edgeMatrix / communication / deleteUndo
  *     4. compose 输入图（Step 8 测试基床）：
  *        deconstructInput / induceInput / internalizeInput / divergeInput /
  *        commonLayer
@@ -301,74 +300,6 @@ export function createEdgeMatrixGraph(graphId: GraphId = G): GraphData {
     })
 }
 
-export function createVirtualNodeTestGraph(graphId: GraphId = G): GraphData {
-    const v0 = createNode({ id: 'vrt-0' as NodeId, graphId, kind: 'virtual' })
-    const v1 = createNode({ id: 'vrt-1' as NodeId, graphId, kind: 'virtual' })
-    const r0 = createNode({ id: 'vrt-r0' as NodeId, graphId })
-    const r1 = createNode({ id: 'vrt-r1' as NodeId, graphId })
-
-    const edges: EdgeData[] = [
-        createEdge({
-            id: 'vrt-0-a' as EdgeId,
-            graphId,
-            source: v0.id,
-            target: r0.id,
-            kind: 'virtual',
-            direction: 'undirected',
-        }),
-        createEdge({
-            id: 'vrt-0-b' as EdgeId,
-            graphId,
-            source: v0.id,
-            target: r1.id,
-            kind: 'virtual',
-            direction: 'undirected',
-        }),
-        createEdge({
-            id: 'vrt-1-a' as EdgeId,
-            graphId,
-            source: v1.id,
-            target: r0.id,
-            kind: 'virtual',
-            direction: 'undirected',
-        }),
-    ]
-
-    return assembleGraph({
-        id: graphId,
-        title: '虚节点连接规则测试',
-        nodes: layoutGrid([v0, v1, r0, r1], 2),
-        edges,
-    })
-}
-
-export function createAbstractNodeTestGraph(graphId: GraphId = G): GraphData {
-    const abs = createNode({
-        id: 'abs-0' as NodeId,
-        graphId,
-        childGraphId: 'sub-abs-0' as GraphId,
-    })
-    const real = createNode({ id: 'abs-1' as NodeId, graphId })
-
-    const edges: EdgeData[] = [
-        createEdge({
-            id: 'abs-edge' as EdgeId,
-            graphId,
-            source: abs.id,
-            target: real.id,
-            kind: 'real',
-            direction: 'directed',
-        }),
-    ]
-
-    return assembleGraph({
-        id: graphId,
-        title: '抽象节点测试',
-        nodes: layoutChain([abs, real], 300),
-        edges,
-    })
-}
-
 export function createCommunicationTestGraph(graphId: GraphId = G): GraphData {
     const parentGraphId = 'graph-parent' as GraphId
 
@@ -405,49 +336,6 @@ export function createCommunicationTestGraph(graphId: GraphId = G): GraphData {
     })
 }
 
-/**
- * 功能：
- *
- *     创建启发节点测试图。一个知识节点 + 一个指向外部知识节点的启发引用节点。
- *
- * 用途：
- *
- *     测试启发节点边约束（只能通过有向虚边连接）。
- */
-export function createHeuristicTestGraph(graphId: GraphId = G): GraphData {
-    const peerGraphId = 'graph-peer' as GraphId
-
-    const real = createNode({ id: 'heur-real' as NodeId, graphId })
-    const heuristic = createNode({
-        id: 'heur-node' as NodeId,
-        graphId,
-        role: 'reference',
-        referenceKind: 'heuristic',
-        sourceGraphId: peerGraphId,
-        sourceNodeId: 'peer-node' as NodeId,
-    })
-
-    const edges: EdgeData[] = [
-        createEdge({
-            id: 'heur-edge' as EdgeId,
-            graphId,
-            source: 'heur-real' as NodeId,
-            target: 'heur-node' as NodeId,
-            kind: 'virtual',
-            direction: 'directed',
-        }),
-    ]
-
-    return assembleGraph({
-        id: graphId,
-        kind: 'subgraph',
-        parentGraphId: peerGraphId,
-        title: '启发节点测试',
-        nodes: layoutChain([real, heuristic]),
-        edges,
-    })
-}
-
 export function createDeleteUndoTestGraph(graphId: GraphId = G): GraphData {
     const d0 = createNode({ id: 'del-0' as NodeId, graphId })
     const d1 = createNode({ id: 'del-1' as NodeId, graphId })
@@ -478,91 +366,6 @@ export function createDeleteUndoTestGraph(graphId: GraphId = G): GraphData {
         nodes: layoutChain([d0, d1, d2]),
         edges,
     })
-}
-
-export function createGoldenTestGraph(graphId: GraphId = 'graph-golden' as GraphId): GraphData {
-    const nodes: NodeData[] = [
-        createNode({
-            id: 'node-1' as NodeId,
-            graphId,
-            label: '节点1',
-            summary: '普通实节点',
-            position: { x: 50, y: 120 },
-        }),
-        createNode({
-            id: 'node-2' as NodeId,
-            graphId,
-            label: '节点2',
-            position: { x: 350, y: 120 },
-        }),
-        createNode({
-            id: 'node-3' as NodeId,
-            graphId,
-            label: '抽象节点3',
-            childGraphId: 'graph-sub-3' as GraphId,
-            position: { x: 650, y: 120 },
-        }),
-        createNode({
-            id: 'node-4' as NodeId,
-            graphId,
-            kind: 'virtual',
-            label: '虚节点4',
-            position: { x: 950, y: 120 },
-        }),
-        createNode({
-            id: 'node-5' as NodeId,
-            graphId,
-            role: 'reference',
-            referenceKind: 'communication',
-            label: '沟通节点5',
-            sourceGraphId: 'graph-golden' as GraphId,
-            sourceNodeId: 'node-1' as NodeId,
-            position: { x: 50, y: 520 },
-        }),
-        createNode({
-            id: 'node-6' as NodeId,
-            graphId,
-            label: '节点6',
-            position: { x: 150, y: 520 },
-        }),
-    ]
-
-    const edges: EdgeData[] = [
-        createEdge({
-            id: 'edge-1-2' as EdgeId,
-            graphId,
-            source: 'node-1' as NodeId,
-            target: 'node-2' as NodeId,
-            kind: 'real',
-            direction: 'directed',
-        }),
-        createEdge({
-            id: 'edge-2-3' as EdgeId,
-            graphId,
-            source: 'node-2' as NodeId,
-            target: 'node-3' as NodeId,
-            kind: 'real',
-            direction: 'directed',
-        }),
-        createEdge({
-            id: 'edge-4-6' as EdgeId,
-            graphId,
-            source: 'node-4' as NodeId,
-            target: 'node-6' as NodeId,
-            kind: 'virtual',
-            direction: 'undirected',
-        }),
-        createEdge({
-            id: 'edge-5-2' as EdgeId,
-            graphId,
-            source: 'node-5' as NodeId,
-            target: 'node-2' as NodeId,
-            kind: 'real',
-            direction: 'directed',
-        }),
-    ]
-
-    return assembleGraph({ id: graphId, title: '金牌测试图', nodes, edges })
 }
 
 // ═══════════════════════════════════════════════════════════════════

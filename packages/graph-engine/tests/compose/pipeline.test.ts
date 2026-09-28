@@ -97,17 +97,17 @@ describe('applyBatch', () => {
         expect(result.graph.edges.length).toBe(0) // 没执行
     })
 
-    test('stopOnFirst：遇第一个失败即停', () => {
+    test('stopOnFirst：遇第一个 Phase 1 失败即停', () => {
         const graph = makeBase()
         const ops = [
             {
-                type: 'add_node' as const,
-                node: createNode({ id: 'n0' as NodeId, graphId: G }),
-            }, // 第一个操作：id 重复（Phase 1 NODE_ID_DUPLICATED）失败后停
+                type: 'delete_node' as const,
+                nodeId: 'n-x' as NodeId, // 不存在 → Phase 1 NODE_NOT_FOUND
+            },
             {
                 type: 'add_node' as const,
                 node: createNode({ id: 'n2' as NodeId, graphId: G }),
-            }, // 第二个操作：stopOnFirst 让第一个失败后停，此操作不被校验
+            }, // 第一个失败后停，此操作不被校验
         ]
         const result = applyBatch(graph, ops, {
             executedAt: TEST_NOW,
@@ -219,7 +219,7 @@ describe('applyBatch', () => {
             executedAt: TEST_NOW,
             preferenceRulesTable: {
                 SELF_LOOP_FORBIDDEN: false,
-                REAL_DIRECTED_CYCLE_FORBIDDEN: false,
+                DUPLICATE_EDGE_FORBIDDEN: false,
             },
         })
         expect(result.validation.valid).toBe(false)
