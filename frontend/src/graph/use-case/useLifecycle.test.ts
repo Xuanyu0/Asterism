@@ -16,33 +16,36 @@
  */
 
 import { useGraphStore, resetGraphStoreForTests } from '@/graph/graph_store'
-import { registerGraph } from '@/graph/graph_registry'
+import { registerGraph } from '@/graph/utils/graph_registry'
 import { commitGraphs, loadGraph, saveLastActiveRootId, loadLastActiveRootId } from '@/persistence'
-import * as medium from '@/persistence/medium/local_storage'
+import * as graphMedium from '@/persistence/medium/indexed_db'
+import * as viewMedium from '@/persistence/medium/local_storage'
 import { createGoldenTestGraphV2 } from '@/dev/test_case_factory'
 import { useLifecycle } from './useLifecycle'
 
 import type { GraphData, GraphId, NodeId } from '@my-project/graph-engine'
 
 describe('useLifecycle', () => {
-    beforeEach(() => {
+    beforeEach(async () => {
         resetGraphStoreForTests()
-        medium.resetMediumForTests()
+        viewMedium.resetMediumForTests()
+        await graphMedium.resetMediumForTests()
         vi.restoreAllMocks()
     })
 
-    afterAll(() => {
-        medium.resetMediumForTests()
+    afterAll(async () => {
+        viewMedium.resetMediumForTests()
+        await graphMedium.resetMediumForTests()
         vi.restoreAllMocks()
     })
 
-    test('registerAllGraphs 全量注册所有持久化图（只注册，无返回值）', () => {
-        const golden = createGoldenTestGraphV2()
-        commitGraphs({ upserts: [golden], deletes: [] })
+    test('registerAllGraphs 全量注册所有持久化图（只注册，无返回值）', async () => {
+        const golden = await createGoldenTestGraphV2()
+        await commitGraphs({ upserts: [golden], deletes: [] })
         const store = useGraphStore()
         const lifecycle = useLifecycle()
 
-        const result = lifecycle.registerAllGraphs()
+        const result = await lifecycle.registerAllGraphs()
 
         expect(result).toBeUndefined()
         // 全量注册：根图、子图、其他图谱树（银牌）均被注册，不再按图谱树过滤
@@ -52,35 +55,35 @@ describe('useLifecycle', () => {
         expect(store.graphRegistry.has('sub-silver' as GraphId)).toBe(true)
     })
 
-    test('registerAllGraphs：损坏图入开发者通道报告，健康图仍正常注册', () => {
-        const golden = createGoldenTestGraphV2()
-        commitGraphs({ upserts: [golden], deletes: [] })
-        medium.writeString('graph:graph-corrupt', 'not-valid-json{{{')
+    test('registerAllGraphs：损坏图入开发者通道报告，健康图仍正常注册', async () => {
+        const golden = await createGoldenTestGraphV2()
+        await commitGraphs({ upserts: [golden], deletes: [] })
+        await graphMedium.writeBatchAtomically([{ key: 'graph:graph-corrupt', value: 'not-valid-json{{{' }], [])
         const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {})
         const store = useGraphStore()
         const lifecycle = useLifecycle()
 
-        lifecycle.registerAllGraphs()
+        await lifecycle.registerAllGraphs()
 
         expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('CORRUPTED_GRAPH'))
         expect(store.graphRegistry.has('graph-golden' as GraphId)).toBe(true)
     })
 
-    test('restoreLastActiveRootId：健康根图 → 返回根图 ID 且不清理', () => {
-        const golden = createGoldenTestGraphV2()
-        commitGraphs({ upserts: [golden], deletes: [] })
+    test('restoreLastActiveRootId：健康根图 → 返回根图 ID 且不清理', async () => {
+        const golden = await createGoldenTestGraphV2()
+        await commitGraphs({ upserts: [golden], deletes: [] })
         saveLastActiveRootId('graph-golden' as GraphId)
         const lifecycle = useLifecycle()
 
-        lifecycle.registerAllGraphs()
+        await lifecycle.registerAllGraphs()
         const rootId = lifecycle.restoreLastActiveRootId()
 
         expect(rootId).toBe('graph-golden')
         expect(loadLastActiveRootId()).toBe('graph-golden')
     })
 
-    test('restoreLastActiveRootId：lastActiveRootId 指向非根图 → 报告 + 清理 + 返回 null', () => {
-        commitGraphs({
+    test('restoreLastActiveRootId：lastActiveRootId 指向非根图 → 报告 + 清理 + 返回 null', async () => {
+        await commitGraphs({
             upserts: [
                 {
                     id: 'graph-sub' as GraphId,
@@ -99,7 +102,7 @@ describe('useLifecycle', () => {
         const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {})
         const lifecycle = useLifecycle()
 
-        lifecycle.registerAllGraphs()
+        await lifecycle.registerAllGraphs()
         const rootId = lifecycle.restoreLastActiveRootId()
 
         expect(rootId).toBeNull()
@@ -108,13 +111,13 @@ describe('useLifecycle', () => {
         expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('LAST_ACTIVE_NOT_ROOT'))
     })
 
-    test('restoreLastActiveRootId：lastActiveRootId 指向损坏图 → 报告 + 清理 + 返回 null', () => {
-        medium.writeString('graph:graph-corrupt', 'not-valid-json{{{')
+    test('restoreLastActiveRootId：lastActiveRootId 指向损坏图 → 报告 + 清理 + 返回 null', async () => {
+        await graphMedium.writeBatchAtomically([{ key: 'graph:graph-corrupt', value: 'not-valid-json{{{' }], [])
         saveLastActiveRootId('graph-corrupt' as GraphId)
         const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {})
         const lifecycle = useLifecycle()
 
-        lifecycle.registerAllGraphs()
+        await lifecycle.registerAllGraphs()
         const rootId = lifecycle.restoreLastActiveRootId()
 
         expect(rootId).toBeNull()
@@ -122,12 +125,12 @@ describe('useLifecycle', () => {
         expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('CORRUPTED_GRAPH'))
     })
 
-    test('restoreLastActiveRootId：lastActiveRootId 指向已删图 → 静默清理 + 返回 null', () => {
+    test('restoreLastActiveRootId：lastActiveRootId 指向已删图 → 静默清理 + 返回 null', async () => {
         saveLastActiveRootId('graph-deleted' as GraphId)
         const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {})
         const lifecycle = useLifecycle()
 
-        lifecycle.registerAllGraphs()
+        await lifecycle.registerAllGraphs()
         const rootId = lifecycle.restoreLastActiveRootId()
 
         expect(rootId).toBeNull()
@@ -135,7 +138,7 @@ describe('useLifecycle', () => {
         expect(warnSpy).not.toHaveBeenCalled()
     })
 
-    test('restoreLastActiveRootId：无历史 → 返回 null 且不清理', () => {
+    test('restoreLastActiveRootId：无历史 → 返回 null 且不清理', async () => {
         const lifecycle = useLifecycle()
 
         const rootId = lifecycle.restoreLastActiveRootId()
@@ -144,19 +147,19 @@ describe('useLifecycle', () => {
         expect(loadLastActiveRootId()).toBeNull()
     })
 
-    test('ensureWorkspaceRoot：无健康根图时创建兜底根图（新图谱）并经 commitBatchToGraphs', () => {
+    test('ensureWorkspaceRoot：无健康根图时创建兜底根图（新图谱）并经 commitBatchToGraphs', async () => {
         const store = useGraphStore()
         const commitSpy = vi.spyOn(store, 'commitBatchToGraphs')
         const lifecycle = useLifecycle()
 
-        const rootId = lifecycle.ensureWorkspaceRoot()
+        const rootId = await lifecycle.ensureWorkspaceRoot()
 
         expect(rootId).toBeTruthy()
         expect(commitSpy).toHaveBeenCalledTimes(1)
         // registry 可查（add_graph 信号已注册）
         expect(store.graphRegistry.has(rootId)).toBe(true)
         // 持久化可见
-        const result = loadGraph(rootId)
+        const result = await loadGraph(rootId)
         expect(result.ok).toBe(true)
         if (result.ok) {
             expect(result.value.kind).toBe('root')
@@ -164,29 +167,29 @@ describe('useLifecycle', () => {
         }
     })
 
-    test('ensureWorkspaceRoot：有健康根图时返回恢复的根图 ID，不创建新图', () => {
-        const golden = createGoldenTestGraphV2()
-        commitGraphs({ upserts: [golden], deletes: [] })
+    test('ensureWorkspaceRoot：有健康根图时返回恢复的根图 ID，不创建新图', async () => {
+        const golden = await createGoldenTestGraphV2()
+        await commitGraphs({ upserts: [golden], deletes: [] })
         saveLastActiveRootId('graph-golden' as GraphId)
         const store = useGraphStore()
         const commitSpy = vi.spyOn(store, 'commitBatchToGraphs')
         const lifecycle = useLifecycle()
 
         // 与 Graph.vue 启动时序一致：先全量注册，ensureWorkspaceRoot 只恢复不注册
-        lifecycle.registerAllGraphs()
-        const rootId = lifecycle.ensureWorkspaceRoot()
+        await lifecycle.registerAllGraphs()
+        const rootId = await lifecycle.ensureWorkspaceRoot()
 
         expect(rootId).toBe('graph-golden')
         expect(commitSpy).not.toHaveBeenCalled()
     })
 
-    test('validateRegistryOnStartup：注册表合法 → baseValidationResult 为 null 且无 console 输出', () => {
-        const golden = createGoldenTestGraphV2()
-        commitGraphs({ upserts: [golden], deletes: [] })
+    test('validateRegistryOnStartup：注册表合法 → baseValidationResult 为 null 且无 console 输出', async () => {
+        const golden = await createGoldenTestGraphV2()
+        await commitGraphs({ upserts: [golden], deletes: [] })
         const lifecycle = useLifecycle()
         const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
 
-        lifecycle.registerAllGraphs()
+        await lifecycle.registerAllGraphs()
         lifecycle.validateRegistryOnStartup()
 
         const store = useGraphStore()
@@ -194,7 +197,7 @@ describe('useLifecycle', () => {
         expect(errorSpy).not.toHaveBeenCalled()
     })
 
-    test('validateRegistryOnStartup：注册表含违规 → baseValidationResult / lastValidationResult 同步，响亮报告一次', () => {
+    test('validateRegistryOnStartup：注册表含违规 → baseValidationResult / lastValidationResult 同步，响亮报告一次', async () => {
         const store = useGraphStore()
         const broken: GraphData = {
             id: 'graph-broken' as GraphId,

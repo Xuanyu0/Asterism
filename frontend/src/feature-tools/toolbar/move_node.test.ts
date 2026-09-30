@@ -26,7 +26,7 @@
 import { useGraphStore, resetGraphStoreForTests } from '@/graph/graph_store'
 import { useLifecycle } from '@/graph/use-case/useLifecycle'
 import { commitGraphs } from '@/persistence'
-import * as medium from '@/persistence/medium/local_storage'
+import * as medium from '@/persistence/medium/indexed_db'
 import { createGoldenTestGraphV2 } from '@/dev/test_case_factory'
 import { useMoveNodeTool } from './move_node'
 import { useRenderer } from '@/cytoscape/useRenderer'
@@ -112,15 +112,15 @@ function resetNodePositionsToGolden(): void {
 
 // ── 顶层 beforeEach：重置 store 单例 + 持久化 + 加载金牌图 ──
 
-beforeEach(() => {
+beforeEach(async () => {
     resetGraphStoreForTests()
-    medium.resetMediumForTests()
-    const golden = createGoldenTestGraphV2()
-    commitGraphs({ upserts: [golden], deletes: [] })
+    await medium.resetMediumForTests()
+    const golden = await createGoldenTestGraphV2()
+    await commitGraphs({ upserts: [golden], deletes: [] })
     // loadGraphToView 不再负责注册——先全量注册所有持久化图
-    useLifecycle().registerAllGraphs()
+    await useLifecycle().registerAllGraphs()
     const store = useGraphStore()
-    store.loadGraphToView(golden.id)
+    await store.loadGraphToView(golden.id)
 
     vi.clearAllMocks()
     resetNodePositionsToGolden()
@@ -134,25 +134,25 @@ beforeEach(() => {
 describe('activate', () => {
     let handler: ReturnType<typeof useMoveNodeTool>
 
-    beforeEach(() => {
+    beforeEach(async () => {
         handler = useMoveNodeTool()
         handler.activate()
     })
 
-    test('激活后 isActive 为 true', () => {
+    test('激活后 isActive 为 true', async () => {
         expect(handler.isActive).toBe(true)
     })
 
-    test('激活后 cursorClass 为 cursor-crosshair', () => {
+    test('激活后 cursorClass 为 cursor-crosshair', async () => {
         expect(handler.cursorClass).toBe('cursor-crosshair')
     })
 
-    test('激活后 trackCursor 被调用', () => {
+    test('激活后 trackCursor 被调用', async () => {
         const renderer = useRenderer()
         expect(renderer.trackCursor).toHaveBeenCalledTimes(1)
     })
 
-    test('激活后 notification 为 null', () => {
+    test('激活后 notification 为 null', async () => {
         expect(handler.notification).toBeNull()
     })
 })
@@ -160,27 +160,27 @@ describe('activate', () => {
 describe('deactivate', () => {
     let handler: ReturnType<typeof useMoveNodeTool>
 
-    beforeEach(() => {
+    beforeEach(async () => {
         handler = useMoveNodeTool()
         handler.activate()
     })
 
-    test('deactivate 后 isActive 为 false', () => {
+    test('deactivate 后 isActive 为 false', async () => {
         handler.deactivate()
         expect(handler.isActive).toBe(false)
     })
 
-    test('deactivate 后 cursorClass 为 null', () => {
+    test('deactivate 后 cursorClass 为 null', async () => {
         handler.deactivate()
         expect(handler.cursorClass).toBeNull()
     })
 
-    test('deactivate 后 trackCursor stop 被调用', () => {
+    test('deactivate 后 trackCursor stop 被调用', async () => {
         handler.deactivate()
         expect(stopFn).toHaveBeenCalledTimes(1)
     })
 
-    test('deactivate 重置后再次 activate 状态正确', () => {
+    test('deactivate 重置后再次 activate 状态正确', async () => {
         // 第一次 activate → deactivate
         handler.deactivate()
         expect(handler.isActive).toBe(false)
@@ -201,24 +201,24 @@ describe('deactivate', () => {
 describe('idle → picked', () => {
     let handler: ReturnType<typeof useMoveNodeTool>
 
-    beforeEach(() => {
+    beforeEach(async () => {
         handler = useMoveNodeTool()
         handler.activate()
     })
 
-    test('onNodeClick 拾取后 addNodeClass move-picked 被调用', () => {
+    test('onNodeClick 拾取后 addNodeClass move-picked 被调用', async () => {
         const renderer = useRenderer()
-        handler.onNodeClick!('node-g1')
+        await handler.onNodeClick!('node-g1')
 
         expect(renderer.addNodeClass).toHaveBeenCalledWith('node-g1', 'move-picked', 'move')
     })
 
-    test('onNodeClick 拾取吸附：syncFromGraphData 收到含 node-g1 @ (300,400) 的预览图', () => {
+    test('onNodeClick 拾取吸附：syncFromGraphData 收到含 node-g1 @ (300,400) 的预览图', async () => {
         const renderer = useRenderer()
 
         // 先模拟光标移动到 (300, 400)
         capturedCallback.current!({ x: 300, y: 400 })
-        handler.onNodeClick!('node-g1')
+        await handler.onNodeClick!('node-g1')
 
         const syncMock = vi.mocked(renderer.syncFromGraphData)
         expect(syncMock).toHaveBeenCalledTimes(1)
@@ -229,9 +229,9 @@ describe('idle → picked', () => {
         expect(renderer.addNodeClass).toHaveBeenCalledWith('node-g1', 'move-picked', 'move')
     })
 
-    test('拾取后拖动：syncFromGraphData 被调用且 move-picked 保持', () => {
+    test('拾取后拖动：syncFromGraphData 被调用且 move-picked 保持', async () => {
         const renderer = useRenderer()
-        handler.onNodeClick!('node-g1')
+        await handler.onNodeClick!('node-g1')
 
         // 拾取（无 lastModelPos）后移动光标 → 每帧走预览通道
         capturedCallback.current!({ x: 500, y: 300 })
@@ -245,9 +245,9 @@ describe('idle → picked', () => {
         expect(renderer.addNodeClass).toHaveBeenCalledWith('node-g1', 'move-picked', 'move')
     })
 
-    test('拖动到碰撞位置 → preview-collision 被施加', () => {
+    test('拖动到碰撞位置 → preview-collision 被施加', async () => {
         const renderer = useRenderer()
-        handler.onNodeClick!('node-g1')
+        await handler.onNodeClick!('node-g1')
 
         // 拖动到 node-g2 所在位置 → previewMoveNode 判定碰撞
         capturedCallback.current!({ x: 350, y: 200 })
@@ -256,16 +256,16 @@ describe('idle → picked', () => {
         expect(renderer.addNodeClass).toHaveBeenCalledWith('node-g1', 'preview-collision', 'move')
     })
 
-    test('拖动到空位 → preview-collision 不被施加', () => {
+    test('拖动到空位 → preview-collision 不被施加', async () => {
         const renderer = useRenderer()
-        handler.onNodeClick!('node-g1')
+        await handler.onNodeClick!('node-g1')
 
         capturedCallback.current!({ x: 1000, y: 400 })
 
         expect(renderer.addNodeClass).not.toHaveBeenCalledWith('node-g1', 'preview-collision', 'move')
     })
 
-    test('idle 时 mousemove → syncFromGraphData 不被调用', () => {
+    test('idle 时 mousemove → syncFromGraphData 不被调用', async () => {
         const renderer = useRenderer()
 
         capturedCallback.current!({ x: 300, y: 400 })
@@ -282,51 +282,51 @@ describe('idle → picked', () => {
 describe('picked → idle 无碰撞放置', () => {
     let handler: ReturnType<typeof useMoveNodeTool>
 
-    beforeEach(() => {
+    beforeEach(async () => {
         handler = useMoveNodeTool()
         handler.activate()
 
         // 进入 picked 状态：光标在 (2000, 2000) → 拾取 node-g1
         capturedCallback.current!({ x: 2000, y: 2000 })
-        handler.onNodeClick!('node-g1')
+        await handler.onNodeClick!('node-g1')
 
         // 此时 node-g1 在 mock 中的位置已更新为 { x: 2000, y: 2000 }
         // （applyPreviewMove 的 sync mock 将预览图位置写回 nodePositionsMap）
     })
 
-    test('无碰撞放置后 commitBatchToGraph 被调用', () => {
+    test('无碰撞放置后 commitBatchToGraph 被调用', async () => {
         const store = useGraphStore()
         const nodeBefore = store.graphView!.nodes.find((n) => n.id === 'node-g1')!
         // 验证原始位置
         expect(nodeBefore.position).toEqual({ x: 50, y: 200 })
 
         // 在远离所有已有节点的位置放置
-        handler.onCanvasClick!({ x: 2000, y: 2000 })
+        await handler.onCanvasClick!({ x: 2000, y: 2000 })
 
         // 验证 graphView 中节点位置已更新
         const nodeAfter = store.graphView!.nodes.find((n) => n.id === 'node-g1')!
         expect(nodeAfter.position).toEqual({ x: 2000, y: 2000 })
     })
 
-    test('无碰撞放置后 removeNodeClass move-picked 被调用', () => {
+    test('无碰撞放置后 removeNodeClass move-picked 被调用', async () => {
         const renderer = useRenderer()
-        handler.onCanvasClick!({ x: 2000, y: 2000 })
+        await handler.onCanvasClick!({ x: 2000, y: 2000 })
 
         expect(renderer.removeNodeClass).toHaveBeenCalledWith('node-g1', 'move-picked', 'move')
     })
 
-    test('无碰撞放置后 isActive 仍为 true（工具未停用）', () => {
-        handler.onCanvasClick!({ x: 2000, y: 2000 })
+    test('无碰撞放置后 isActive 仍为 true（工具未停用）', async () => {
+        await handler.onCanvasClick!({ x: 2000, y: 2000 })
         expect(handler.isActive).toBe(true)
     })
 
-    test('无碰撞放置后 cursorClass 回到 cursor-crosshair', () => {
-        handler.onCanvasClick!({ x: 2000, y: 2000 })
+    test('无碰撞放置后 cursorClass 回到 cursor-crosshair', async () => {
+        await handler.onCanvasClick!({ x: 2000, y: 2000 })
         expect(handler.cursorClass).toBe('cursor-crosshair')
     })
 
-    test('无碰撞放置后 notification 为 null', () => {
-        handler.onCanvasClick!({ x: 2000, y: 2000 })
+    test('无碰撞放置后 notification 为 null', async () => {
+        await handler.onCanvasClick!({ x: 2000, y: 2000 })
         expect(handler.notification).toBeNull()
     })
 })
@@ -340,26 +340,26 @@ describe('picked → idle 无碰撞放置', () => {
 describe('cancelPick', () => {
     let handler: ReturnType<typeof useMoveNodeTool>
 
-    beforeEach(() => {
+    beforeEach(async () => {
         handler = useMoveNodeTool()
         handler.activate()
 
         // 进入 picked 状态：光标移动到 node-g2 所在位置 (350, 200)
         // 后续触发放置时 getNodePosition 将返回此位置 → 与 node-g2 碰撞
         capturedCallback.current!({ x: 350, y: 200 })
-        handler.onNodeClick!('node-g1')
+        await handler.onNodeClick!('node-g1')
 
         // 触发放置尝试 → 引擎检测到碰撞 → collisionMessage 被设置 → notification 非 null
-        handler.onCanvasClick!({ x: 350, y: 200 })
+        await handler.onCanvasClick!({ x: 350, y: 200 })
     })
 
-    test('碰撞后 notification 非 null（前置条件验证）', () => {
+    test('碰撞后 notification 非 null（前置条件验证）', async () => {
         expect(handler.notification).not.toBeNull()
         expect(handler.notification!.visible).toBe(true)
         expect(handler.notification!.message).toContain('碰撞')
     })
 
-    test('cancelPick 调用 syncFromGraphData(真实图)，node-g1 恢复 (50,200)', () => {
+    test('cancelPick 调用 syncFromGraphData(真实图)，node-g1 恢复 (50,200)', async () => {
         const renderer = useRenderer()
         handler.notification!.onCancel()
 
@@ -371,24 +371,24 @@ describe('cancelPick', () => {
         expect(g1.position).toEqual({ x: 50, y: 200 })
     })
 
-    test('cancelPick 调用 clearAllPreviews move', () => {
+    test('cancelPick 调用 clearAllPreviews move', async () => {
         const renderer = useRenderer()
         handler.notification!.onCancel()
 
         expect(renderer.clearAllPreviews).toHaveBeenCalledWith('move')
     })
 
-    test('cancelPick 后 cursorClass 回到 cursor-crosshair', () => {
+    test('cancelPick 后 cursorClass 回到 cursor-crosshair', async () => {
         handler.notification!.onCancel()
         expect(handler.cursorClass).toBe('cursor-crosshair')
     })
 
-    test('cancelPick 后 notification 为 null', () => {
+    test('cancelPick 后 notification 为 null', async () => {
         handler.notification!.onCancel()
         expect(handler.notification).toBeNull()
     })
 
-    test('deactivate 在 picked 状态时触发弹回', () => {
+    test('deactivate 在 picked 状态时触发弹回', async () => {
         const renderer = useRenderer()
         handler.deactivate()
 
@@ -408,16 +408,16 @@ describe('cursorClass / notification 计算属性', () => {
     describe('未激活', () => {
         let handler: ReturnType<typeof useMoveNodeTool>
 
-        beforeEach(() => {
+        beforeEach(async () => {
             handler = useMoveNodeTool()
             // 不调 activate
         })
 
-        test('未激活时 cursorClass 为 null', () => {
+        test('未激活时 cursorClass 为 null', async () => {
             expect(handler.cursorClass).toBeNull()
         })
 
-        test('未激活时 notification 为 null', () => {
+        test('未激活时 notification 为 null', async () => {
             expect(handler.notification).toBeNull()
         })
     })
@@ -426,16 +426,16 @@ describe('cursorClass / notification 计算属性', () => {
     describe('激活且未拾取', () => {
         let handler: ReturnType<typeof useMoveNodeTool>
 
-        beforeEach(() => {
+        beforeEach(async () => {
             handler = useMoveNodeTool()
             handler.activate()
         })
 
-        test('激活且未拾取时 cursorClass 为 cursor-crosshair', () => {
+        test('激活且未拾取时 cursorClass 为 cursor-crosshair', async () => {
             expect(handler.cursorClass).toBe('cursor-crosshair')
         })
 
-        test('激活且未拾取时 notification 为 null', () => {
+        test('激活且未拾取时 notification 为 null', async () => {
             expect(handler.notification).toBeNull()
         })
     })

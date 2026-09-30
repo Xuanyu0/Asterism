@@ -18,31 +18,31 @@
  */
 
 import { useGraphStore, resetGraphStoreForTests } from '@/graph/graph_store'
-import { registerGraph } from '@/graph/graph_registry'
+import { registerGraph } from '@/graph/utils/graph_registry'
 import { commitGraphs, loadGraph } from '@/persistence'
-import * as medium from '@/persistence/medium/local_storage'
+import * as medium from '@/persistence/medium/indexed_db'
 import { createGoldenTestGraphV2, createNode } from '@/dev/test_case_factory'
 
-import type { GraphData, GraphId, NodeId, ValidationResult } from '@my-project/graph-engine'
+import type { GraphData, GraphId, NodeId, OperationBatch, ValidationResult } from '@my-project/graph-engine'
 
 describe('graph_store loadGraphToView 错误出口（08.2）', () => {
-    beforeEach(() => {
+    beforeEach(async () => {
         resetGraphStoreForTests()
-        medium.resetMediumForTests()
+        await medium.resetMediumForTests()
         vi.restoreAllMocks()
     })
 
-    afterAll(() => {
-        medium.resetMediumForTests()
+    afterAll(async () => {
+        await medium.resetMediumForTests()
         vi.restoreAllMocks()
     })
 
-    test('loadGraphToView 不再注册图：图未预注册时 graphView 为 null', () => {
-        const golden = createGoldenTestGraphV2()
-        commitGraphs({ upserts: [golden], deletes: [] })
+    test('loadGraphToView 不再注册图：图未预注册时 graphView 为 null', async () => {
+        const golden = await createGoldenTestGraphV2()
+        await commitGraphs({ upserts: [golden], deletes: [] })
         const store = useGraphStore()
 
-        const loaded = store.loadGraphToView(golden.id)
+        const loaded = await store.loadGraphToView(golden.id)
 
         expect(loaded).toBe(true)
         // 注册由 registerAllGraphs 负责，loadGraphToView 仅切换视图
@@ -50,13 +50,13 @@ describe('graph_store loadGraphToView 错误出口（08.2）', () => {
         expect(store.graphView).toBeNull()
     })
 
-    test('missing：静默返回 false，无任何状态写入', () => {
+    test('missing：静默返回 false，无任何状态写入', async () => {
         const store = useGraphStore()
         const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {})
         // 预置 sentinel：证明 missing 路径既不写也不清 lastValidationResult（validation 通道与图状态均不被触碰）
         store.lastValidationResult = { valid: false, issues: [] }
 
-        const loaded = store.loadGraphToView('graph-nonexistent' as GraphId)
+        const loaded = await store.loadGraphToView('graph-nonexistent' as GraphId)
 
         expect(loaded).toBe(false)
         expect(store.lastValidationResult).toEqual({ valid: false, issues: [] })
@@ -65,14 +65,14 @@ describe('graph_store loadGraphToView 错误出口（08.2）', () => {
         expect(warnSpy).not.toHaveBeenCalled()
     })
 
-    test('corrupted：返回 false，不写 lastValidationResult，入开发者通道（含 code 与 targetId）', () => {
-        medium.writeString('graph:graph-corrupt', 'not-valid-json{{{')
+    test('corrupted：返回 false，不写 lastValidationResult，入开发者通道（含 code 与 targetId）', async () => {
+        await medium.writeBatchAtomically([{ key: 'graph:graph-corrupt', value: 'not-valid-json{{{' }], [])
         const store = useGraphStore()
         const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {})
         // 预置 sentinel：证明 corrupted 路径不覆盖 lastValidationResult（08.1 前此处会写 LOAD_FAILED）
         store.lastValidationResult = { valid: false, issues: [] }
 
-        const loaded = store.loadGraphToView('graph-corrupt' as GraphId)
+        const loaded = await store.loadGraphToView('graph-corrupt' as GraphId)
 
         expect(loaded).toBe(false)
         expect(store.lastValidationResult).toEqual({ valid: false, issues: [] })
@@ -81,9 +81,9 @@ describe('graph_store loadGraphToView 错误出口（08.2）', () => {
         expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('graph-corrupt'))
     })
 
-    test('祖先链断裂：图加载成功返回 true，不再走开发者通道，且回溯在断裂处终止', () => {
+    test('祖先链断裂：图加载成功返回 true，不再走开发者通道，且回溯在断裂处终止', async () => {
         // 子图的父图不存在 → buildGraphPath 回溯在子图处中断
-        commitGraphs({
+        await commitGraphs({
             upserts: [
                 {
                     id: 'graph-broken-sub' as GraphId,
@@ -101,7 +101,7 @@ describe('graph_store loadGraphToView 错误出口（08.2）', () => {
         const store = useGraphStore()
         const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {})
 
-        const loaded = store.loadGraphToView('graph-broken-sub' as GraphId)
+        const loaded = await store.loadGraphToView('graph-broken-sub' as GraphId)
 
         expect(loaded).toBe(true)
         expect(store.lastValidationResult).toBeNull()
@@ -111,9 +111,9 @@ describe('graph_store loadGraphToView 错误出口（08.2）', () => {
         expect(store.graphPath).toEqual(['graph-broken-sub'])
     })
 
-    test('环检测：parentGraphId 链成环（A→B→A）不死循环，回溯在环入口终止', () => {
+    test('环检测：parentGraphId 链成环（A→B→A）不死循环，回溯在环入口终止', async () => {
         // 构造成环的持久化数据：A.parentGraphId = B，B.parentGraphId = A
-        commitGraphs({
+        await commitGraphs({
             upserts: [
                 {
                     id: 'graph-cyc-a' as GraphId,
@@ -142,7 +142,7 @@ describe('graph_store loadGraphToView 错误出口（08.2）', () => {
         const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {})
 
         // 加载 A 触发 buildGraphPath：A → B → 回溯到 A 时命中 visited，终止
-        const loaded = store.loadGraphToView('graph-cyc-a' as GraphId)
+        const loaded = await store.loadGraphToView('graph-cyc-a' as GraphId)
 
         expect(loaded).toBe(true)
         expect(store.lastValidationResult).toBeNull()
@@ -152,7 +152,7 @@ describe('graph_store loadGraphToView 错误出口（08.2）', () => {
         expect(store.graphPath).toEqual(['graph-cyc-b', 'graph-cyc-a'])
     })
 
-    test('落盘失败：内存注册表不前进、storageError 置位、返回 STORAGE_WRITE_FAILED', () => {
+    test('落盘失败：内存注册表不前进、storageError 置位、返回 STORAGE_WRITE_FAILED', async () => {
         const store = useGraphStore()
         const graph: GraphData = {
             id: 'graph-write-fail' as GraphId,
@@ -163,9 +163,9 @@ describe('graph_store loadGraphToView 错误出口（08.2）', () => {
             cognitiveState: { foldedDependencies: [] },
         }
         registerGraph(store.graphRegistry, graph)
-        vi.spyOn(medium, 'writeString').mockReturnValue({ ok: false, reason: 'quota-exceeded' })
+        vi.spyOn(medium, 'writeBatchAtomically').mockResolvedValue({ ok: false, reason: 'quota-exceeded' })
 
-        const { validation } = store.commitBatchToGraphs([
+        const { validation } = await store.commitBatchToGraphs([
             {
                 kind: 'inGraph',
                 graph,
@@ -195,14 +195,14 @@ describe('graph_store loadGraphToView 错误出口（08.2）', () => {
 })
 
 describe('base 校验守卫（乐观模型 base case）', () => {
-    beforeEach(() => {
+    beforeEach(async () => {
         resetGraphStoreForTests()
-        medium.resetMediumForTests()
+        await medium.resetMediumForTests()
         vi.restoreAllMocks()
     })
 
-    afterAll(() => {
-        medium.resetMediumForTests()
+    afterAll(async () => {
+        await medium.resetMediumForTests()
         vi.restoreAllMocks()
     })
 
@@ -249,11 +249,11 @@ describe('base 校验守卫（乐观模型 base case）', () => {
         }
     }
 
-    test('baseValidationResult === null 时写入正常（守卫不误伤）', () => {
+    test('baseValidationResult === null 时写入正常（守卫不误伤）', async () => {
         const { store, graph } = registerBaseGraph()
         expect(store.baseValidationResult).toBeNull()
 
-        const { validation } = store.commitBatchToGraphs([
+        const { validation } = await store.commitBatchToGraphs([
             {
                 kind: 'inGraph',
                 graph,
@@ -276,12 +276,12 @@ describe('base 校验守卫（乐观模型 base case）', () => {
         expect(store.operationLog.entries).toHaveLength(1)
     })
 
-    test('baseValidationResult !== null 时 commitBatchToGraphs 拒绝写入：注册表 / 持久化 / 日志均不变', () => {
+    test('baseValidationResult !== null 时 commitBatchToGraphs 拒绝写入：注册表 / 持久化 / 日志均不变', async () => {
         const { store, graph } = registerBaseGraph()
         const failure = baseFailure()
         store.baseValidationResult = failure
 
-        const { validation } = store.commitBatchToGraphs([
+        const { validation } = await store.commitBatchToGraphs([
             {
                 kind: 'inGraph',
                 graph,
@@ -304,16 +304,16 @@ describe('base 校验守卫（乐观模型 base case）', () => {
         expect(store.lastValidationResult).toEqual(failure)
         // 注册表 / 持久化 / 日志均不变
         expect(store.graphRegistry.get('graph-base' as GraphId)!.nodes).toHaveLength(0)
-        expect(loadGraph('graph-base' as GraphId).ok).toBe(false)
+        expect((await loadGraph('graph-base' as GraphId)).ok).toBe(false)
         expect(store.operationLog.entries).toHaveLength(0)
     })
 
-    test('base 校验失败阻断 undo / redo 重放批', () => {
+    test('base 校验失败阻断 undo / redo 重放批', async () => {
         const { store, graph } = registerBaseGraph()
         const failure = baseFailure()
 
         // 正常提交一条日志
-        store.commitBatchToGraphs([
+        await store.commitBatchToGraphs([
             {
                 kind: 'inGraph',
                 graph,
@@ -334,43 +334,127 @@ describe('base 校验守卫（乐观模型 base case）', () => {
 
         // undo 被阻断：游标与注册表不变
         store.baseValidationResult = failure
-        expect(store.undo()).toBe(false)
+        expect(await store.undo()).toBe(false)
         expect(store.operationLog.cursor).toBe(0)
         expect(store.graphRegistry.get('graph-base' as GraphId)!.nodes).toHaveLength(1)
 
         // 清 base 失败，正常 undo 建立 redoStack
         store.baseValidationResult = null
-        expect(store.undo()).toBe(true)
+        expect(await store.undo()).toBe(true)
         expect(store.redoStack).toEqual([0])
         expect(store.graphRegistry.get('graph-base' as GraphId)!.nodes).toHaveLength(0)
 
         // redo 被阻断
         store.baseValidationResult = failure
-        expect(store.redo()).toBe(false)
+        expect(await store.redo()).toBe(false)
         expect(store.operationLog.cursor).toBe(-1)
         expect(store.graphRegistry.get('graph-base' as GraphId)!.nodes).toHaveLength(0)
     })
 
-    test('base 失败在视图切换时存活；base 成立后切图恢复清空', () => {
+    test('base 失败在视图切换时存活；base 成立后切图恢复清空', async () => {
         const store = useGraphStore()
         const failure = baseFailure()
 
         // 两张可加载根图：loadGraphToView 只切换视图，不要求预注册
         const first = createRootGraphForLoad('graph-view-a' as GraphId, '视图图 A')
         const second = createRootGraphForLoad('graph-view-b' as GraphId, '视图图 B')
-        commitGraphs({ upserts: [first, second], deletes: [] })
+        await commitGraphs({ upserts: [first, second], deletes: [] })
 
         store.baseValidationResult = failure
         store.lastValidationResult = failure
 
-        expect(store.loadGraphToView(first.id)).toBe(true)
+        expect(await store.loadGraphToView(first.id)).toBe(true)
         // base 失败是注册表级事实：切图不清空，且 baseValidationResult 不变
         expect(store.lastValidationResult).toEqual(failure)
         expect(store.baseValidationResult).toEqual(failure)
 
         // base 成立后，切图恢复清空 lastValidationResult（原行为不回归）
         store.baseValidationResult = null
-        expect(store.loadGraphToView(second.id)).toBe(true)
+        expect(await store.loadGraphToView(second.id)).toBe(true)
         expect(store.lastValidationResult).toBeNull()
+    })
+})
+
+describe('四入口 in-flight 串行化（08.2c）', () => {
+    beforeEach(async () => {
+        resetGraphStoreForTests()
+        await medium.resetMediumForTests()
+        vi.restoreAllMocks()
+    })
+
+    afterAll(async () => {
+        await medium.resetMediumForTests()
+        vi.restoreAllMocks()
+    })
+
+    /** 构造一张未落盘的空根图（供并发提交用例）。 */
+    function emptyRootGraph(id: GraphId, title: string): GraphData {
+        return {
+            id,
+            kind: 'root',
+            title,
+            nodes: [],
+            edges: [],
+            cognitiveState: { foldedDependencies: [] },
+        }
+    }
+
+    /** 构造「向目标图加一个节点」的单批操作。 */
+    function addNodeBatch(graph: GraphData, nodeId: NodeId): OperationBatch[] {
+        return [
+            {
+                kind: 'inGraph',
+                graph,
+                operations: [
+                    {
+                        type: 'add_node',
+                        node: createNode({ id: nodeId, graphId: graph.id, label: nodeId, position: { x: 0, y: 0 } }),
+                    },
+                ],
+            },
+        ]
+    }
+
+    test('并发两次 commitBatchToGraphs 不丢失变更（后完成者不再覆盖先完成者）', async () => {
+        const store = useGraphStore()
+        const graphA = emptyRootGraph('graph-concurrent-a' as GraphId, '并发图 A')
+        const graphB = emptyRootGraph('graph-concurrent-b' as GraphId, '并发图 B')
+        registerGraph(store.graphRegistry, graphA)
+        registerGraph(store.graphRegistry, graphB)
+
+        // 交错构造：用可控 deferred 卡住第一次介质写入——若两次调用并发推进，
+        // 第二次会在第一次落盘前读完旧 registry 快照并各自替换，最终只保留后完成者的变更
+        const realWriteBatchAtomically = medium.writeBatchAtomically
+        let releaseFirstWrite!: () => void
+        const firstWriteGate = new Promise<void>((resolve) => {
+            releaseFirstWrite = resolve
+        })
+        const writeSpy = vi.spyOn(medium, 'writeBatchAtomically').mockImplementationOnce(async (writes, removes) => {
+            await firstWriteGate
+            return realWriteBatchAtomically(writes, removes)
+        })
+
+        const first = store.commitBatchToGraphs(addNodeBatch(graphA, 'node-a' as NodeId))
+        const second = store.commitBatchToGraphs(addNodeBatch(graphB, 'node-b' as NodeId))
+
+        // 冲刷微任务：first 已进入介质写入（被 gate 卡住），second 仍在队列中等待
+        await new Promise((resolve) => setTimeout(resolve, 0))
+        expect(writeSpy).toHaveBeenCalledTimes(1)
+        expect(store.graphRegistry.get('graph-concurrent-a' as GraphId)!.nodes).toHaveLength(0)
+
+        releaseFirstWrite()
+        const [firstResult, secondResult] = await Promise.all([first, second])
+
+        expect(firstResult.validation.valid).toBe(true)
+        expect(secondResult.validation.valid).toBe(true)
+        // 串行化后第二次基于第一次替换后的 registry 计算：两次变更都在最终注册表中
+        expect(store.graphRegistry.get('graph-concurrent-a' as GraphId)!.nodes.map((node) => node.id)).toEqual([
+            'node-a',
+        ])
+        expect(store.graphRegistry.get('graph-concurrent-b' as GraphId)!.nodes.map((node) => node.id)).toEqual([
+            'node-b',
+        ])
+        expect(store.operationLog.entries).toHaveLength(2)
+        expect(writeSpy).toHaveBeenCalledTimes(2)
     })
 })

@@ -254,8 +254,7 @@ Asterism
             ├── use-case/useNavigation.ts      ≝ 负责根图谱树的创建、重命名、删除与切图的导航用例，并且是图数据修改与持久化的【协调者】
             ├── use-case/useLifecycle.ts       ≝ 负责启动装配与上次视图恢复的生命周期用例
             ├── use-case/export_graphs.ts      ≝ 按根图树组装导出信封的导出用例
-            ├── utils/                         ≝ graph/ 域下无状态的私有辅助
-            ├── graph_registry.ts              ≝ 多图注册表
+            ├── utils/                         ≝ graph/ 域下无状态的辅助
             └── ui/operation_controller.ts     ≝ 认知与布局操作的编排控制器  ← 历史遗留，待迁 feature-tools/
         s.t. 内部单向依赖：业务 → 用例 → store
         ← frontend/src/persistence/ 本图暂未收录（待补）

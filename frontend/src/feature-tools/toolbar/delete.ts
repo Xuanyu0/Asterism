@@ -81,12 +81,12 @@ export function useDeleteTool(): ToolHandler {
 
     // ── 不同事件的处理 ──
 
-    function onNodeClick(nodeId: NodeId): void {
+    async function onNodeClick(nodeId: NodeId): Promise<void> {
         const current = pendingDeleteNodeId.value
 
         if (current === nodeId) {
             // 再次点击同一节点 = 确认删除
-            executeDeleteNode(nodeId)
+            await executeDeleteNode(nodeId)
             clearPending()
             return
         }
@@ -95,12 +95,12 @@ export function useDeleteTool(): ToolHandler {
         pendingDeleteEdgeId.value = null
     }
 
-    function onEdgeClick(edgeId: EdgeId): void {
+    async function onEdgeClick(edgeId: EdgeId): Promise<void> {
         const current = pendingDeleteEdgeId.value
 
         if (current === edgeId) {
             // 再次点击同一边 = 确认删除
-            executeDeleteEdge(edgeId)
+            await executeDeleteEdge(edgeId)
             clearPending()
             return
         }
@@ -116,7 +116,7 @@ export function useDeleteTool(): ToolHandler {
         pendingDeleteEdgeId.value = null
     }
 
-    function executeDeleteNode(nodeId: NodeId): void {
+    async function executeDeleteNode(nodeId: NodeId): Promise<void> {
         if (!graphStore.graphView) return
 
         const node = graphStore.graphView.nodes.find((n) => n.id === nodeId)
@@ -133,9 +133,9 @@ export function useDeleteTool(): ToolHandler {
                 console.warn(`[delete] 抽象节点删除被拒绝：${nodeId}`)
                 return
             }
-            operations.commitBatches(result.batches, { source: id })
+            await operations.commitBatches(result.batches, { source: id })
         } else {
-            operations.commitToCurrentGraph(
+            await operations.commitToCurrentGraph(
                 [
                     {
                         type: 'delete_node',
@@ -147,10 +147,10 @@ export function useDeleteTool(): ToolHandler {
         }
     }
 
-    function executeDeleteEdge(edgeId: EdgeId): void {
+    async function executeDeleteEdge(edgeId: EdgeId): Promise<void> {
         if (!graphStore.graphView) return
 
-        operations.commitToCurrentGraph(
+        await operations.commitToCurrentGraph(
             [
                 {
                     type: 'delete_edge',

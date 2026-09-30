@@ -1,10 +1,11 @@
 /**
- * localStorage 介质：唯一持有浏览器本地存储访问能力的模块，按 key 存取字符串。
+ * localStorage 介质：按 key 存取字符串，服务视图状态。
  *
  * @remarks
  * 本层不解析数据（不认识 GraphData / JSON 结构），只搬运字符串。
- * 介质异常在这里翻译成结果 reason，上层只见到判别联合，不感知 DOMException：
- * ETC —— 将来换 IndexedDB 只改本层。
+ * 介质异常在这里翻译成结果 reason，上层只见到判别联合，不感知 DOMException。
+ * 图数据的介质是同目录的 indexed_db.ts（IndexedDB）；
+ * 本模块是 `localStorage` 字面量的唯一宿主（见 persistence/storage_boundary.test.ts 的介质边界断言）。
  */
 
 /** 写失败的成因。 */
@@ -14,9 +15,10 @@ export type WriteFailureReason = 'quota-exceeded' | 'unavailable' | 'unknown'
  * 写入结果。
  *
  * @remarks
- * reason 的成因：
+ * reason 的成因（本类型由两个介质共用，成因按介质各表）：
  * - quota-exceeded：配额溢出（QuotaExceededError）
- * - unavailable：存储介质不可用（访问 storage 本身抛异常，如隐私模式禁用）
+ * - unavailable：存储介质不可用——localStorage：访问 storage 本身抛异常（如隐私模式禁用）；
+ *   IndexedDB：打不开库、被阻塞或版本变更
  * - unknown：其余未归类的写入异常
  */
 export type WriteResult = { ok: true } | { ok: false; reason: WriteFailureReason }
@@ -51,47 +53,11 @@ export function writeString(key: string, value: string): WriteResult {
     }
 }
 
-/** 删除 key。key 不存在不是错误。 */
-export function removeKey(key: string): WriteResult {
-    try {
-        localStorage.removeItem(key)
-        return { ok: true }
-    } catch (error) {
-        return { ok: false, reason: classifyWriteError(error) }
-    }
-}
-
 /**
- * 枚举结果。
+ * 清空本介质（localStorage）全部 key，仅供测试隔离使用（生产路径不调用）。
  *
  * @remarks
- * 介质枚举遇异常时报 unavailable，**不降级为空列表**——空列表会把「读不到」伪装成「没有数据」。
- */
-export type MediumListResult = { ok: true; value: string[] } | { ok: false; reason: 'unavailable' }
-
-/**
- * 列出介质中全部 key。
- *
- * @remarks
- * 只返回 key，前缀方案由数据类别层解释。任一 key 读取异常即整体报 unavailable，
- * 不返回部分结果（部分结果同样会掩盖失败）。
- */
-export function listKeys(): MediumListResult {
-    const keys: string[] = []
-    try {
-        for (let i = 0; i < localStorage.length; i++) {
-            const key = localStorage.key(i)
-            if (key !== null) keys.push(key)
-        }
-    } catch {
-        return { ok: false, reason: 'unavailable' }
-    }
-
-    return { ok: true, value: keys }
-}
-
-/**
- * 清空全部介质 key，仅供测试隔离使用（生产路径不调用）。
+ * 图数据介质（IndexedDB）的同名函数在 indexed_db.ts，两者互不影响——测试须按用例所涉介质各自调用。
  */
 export function resetMediumForTests(): void {
     localStorage.clear()

@@ -151,7 +151,7 @@ export function assembleGraph(params: {
  *        与之同树 —— 森林级不变量「引用不得跨树」要求引用闭合在同一棵树内。
  *     3. 返回的银牌图引用 sv-node-4 (reference) 指向金牌图节点 node-g1。
  */
-export function createSilverTestGraph(graphId?: GraphId): GraphData {
+export async function createSilverTestGraph(graphId?: GraphId): Promise<GraphData> {
     const gId = graphId ?? ('graph-silver' as GraphId)
 
     // — 银牌父图 —
@@ -261,7 +261,7 @@ export function createSilverTestGraph(graphId?: GraphId): GraphData {
         nodes: subNodes,
         edges: subEdges,
     })
-    commitGraphs({ upserts: [subGraph], deletes: [] })
+    await commitGraphs({ upserts: [subGraph], deletes: [] })
 
     return parentGraph
 }
@@ -284,13 +284,13 @@ export function createSilverTestGraph(graphId?: GraphId): GraphData {
  *     3. 然后创建金牌子图并持久化。
  *     4. 返回金牌父图 GraphData，调用方只需 persist 父图并 loadGraphToView。
  */
-export function createGoldenTestGraphV2(graphId?: GraphId): GraphData {
+export async function createGoldenTestGraphV2(graphId?: GraphId): Promise<GraphData> {
     const gId = graphId ?? ('graph-golden' as GraphId)
 
     // 确保银牌测试图已存在（金牌引用节点指向它）
-    if (!loadGraph('graph-silver' as GraphId).ok) {
-        const silverGraph = createSilverTestGraph()
-        commitGraphs({ upserts: [silverGraph], deletes: [] })
+    if (!(await loadGraph('graph-silver' as GraphId)).ok) {
+        const silverGraph = await createSilverTestGraph()
+        await commitGraphs({ upserts: [silverGraph], deletes: [] })
     }
 
     // — 金牌父图 —
@@ -413,7 +413,7 @@ export function createGoldenTestGraphV2(graphId?: GraphId): GraphData {
         nodes: subNodes,
         edges: subEdges,
     })
-    commitGraphs({ upserts: [subGraph], deletes: [] })
+    await commitGraphs({ upserts: [subGraph], deletes: [] })
 
     return parentGraph
 }

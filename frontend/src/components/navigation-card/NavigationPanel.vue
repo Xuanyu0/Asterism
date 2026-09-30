@@ -54,11 +54,11 @@ const graphExport = useGraphExport()
 
 // ── 根图谱列表 ──
 const rootInfos = ref<RootGraphInfo[]>([])
-function refreshRootInfos(): void {
-    rootInfos.value = navigation.listRootGraphInfos()
+async function refreshRootInfos(): Promise<void> {
+    rootInfos.value = await navigation.listRootGraphInfos()
 }
 onMounted(() => {
-    refreshRootInfos()
+    void refreshRootInfos()
 })
 
 function selectRootGraph(info: RootGraphInfo): void {
@@ -71,10 +71,10 @@ function selectRootGraph(info: RootGraphInfo): void {
 // ── 新建根图谱 ──
 const newRootTitle = ref('')
 const canCreate = computed(() => !hasEmptyRootTitle(newRootTitle.value))
-function createAndSwitch(): void {
+async function createAndSwitch(): Promise<void> {
     const title = newRootTitle.value.trim()
 
-    const graphId = navigation.createRootGraph(title)
+    const graphId = await navigation.createRootGraph(title)
     if (graphId === null) {
         // 失败（空名 / 重名）：不切图，也不在本组件就地提示；
         // 错误消息由用例层写入统一校验通道，由画布通知面板展示
@@ -84,7 +84,7 @@ function createAndSwitch(): void {
     newRootTitle.value = ''
 
     emits('switchRootGraph', graphId)
-    refreshRootInfos()
+    await refreshRootInfos()
     emits('close')
 }
 
@@ -98,16 +98,16 @@ const armedDeleteId = ref<GraphId | null>(null)
  * 2. 确认后经导航用例层 deleteGraphTree 级联删除整棵图谱树。
  * 3. 与行内编辑互斥：任何删除点击先取消编辑态（编辑内容不提交）。
  */
-function requestDeleteRoot(info: RootGraphInfo): void {
+async function requestDeleteRoot(info: RootGraphInfo): Promise<void> {
     if (info.id === props.currentRootId) return
 
     // 互斥：点击删除时清空编辑态（行内编辑的失焦确认对操作按钮跳过，此处显式取消）
     cancelRename()
 
     if (armedDeleteId.value === info.id) {
-        navigation.deleteGraphTree(info.id)
+        await navigation.deleteGraphTree(info.id)
         armedDeleteId.value = null
-        refreshRootInfos()
+        await refreshRootInfos()
         return
     }
 
@@ -145,16 +145,16 @@ function cancelRename(): void {
  * 成功（validation.valid）退出编辑态并刷新列表。
  * 失败消息不在本组件就地展示 —— 由画布通知面板统一呈现。
  */
-function confirmRename(): void {
+async function confirmRename(): Promise<void> {
     const targetId = editingId.value
     if (targetId === null) return
 
     const title = editTitle.value.trim()
 
-    const validation = navigation.renameRootGraph(targetId, title)
+    const validation = await navigation.renameRootGraph(targetId, title)
     if (validation.valid) {
         cancelRename()
-        refreshRootInfos()
+        await refreshRootInfos()
     }
     // 失败（含 gate 的 EMPTY_TITLE / TITLE_DUPLICATE）：保持编辑态，消息由画布通知面板展示
 }
@@ -179,8 +179,8 @@ function onRenameBlur(event: FocusEvent): void {
 const exportDialogVisible = ref(false)
 
 /** 打开导出选择弹窗。打开前刷新列表，保证弹窗内的可导出单位与持久化一致。 */
-function openExportDialog(): void {
-    refreshRootInfos()
+async function openExportDialog(): Promise<void> {
+    await refreshRootInfos()
     exportDialogVisible.value = true
 }
 
@@ -195,12 +195,12 @@ function openExportDialog(): void {
  *
  * @param rootId - 选中的根图 ID，其整棵树（含全部子图）为一个导出文件。
  */
-function handleExportRootGraph(rootId: GraphId): void {
+async function handleExportRootGraph(rootId: GraphId): Promise<void> {
     if (!exportDialogVisible.value) return
 
     exportDialogVisible.value = false
 
-    const result = graphExport.exportGraphTree(rootId)
+    const result = await graphExport.exportGraphTree(rootId)
     if (result.ok) return
 
     useGraphStore().storageError = {

@@ -36,7 +36,7 @@ export interface GraphExportAPI {
      * @param rootId - 要导出的根图 id
      * @returns 下载已触发 `{ ok: true }`；失败 `{ ok: false, reason }`（不抛异常）。
      */
-    exportGraphTree(rootId: GraphId): ExportResult
+    exportGraphTree(rootId: GraphId): Promise<ExportResult>
 }
 
 let singleton: GraphExportAPI | null = null
@@ -52,19 +52,19 @@ export function useGraphExport(): GraphExportAPI {
 }
 
 function createGraphExport(): GraphExportAPI {
-    function exportGraphTree(rootId: GraphId): ExportResult {
+    async function exportGraphTree(rootId: GraphId): Promise<ExportResult> {
         // 先取根图：标题用于文件名，同时兜住根图缺失 / 损坏
-        const root = loadGraph(rootId)
+        const root = await loadGraph(rootId)
         if (!root.ok) {
             return toExportFailure(root.reason)
         }
 
-        const treeIds = collectTreeIds(rootId)
+        const treeIds = await collectTreeIds(rootId)
         if (!treeIds.ok) {
             return toExportFailure(treeIds.reason)
         }
 
-        const envelope = exportGraphs(treeIds.value)
+        const envelope = await exportGraphs(treeIds.value)
         if (!envelope.ok) {
             return toExportFailure(envelope.reason)
         }
@@ -92,7 +92,7 @@ function createGraphExport(): GraphExportAPI {
  * 代价（接受）：一张【无关】图损坏也会导致导出失败 —— 可见的失败优于静默的不完整。
  *
  * 根图存在性：正常介质下 `loadGraph(rootId)` 成功 ⟹ `listGraphIds()` 必含 rootId（readString 与
- * listKeys 走同一 localStorage）。但这是**跨通道假设**：一旦介质「可读却不可枚举」，纯算法
+ * listKeys 走同一介质）。但这是**跨通道假设**：一旦介质「可读却不可枚举」，纯算法
  * {@link collectDescendantIds} 会退回「只含根图自身」—— 那是一次【不完整却报成功】的导出。
  * 故此处**仍显式断言**根图在枚举结果内，把该情形变成可见失败。
  *
@@ -100,8 +100,8 @@ function createGraphExport(): GraphExportAPI {
  * @returns 成功 `{ ok: true, value }`（至少含 rootId 本身）；介质枚举 / 读取不可用为
  *          unavailable；任一图读取失败原因（missing / corrupted）原样返回
  */
-function collectTreeIds(rootId: GraphId): ReadResult<GraphId[]> {
-    const listed = listGraphIds()
+async function collectTreeIds(rootId: GraphId): Promise<ReadResult<GraphId[]>> {
+    const listed = await listGraphIds()
     if (!listed.ok) return listed
 
     // 见 @remarks「根图存在性」：跨通道假设不成立时，不得退回「只导根图」的不完整导出
@@ -111,7 +111,7 @@ function collectTreeIds(rootId: GraphId): ReadResult<GraphId[]> {
 
     const graphs: GraphData[] = []
     for (const graphId of listed.value) {
-        const result = loadGraph(graphId)
+        const result = await loadGraph(graphId)
         if (!result.ok) return result
         graphs.push(result.value)
     }

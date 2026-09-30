@@ -107,26 +107,26 @@ const { breadcrumb: pathSegments, currentRootId, isAtRoot, parentGraphId, hasCur
  *        的组合只能在此汇合点完成。
  *     2. 纯切图能力在用例层 goToGraph（loadGraphToView），本函数不重复。
  */
-function switchGraphTo(graphId: GraphId): void {
+async function switchGraphTo(graphId: GraphId): Promise<void> {
     mediator.deactivate()
-    goToGraph(graphId)
+    await goToGraph(graphId)
 }
 
-function goUpOneLevel(): void {
+async function goUpOneLevel(): Promise<void> {
     if (!parentGraphId.value) return
     closePanels()
-    switchGraphTo(parentGraphId.value)
+    await switchGraphTo(parentGraphId.value)
 }
 
-function goToRoot(): void {
+async function goToRoot(): Promise<void> {
     if (!currentRootId.value || isAtRoot.value) return
     closePanels()
-    switchGraphTo(currentRootId.value)
+    await switchGraphTo(currentRootId.value)
 }
 
-function goToSegment(graphId: GraphId): void {
+async function goToSegment(graphId: GraphId): Promise<void> {
     closePanels()
-    switchGraphTo(graphId)
+    await switchGraphTo(graphId)
 }
 
 /**

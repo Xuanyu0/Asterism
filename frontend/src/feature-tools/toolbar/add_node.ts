@@ -141,7 +141,7 @@ export function useAddNodeTool(kind: 'real' | 'virtual'): ToolHandler {
         }
     }
 
-    function onConfirm(label: string, summary: string): void {
+    async function onConfirm(label: string, summary: string): Promise<void> {
         if (!draftNode.value || !graphStore.graphView) {
             return
         }
@@ -175,7 +175,7 @@ export function useAddNodeTool(kind: 'real' | 'virtual'): ToolHandler {
 
         collisionMessage.value = null
 
-        const validation = operations.commitToCurrentGraph(
+        const validation = await operations.commitToCurrentGraph(
             [
                 {
                     type: 'add_node',

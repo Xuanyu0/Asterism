@@ -17,6 +17,7 @@ import type { NodeId, EdgeId } from '@my-project/graph-engine'
 import type { ToolId, ToolHandler } from './types'
 import { useDefaultTool } from './default_tool'
 import { useFloatingWindow } from '@/composables/useFloatingWindow'
+import { reportToolHandlerRejection } from '@/graph/utils/data_integrity_reporter'
 
 /**
  * 说明：
@@ -165,20 +166,29 @@ function createMediator(): ToolMediatorAPI {
 
     // ── 事件转发 ──
 
+    // 事件槽可返回 Promise（handler 异步化）：转发为 fire-and-forget，但须消费拒绝，否则异常静默丢失
+    function catchHandlerRejection(toolId: ToolId, result: void | Promise<void>): void {
+        if (result instanceof Promise) {
+            result.catch((error: unknown) => {
+                reportToolHandlerRejection(toolId, error)
+            })
+        }
+    }
+
     function onCanvasClick(pos: { x: number; y: number }): void {
-        activeHandler.value?.onCanvasClick?.(pos)
+        catchHandlerRejection(activeToolId.value, activeHandler.value?.onCanvasClick?.(pos))
     }
 
     function onNodeClick(nodeId: NodeId): void {
-        activeHandler.value?.onNodeClick?.(nodeId)
+        catchHandlerRejection(activeToolId.value, activeHandler.value?.onNodeClick?.(nodeId))
     }
 
     function onEdgeClick(edgeId: EdgeId): void {
-        activeHandler.value?.onEdgeClick?.(edgeId)
+        catchHandlerRejection(activeToolId.value, activeHandler.value?.onEdgeClick?.(edgeId))
     }
 
     function onNodeDoubleClick(nodeId: NodeId): void {
-        activeHandler.value?.onNodeDoubleClick?.(nodeId)
+        catchHandlerRejection(activeToolId.value, activeHandler.value?.onNodeDoubleClick?.(nodeId))
     }
 
     function onNodeHover(nodeId: NodeId): void {

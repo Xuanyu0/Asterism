@@ -41,11 +41,11 @@ export interface GraphExportEnvelope {
  * @returns 成功 `{ ok: true, value: { format: 1, graphs } }`；任一 id 的读取失败原因
  *          （missing / corrupted / unavailable）原样向上传递。
  */
-export function exportGraphs(ids: GraphId[]): ReadResult<GraphExportEnvelope> {
+export async function exportGraphs(ids: GraphId[]): Promise<ReadResult<GraphExportEnvelope>> {
     const graphs: GraphData[] = []
 
     for (const id of ids) {
-        const result = loadGraph(id)
+        const result = await loadGraph(id)
         if (!result.ok) return result
         graphs.push(result.value)
     }

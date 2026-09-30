@@ -63,20 +63,20 @@ const containerClasses = computed(() => {
  *     供手动冒烟验证。命中组合时 preventDefault 拦截浏览器原生回退；
  *     不做焦点判断（试玩阶段全页面拦截），正式 UI 由步骤 04 承接。
  */
-function handleUndoRedoKeydown(event: KeyboardEvent): void {
+async function handleUndoRedoKeydown(event: KeyboardEvent): Promise<void> {
     if (event.ctrlKey && event.key.toLowerCase() === 'z') {
         event.preventDefault()
         if (event.shiftKey) {
-            useGraphOperation().redo()
+            await useGraphOperation().redo()
         } else {
-            useGraphOperation().undo()
+            await useGraphOperation().undo()
         }
         return
     }
 
     if (event.ctrlKey && event.key.toLowerCase() === 'y') {
         event.preventDefault()
-        useGraphOperation().redo()
+        await useGraphOperation().redo()
     }
 }
 
@@ -131,7 +131,7 @@ function handleErrorPanelPointerdown(event: PointerEvent): void {
     graphStore.storageError = null
 }
 
-onMounted(() => {
+onMounted(async () => {
     // 临时快捷键接线（010 §3.2）：注册后随组件卸载移除
     window.addEventListener('keydown', handleUndoRedoKeydown)
 
@@ -139,10 +139,10 @@ onMounted(() => {
     window.addEventListener('pointerdown', handleErrorPanelPointerdown)
 
     // 时序编排：全量注册 → 启动全量校验（base case，失败则阻断写入）→ 恢复上次视图根图（无则兜底创建）→ 切换视图
-    useLifecycle().registerAllGraphs()
+    await useLifecycle().registerAllGraphs()
     useLifecycle().validateRegistryOnStartup()
-    const rootId = useLifecycle().ensureWorkspaceRoot()
-    graphStore.loadGraphToView(rootId)
+    const rootId = await useLifecycle().ensureWorkspaceRoot()
+    await graphStore.loadGraphToView(rootId)
 
     // default 已由 mediator 初始激活（createMediator 创建即 default），无需手动激活
 

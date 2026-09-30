@@ -146,7 +146,7 @@ export function useAddEdgeTool(kind: 'real' | 'virtual', direction: 'directed' |
      *     2. 语义 gate（端点 kind / 环）命中 → 设 notification + 忽略点击，sourceNodeId 保持可重试。
      *     3. Graph.vue 内的 watch(graphView) 会自动触发 syncFromGraphData 同步真实图，无需手动 sync。
      */
-    function onNodeClick(nodeId: NodeId): void {
+    async function onNodeClick(nodeId: NodeId): Promise<void> {
         // 第一次点击：记录 source 并施加起点高亮
         if (sourceNodeId.value === null) {
             sourceNodeId.value = nodeId
@@ -193,7 +193,7 @@ export function useAddEdgeTool(kind: 'real' | 'virtual', direction: 'directed' |
 
         gateMessage.value = null
 
-        const validation = operations.commitToCurrentGraph(
+        const validation = await operations.commitToCurrentGraph(
             [
                 {
                     type: 'add_edge',

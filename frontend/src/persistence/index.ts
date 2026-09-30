@@ -6,7 +6,7 @@
  * 公开面收拢各消费方必需项（当前：图数据链路 + 视图状态）。
  */
 
-export { commitGraphs } from './coordination/commit'
+export { commitGraphs } from './coordination/commit_graphs'
 export { exportGraphs } from './coordination/export_graphs'
 
 export { loadGraph, listGraphIds, listRootGraphIds } from './categories/graph_data'

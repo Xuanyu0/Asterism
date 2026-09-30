@@ -15,26 +15,26 @@ import type { GraphData, GraphId } from '@my-project/graph-engine'
 import { resetGraphStoreForTests } from '@/graph/graph_store'
 import { collectDescendantIds } from '@/graph/utils/graph_tree'
 import { listGraphIds, loadGraph } from '@/persistence'
-import * as medium from '@/persistence/medium/local_storage'
+import * as medium from '@/persistence/medium/indexed_db'
 
 import { bootstrapDevTools } from './bootstrap'
 
 const GOLDEN_ROOT = 'graph-golden' as GraphId
 
 describe('bootstrapDevTools 种子', () => {
-    beforeEach(() => {
+    beforeEach(async () => {
         resetGraphStoreForTests()
-        medium.resetMediumForTests()
+        await medium.resetMediumForTests()
     })
 
-    afterAll(() => {
-        medium.resetMediumForTests()
+    afterAll(async () => {
+        await medium.resetMediumForTests()
     })
 
-    test('金 / 银同树：种子不存在跨树引用，两条引用节点保留', () => {
-        bootstrapDevTools()
+    test('金 / 银同树：种子不存在跨树引用，两条引用节点保留', async () => {
+        await bootstrapDevTools()
 
-        const graphs = loadAllGraphs()
+        const graphs = await loadAllGraphs()
         expect(graphs.map((graph) => graph.id).sort()).toEqual([
             'graph-golden',
             'graph-silver',
@@ -80,24 +80,24 @@ describe('bootstrapDevTools 种子', () => {
         }
     })
 
-    test('幂等：连续调用两次不产生重复图或重复注入', () => {
-        bootstrapDevTools()
-        const before = snapshotGraphs()
-        bootstrapDevTools()
-        const after = snapshotGraphs()
+    test('幂等：连续调用两次不产生重复图或重复注入', async () => {
+        await bootstrapDevTools()
+        const before = await snapshotGraphs()
+        await bootstrapDevTools()
+        const after = await snapshotGraphs()
 
         expect(after).toEqual(before)
     })
 })
 
 /** 读取持久化中的全部图。 */
-function loadAllGraphs(): GraphData[] {
-    const listed = listGraphIds()
+async function loadAllGraphs(): Promise<GraphData[]> {
+    const listed = await listGraphIds()
     if (!listed.ok) throw new Error('种子测试：持久化图枚举失败')
 
     const graphs: GraphData[] = []
     for (const graphId of listed.value) {
-        const result = loadGraph(graphId)
+        const result = await loadGraph(graphId)
         if (!result.ok) throw new Error(`种子测试：图读取失败 ${graphId}`)
         graphs.push(result.value)
     }
@@ -115,9 +115,9 @@ function collectReferenceTargets(graph: GraphData): GraphId[] {
 }
 
 /** 全量图快照（id → 节点 / 边数），用于幂等性比对。 */
-function snapshotGraphs(): Record<string, { nodes: number; edges: number }> {
+async function snapshotGraphs(): Promise<Record<string, { nodes: number; edges: number }>> {
     const snapshot: Record<string, { nodes: number; edges: number }> = {}
-    for (const graph of loadAllGraphs()) {
+    for (const graph of await loadAllGraphs()) {
         snapshot[graph.id] = { nodes: graph.nodes.length, edges: graph.edges.length }
     }
     return snapshot

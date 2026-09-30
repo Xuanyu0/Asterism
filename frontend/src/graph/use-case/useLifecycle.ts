@@ -13,7 +13,7 @@ import type { GraphId } from '@my-project/graph-engine'
 import { generateGraphId, validateRegistry } from '@my-project/graph-engine'
 
 import { useGraphStore } from '@/graph/graph_store'
-import { registerGraph } from '@/graph/graph_registry'
+import { registerGraph } from '@/graph/utils/graph_registry'
 import { loadGraph, listGraphIds, loadLastActiveRootId, clearLastActiveRootId } from '@/persistence'
 import {
     DATA_INTEGRITY_PREFIX,
@@ -37,7 +37,7 @@ export interface LifecycleAPI {
      * 使注册表覆盖全部图，保证跨图查询（makeLookup）与任意图导航都能命中。
      * 只做注册，恢复上次视图由 {@link restoreLastActiveRootId} 负责。
      */
-    registerAllGraphs(): void
+    registerAllGraphs(): Promise<void>
 
     /**
      * 对全注册表跑一次引擎注册表体检（乐观模型 base case）。
@@ -77,7 +77,7 @@ export interface LifecycleAPI {
      *
      * @returns 可用的根图 ID（恢复的或新建的）。
      */
-    ensureWorkspaceRoot(): GraphId
+    ensureWorkspaceRoot(): Promise<GraphId>
 }
 
 let singleton: LifecycleAPI | null = null
@@ -96,11 +96,11 @@ export function useLifecycle(): LifecycleAPI {
 }
 
 function createLifecycle(): LifecycleAPI {
-    function registerAllGraphs(): void {
+    async function registerAllGraphs(): Promise<void> {
         const registry = useGraphStore().graphRegistry
 
         // 全量注册：遍历所有持久化图逐图加载注册（不再按图谱树过滤）
-        const listed = listGraphIds()
+        const listed = await listGraphIds()
         if (!listed.ok) {
             // 介质枚举失败：不把「读不到」当作「没有图」（否则用户会以为数据丢失）
             reportStorageUnavailable('registerAllGraphs')
@@ -108,7 +108,7 @@ function createLifecycle(): LifecycleAPI {
         }
 
         for (const graphId of listed.value) {
-            const result = loadGraph(graphId)
+            const result = await loadGraph(graphId)
             if (!result.ok) {
                 if (result.reason === 'corrupted') {
                     reportCorruptedGraph(graphId, '已跳过加载')
@@ -154,7 +154,7 @@ function createLifecycle(): LifecycleAPI {
         return lastRootId
     }
 
-    function ensureWorkspaceRoot(): GraphId {
+    async function ensureWorkspaceRoot(): Promise<GraphId> {
         const restoredRootId = restoreLastActiveRootId()
         if (restoredRootId) return restoredRootId
 
@@ -170,7 +170,7 @@ function createLifecycle(): LifecycleAPI {
 
         // 无健康根图：构造空根图并走统一管道创建（add_graph 信号 → 注册 + 持久化）
         const graph = createEmptyRootGraph(graphId, title)
-        store.commitBatchToGraphs(
+        await store.commitBatchToGraphs(
             [
                 {
                     kind: 'graphLevel',

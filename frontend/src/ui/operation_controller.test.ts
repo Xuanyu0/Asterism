@@ -16,22 +16,22 @@ import { resetGraphStoreForTests, useGraphStore } from '@/graph/graph_store'
 import { useLifecycle } from '@/graph/use-case/useLifecycle'
 import { assembleGraph, createNode } from '@/dev/test_case_factory'
 import { commitGraphs, loadGraph } from '@/persistence'
-import * as medium from '@/persistence/medium/local_storage'
+import * as medium from '@/persistence/medium/indexed_db'
 
 import { useOperationController } from './operation_controller'
 
 describe('diverge peer 搜索域（本图谱树）', () => {
-    beforeEach(() => {
+    beforeEach(async () => {
         resetGraphStoreForTests()
-        medium.resetMediumForTests()
+        await medium.resetMediumForTests()
         vi.restoreAllMocks()
     })
 
-    afterAll(() => {
-        medium.resetMediumForTests()
+    afterAll(async () => {
+        await medium.resetMediumForTests()
     })
 
-    test('同 id 节点位于另一棵树 → 不被跨树选中（DIVERGE_PEER_NODE_NOT_FOUND）', () => {
+    test('同 id 节点位于另一棵树 → 不被跨树选中（DIVERGE_PEER_NODE_NOT_FOUND）', async () => {
         const treeA = assembleGraph({
             id: 'tree-a' as GraphId,
             title: '树A',
@@ -44,19 +44,19 @@ describe('diverge peer 搜索域（本图谱树）', () => {
             nodes: [createNode({ id: 'peer-b' as NodeId, graphId: 'tree-b' as GraphId, label: '异树目标' })],
             edges: [],
         })
-        commitGraphs({ upserts: [treeA, treeB], deletes: [] })
-        useLifecycle().registerAllGraphs()
+        await commitGraphs({ upserts: [treeA, treeB], deletes: [] })
+        await useLifecycle().registerAllGraphs()
 
         const store = useGraphStore()
-        store.loadGraphToView('tree-a' as GraphId)
+        await store.loadGraphToView('tree-a' as GraphId)
 
-        useOperationController().diverge('src-a' as NodeId, 'peer-b' as NodeId, { x: 0, y: 0 })
+        await useOperationController().diverge('src-a' as NodeId, 'peer-b' as NodeId, { x: 0, y: 0 })
 
         // 跨树节点不在本树 peer 域内 → compose 报错，且未写入任何图
         expect(store.lastValidationResult?.issues.some((issue) => issue.code === 'DIVERGE_PEER_NODE_NOT_FOUND')).toBe(
             true,
         )
-        const otherTree = loadGraph('tree-b' as GraphId)
+        const otherTree = await loadGraph('tree-b' as GraphId)
         expect(otherTree.ok).toBe(true)
         if (otherTree.ok) {
             expect(otherTree.value.nodes.length).toBe(1)
@@ -64,7 +64,7 @@ describe('diverge peer 搜索域（本图谱树）', () => {
         }
     })
 
-    test('同树子图中的节点 → 仍在 peer 域内，可被选中', () => {
+    test('同树子图中的节点 → 仍在 peer 域内，可被选中', async () => {
         const treeA = assembleGraph({
             id: 'tree-a2' as GraphId,
             title: '树A2',
@@ -80,18 +80,18 @@ describe('diverge peer 搜索域（本图谱树）', () => {
             nodes: [createNode({ id: 'peer-a2' as NodeId, graphId: 'sub-a2' as GraphId, label: '同树目标' })],
             edges: [],
         })
-        commitGraphs({ upserts: [treeA, subA], deletes: [] })
-        useLifecycle().registerAllGraphs()
+        await commitGraphs({ upserts: [treeA, subA], deletes: [] })
+        await useLifecycle().registerAllGraphs()
 
         const store = useGraphStore()
-        store.loadGraphToView('tree-a2' as GraphId)
+        await store.loadGraphToView('tree-a2' as GraphId)
 
-        useOperationController().diverge('src-a2' as NodeId, 'peer-a2' as NodeId, { x: 10, y: 10 })
+        await useOperationController().diverge('src-a2' as NodeId, 'peer-a2' as NodeId, { x: 10, y: 10 })
 
         // 同树 peer 被命中：当前图新增启发节点、对端子图新增镜像启发节点
         expect(store.lastValidationResult?.valid).toBe(true)
-        const rootGraph = loadGraph('tree-a2' as GraphId)
-        const peerGraph = loadGraph('sub-a2' as GraphId)
+        const rootGraph = await loadGraph('tree-a2' as GraphId)
+        const peerGraph = await loadGraph('sub-a2' as GraphId)
         expect(rootGraph.ok && rootGraph.value.nodes.length).toBe(2)
         expect(peerGraph.ok && peerGraph.value.nodes.length).toBe(2)
     })

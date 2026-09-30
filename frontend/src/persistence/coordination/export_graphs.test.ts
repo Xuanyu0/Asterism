@@ -14,59 +14,59 @@
 import type { GraphData, GraphId } from '@my-project/graph-engine'
 
 import { commitGraphs, exportGraphs } from '@/persistence'
-import * as medium from '@/persistence/medium/local_storage'
+import * as medium from '@/persistence/medium/indexed_db'
 
 describe('exportGraphs', () => {
-    beforeEach(() => {
-        medium.resetMediumForTests()
+    beforeEach(async () => {
+        await medium.resetMediumForTests()
         vi.restoreAllMocks()
     })
 
-    afterAll(() => {
-        medium.resetMediumForTests()
+    afterAll(async () => {
+        await medium.resetMediumForTests()
     })
 
-    test('信封形状：format === 1，graphs 内容与传入 id 顺序一致', () => {
+    test('信封形状：format === 1，graphs 内容与传入 id 顺序一致', async () => {
         const a = makeGraph('a', '图A')
         const b = makeGraph('b', '图B')
-        commitGraphs({ upserts: [a, b], deletes: [] })
+        await commitGraphs({ upserts: [a, b], deletes: [] })
 
-        const result = exportGraphs(['b', 'a'] as GraphId[])
+        const result = await exportGraphs(['b', 'a'] as GraphId[])
         expect(result.ok).toBe(true)
         if (!result.ok) return
         expect(result.value.format).toBe(1)
         expect(result.value.graphs).toEqual([b, a])
     })
 
-    test('按 id 集合精确取图：不在集合内的图不进入信封', () => {
-        commitGraphs({ upserts: [makeGraph('a', '图A'), makeGraph('b', '图B')], deletes: [] })
+    test('按 id 集合精确取图：不在集合内的图不进入信封', async () => {
+        await commitGraphs({ upserts: [makeGraph('a', '图A'), makeGraph('b', '图B')], deletes: [] })
 
-        const result = exportGraphs(['a'] as GraphId[])
+        const result = await exportGraphs(['a'] as GraphId[])
         expect(result.ok).toBe(true)
         if (!result.ok) return
         expect(result.value.graphs.map((graph) => graph.id)).toEqual(['a'])
     })
 
-    test('id 缺失 → missing（不静默跳过，不产出不完整信封）', () => {
-        commitGraphs({ upserts: [makeGraph('a', '图A')], deletes: [] })
+    test('id 缺失 → missing（不静默跳过，不产出不完整信封）', async () => {
+        await commitGraphs({ upserts: [makeGraph('a', '图A')], deletes: [] })
 
-        expect(exportGraphs(['a', 'ghost'] as GraphId[])).toEqual({ ok: false, reason: 'missing' })
+        expect(await exportGraphs(['a', 'ghost'] as GraphId[])).toEqual({ ok: false, reason: 'missing' })
     })
 
-    test('数据损坏 → corrupted', () => {
-        medium.writeString('graph:broken', 'not-valid-json{{{')
+    test('数据损坏 → corrupted', async () => {
+        await medium.writeBatchAtomically([{ key: 'graph:broken', value: 'not-valid-json{{{' }], [])
 
-        expect(exportGraphs(['broken'] as GraphId[])).toEqual({ ok: false, reason: 'corrupted' })
+        expect(await exportGraphs(['broken'] as GraphId[])).toEqual({ ok: false, reason: 'corrupted' })
     })
 
-    test('介质不可用 → unavailable', () => {
-        vi.spyOn(medium, 'readString').mockReturnValue({ ok: false, reason: 'unavailable' })
+    test('介质不可用 → unavailable', async () => {
+        vi.spyOn(medium, 'readString').mockResolvedValue({ ok: false, reason: 'unavailable' })
 
-        expect(exportGraphs(['a'] as GraphId[])).toEqual({ ok: false, reason: 'unavailable' })
+        expect(await exportGraphs(['a'] as GraphId[])).toEqual({ ok: false, reason: 'unavailable' })
     })
 
-    test('空 id 集合 → 空 graphs 信封', () => {
-        expect(exportGraphs([])).toEqual({ ok: true, value: { format: 1, graphs: [] } })
+    test('空 id 集合 → 空 graphs 信封', async () => {
+        expect(await exportGraphs([])).toEqual({ ok: true, value: { format: 1, graphs: [] } })
     })
 })
 

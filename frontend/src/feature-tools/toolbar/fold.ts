@@ -66,7 +66,7 @@ export function useFoldTool(): ToolHandler {
 
     // ── 事件的处理 ──
 
-    function onNodeClick(nodeId: NodeId): void {
+    async function onNodeClick(nodeId: NodeId): Promise<void> {
         if (!graphStore.graphView) {
             return
         }
@@ -87,7 +87,7 @@ export function useFoldTool(): ToolHandler {
 
         const operationType = isFolded ? ('expand_dependency' as const) : ('collapse_dependency' as const)
 
-        operations.commitToCurrentGraph(
+        await operations.commitToCurrentGraph(
             [
                 {
                     type: operationType,

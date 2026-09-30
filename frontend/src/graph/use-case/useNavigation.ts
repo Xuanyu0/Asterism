@@ -17,7 +17,7 @@ import * as graphEngine from '@my-project/graph-engine'
 import { useGraphStore } from '@/graph/graph_store'
 import { useGraphOperation } from '@/graph/use-case/useGraphOperation'
 import { listRootGraphIds, loadGraph, loadLastActiveRootId, clearLastActiveRootId } from '@/persistence'
-import { lookupGraph } from '@/graph/graph_registry'
+import { lookupGraph } from '@/graph/utils/graph_registry'
 import { reportStorageUnavailable } from '@/graph/utils/data_integrity_reporter'
 import { createEmptyRootGraph } from '@/graph/utils/empty_root_graph'
 
@@ -76,7 +76,7 @@ export interface NavigationAPI {
      *
      * @param graphId - 目标图谱 ID。
      */
-    goToGraph(graphId: GraphId): boolean
+    goToGraph(graphId: GraphId): Promise<boolean>
 
     /**
      * 列出持久化中全部根图谱的摘要，按标题排序（zh-Hans-CN）。
@@ -85,7 +85,7 @@ export interface NavigationAPI {
      * 数据来自持久化全量扫描，不经过 graphRegistry——
      * registry 只持有当前图谱树，无法覆盖全部根图。
      */
-    listRootGraphInfos(): RootGraphInfo[]
+    listRootGraphInfos(): Promise<RootGraphInfo[]>
 
     /**
      * 按 ID 从当前注册表中查找图，供面包屑标题查询等使用。
@@ -109,7 +109,7 @@ export interface NavigationAPI {
      * @param opts - [可选] 指定固定 GraphId
      * @returns 新建（或已存在）根图 ID；title gate 命中时 null（不落库）。
      */
-    createRootGraph(title: string, opts?: { id?: GraphId }): GraphId | null
+    createRootGraph(title: string, opts?: { id?: GraphId }): Promise<GraphId | null>
 
     /**
      * 重命名根图谱：整图替换并提交 update_graph 图级批（recordLog 默认 true，进操作日志）。
@@ -126,7 +126,7 @@ export interface NavigationAPI {
      * @param title - 新标题（trim 后入库）
      * @returns 校验结果（valid + issues 汇总），失败时 lastValidationResult 已同步。
      */
-    renameRootGraph(graphId: GraphId, title: string): ValidationResult
+    renameRootGraph(graphId: GraphId, title: string): Promise<ValidationResult>
 
     /**
      * 级联删除根图及其全部子孙子图；若 rootId 为当前视图所在根图则拒绝。
@@ -138,7 +138,7 @@ export interface NavigationAPI {
      *
      * @param rootId - 要删除的根图 ID，与其全部子孙子图一并删除。
      */
-    deleteGraphTree(rootId: GraphId): void
+    deleteGraphTree(rootId: GraphId): Promise<void>
 }
 
 let singleton: NavigationAPI | null = null
@@ -172,7 +172,7 @@ function createNavigation(): NavigationAPI {
     const parentGraphId = computed<GraphId | null>(() => useGraphStore().graphView?.parentGraphId ?? null)
     const hasCurrentGraph = computed<boolean>(() => useGraphStore().graphView !== null)
 
-    function goToGraph(graphId: GraphId): boolean {
+    async function goToGraph(graphId: GraphId): Promise<boolean> {
         return useGraphStore().loadGraphToView(graphId)
     }
 
@@ -180,8 +180,8 @@ function createNavigation(): NavigationAPI {
         return lookupGraph(useGraphStore().graphRegistry, graphId)
     }
 
-    function listRootGraphInfos(): RootGraphInfo[] {
-        const listed = listRootGraphIds()
+    async function listRootGraphInfos(): Promise<RootGraphInfo[]> {
+        const listed = await listRootGraphIds()
         if (!listed.ok) {
             // 介质不可用：不把空列表冒充「没有根图」——报告后返回空
             reportStorageUnavailable('listRootGraphInfos')
@@ -191,7 +191,7 @@ function createNavigation(): NavigationAPI {
         const infos: RootGraphInfo[] = []
 
         for (const graphId of listed.value) {
-            const result = loadGraph(graphId)
+            const result = await loadGraph(graphId)
             if (!result.ok) continue
             const graph = result.value
             infos.push({
@@ -204,12 +204,12 @@ function createNavigation(): NavigationAPI {
         return infos.sort((a, b) => a.title.localeCompare(b.title, 'zh-Hans-CN'))
     }
 
-    function createRootGraph(title: string, opts?: { id?: GraphId }): GraphId | null {
+    async function createRootGraph(title: string, opts?: { id?: GraphId }): Promise<GraphId | null> {
         const graphStore = useGraphStore()
         const id = opts?.id ?? graphEngine.generateGraphId()
 
         // 幂等：指定 ID 且图已存在时直接返回原 ID，不覆盖
-        if (opts?.id && loadGraph(opts.id).ok) {
+        if (opts?.id && (await loadGraph(opts.id)).ok) {
             return id
         }
 
@@ -222,7 +222,7 @@ function createNavigation(): NavigationAPI {
         const graph = createEmptyRootGraph(id, title)
 
         // 创建走 commitBatchToGraphs 统一管道（add_graph 信号 → 注册 + 持久化）
-        graphStore.commitBatchToGraphs(
+        await graphStore.commitBatchToGraphs(
             [
                 {
                     kind: 'graphLevel',
@@ -235,7 +235,7 @@ function createNavigation(): NavigationAPI {
         return graph.id
     }
 
-    function renameRootGraph(graphId: GraphId, title: string): ValidationResult {
+    async function renameRootGraph(graphId: GraphId, title: string): Promise<ValidationResult> {
         const graphStore = useGraphStore()
         const target = lookupGraph(graphStore.graphRegistry, graphId)
         if (!target) {
@@ -268,15 +268,17 @@ function createNavigation(): NavigationAPI {
         const nextGraph: GraphData = { ...target, title: trimmedTitle, updatedAt: undefined }
 
         // recordLog 默认 true：更名反映用户认知活动，进操作日志（undo / redo 可回溯）
-        return graphStore.commitBatchToGraphs([
+        const result = await graphStore.commitBatchToGraphs([
             {
                 kind: 'graphLevel',
                 operations: [{ type: 'update_graph', graph: nextGraph }],
             },
-        ]).validation
+        ])
+
+        return result.validation
     }
 
-    function deleteGraphTree(rootId: GraphId): void {
+    async function deleteGraphTree(rootId: GraphId): Promise<void> {
         const graphStore = useGraphStore()
 
         // 防御：禁止删除当前视图所在的根图（当前视图是其后代时同样命中）
@@ -295,7 +297,7 @@ function createNavigation(): NavigationAPI {
 
         // 唯一写入口单次提交：整批事务（无半删）；
         // recordLog: false 使整树删除不记日志、不可撤销（根图谱树 = 日志与 undo/redo 的边界）
-        graphStore.commitBatchToGraphs(result.batches, { recordLog: false })
+        await graphStore.commitBatchToGraphs(result.batches, { recordLog: false })
 
         if (loadLastActiveRootId() === rootId) {
             clearLastActiveRootId()

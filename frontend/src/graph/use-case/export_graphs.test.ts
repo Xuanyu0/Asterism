@@ -15,7 +15,7 @@
 import type { GraphData, GraphId } from '@my-project/graph-engine'
 
 import { commitGraphs } from '@/persistence'
-import * as medium from '@/persistence/medium/local_storage'
+import * as medium from '@/persistence/medium/indexed_db'
 
 import { useGraphExport } from './export_graphs'
 
@@ -24,8 +24,8 @@ describe('useGraphExport', () => {
     let blobs: Blob[]
     let revokeObjectURL: ReturnType<typeof vi.fn>
 
-    beforeEach(() => {
-        medium.resetMediumForTests()
+    beforeEach(async () => {
+        await medium.resetMediumForTests()
         vi.restoreAllMocks()
 
         clicked = []
@@ -41,18 +41,18 @@ describe('useGraphExport', () => {
         })
     })
 
-    afterAll(() => {
-        medium.resetMediumForTests()
+    afterAll(async () => {
+        await medium.resetMediumForTests()
         vi.restoreAllMocks()
     })
 
     test('导出图谱树：文件名按标题、内容为信封、click 后【延后】revoke 对象 URL', async () => {
-        commitGraphs({
+        await commitGraphs({
             upserts: [makeGraph('r', '金牌测试图'), makeGraph('a', '子图', 'r')],
             deletes: [],
         })
 
-        const result = useGraphExport().exportGraphTree('r' as GraphId)
+        const result = await useGraphExport().exportGraphTree('r' as GraphId)
         expect(result).toEqual({ ok: true })
 
         expect(clicked).toHaveLength(1)
@@ -68,72 +68,72 @@ describe('useGraphExport', () => {
         expect(envelope.graphs.map((graph) => graph.id)).toEqual(['r', 'a'])
     })
 
-    test('下载环节抛出 → 归为 unknown，不穿到调用方', () => {
-        commitGraphs({ upserts: [makeGraph('r', '根图')], deletes: [] })
+    test('下载环节抛出 → 归为 unknown，不穿到调用方', async () => {
+        await commitGraphs({ upserts: [makeGraph('r', '根图')], deletes: [] })
         URL.createObjectURL = vi.fn(() => {
             throw new Error('boom')
         }) as unknown as typeof URL.createObjectURL
 
-        expect(useGraphExport().exportGraphTree('r' as GraphId)).toEqual({ ok: false, reason: 'unknown' })
+        expect(await useGraphExport().exportGraphTree('r' as GraphId)).toEqual({ ok: false, reason: 'unknown' })
         expect(clicked).toHaveLength(0)
     })
 
     test('标题中的文件系统非法字符替换为 -', async () => {
-        commitGraphs({ upserts: [makeGraph('r', 'a/b:c*d?e"f<g>h|i\\j')], deletes: [] })
+        await commitGraphs({ upserts: [makeGraph('r', 'a/b:c*d?e"f<g>h|i\\j')], deletes: [] })
 
-        useGraphExport().exportGraphTree('r' as GraphId)
+        await useGraphExport().exportGraphTree('r' as GraphId)
 
         expect(clicked[0]?.download).toBe('asterism-a-b-c-d-e-f-g-h-i-j.json')
         await flushMacrotask() // 清掉本用例排队的延后 revoke，避免漏到下个用例
     })
 
-    test('根图不存在 → unknown，不触发下载', () => {
-        expect(useGraphExport().exportGraphTree('ghost' as GraphId)).toEqual({ ok: false, reason: 'unknown' })
+    test('根图不存在 → unknown，不触发下载', async () => {
+        expect(await useGraphExport().exportGraphTree('ghost' as GraphId)).toEqual({ ok: false, reason: 'unknown' })
         expect(clicked).toHaveLength(0)
         expect(revokeObjectURL).not.toHaveBeenCalled()
     })
 
-    test('介质不可用 → unavailable', () => {
-        vi.spyOn(medium, 'readString').mockReturnValue({ ok: false, reason: 'unavailable' })
+    test('介质不可用 → unavailable', async () => {
+        vi.spyOn(medium, 'readString').mockResolvedValue({ ok: false, reason: 'unavailable' })
 
-        expect(useGraphExport().exportGraphTree('r' as GraphId)).toEqual({ ok: false, reason: 'unavailable' })
+        expect(await useGraphExport().exportGraphTree('r' as GraphId)).toEqual({ ok: false, reason: 'unavailable' })
     })
 
-    test('介质枚举失败（根图可读）→ unavailable，不冒充空结果', () => {
-        commitGraphs({ upserts: [makeGraph('r', '根图')], deletes: [] })
-        vi.spyOn(medium, 'listKeys').mockReturnValue({ ok: false, reason: 'unavailable' })
+    test('介质枚举失败（根图可读）→ unavailable，不冒充空结果', async () => {
+        await commitGraphs({ upserts: [makeGraph('r', '根图')], deletes: [] })
+        vi.spyOn(medium, 'listKeys').mockResolvedValue({ ok: false, reason: 'unavailable' })
 
-        expect(useGraphExport().exportGraphTree('r' as GraphId)).toEqual({ ok: false, reason: 'unavailable' })
+        expect(await useGraphExport().exportGraphTree('r' as GraphId)).toEqual({ ok: false, reason: 'unavailable' })
     })
 
-    test('根图可读但枚举不到 → unknown（不得退回「只导根图」的静默不完整导出）', () => {
-        commitGraphs({
+    test('根图可读但枚举不到 → unknown（不得退回「只导根图」的静默不完整导出）', async () => {
+        await commitGraphs({
             upserts: [makeGraph('r', '根图'), makeGraph('a', '子图', 'r')],
             deletes: [],
         })
         // 模拟介质「可读却不可枚举」：读取真实、枚举为空 —— 跨通道假设不成立
-        vi.spyOn(medium, 'listKeys').mockReturnValue({ ok: true, value: [] })
+        vi.spyOn(medium, 'listKeys').mockResolvedValue({ ok: true, value: [] })
 
-        expect(useGraphExport().exportGraphTree('r' as GraphId)).toEqual({ ok: false, reason: 'unknown' })
+        expect(await useGraphExport().exportGraphTree('r' as GraphId)).toEqual({ ok: false, reason: 'unknown' })
         expect(clicked).toHaveLength(0)
     })
 
-    test('根图损坏 → unknown', () => {
-        commitGraphs({ upserts: [makeGraph('r', '根图')], deletes: [] })
+    test('根图损坏 → unknown', async () => {
+        await commitGraphs({ upserts: [makeGraph('r', '根图')], deletes: [] })
         corruptGraphRead('graph:r')
 
-        expect(useGraphExport().exportGraphTree('r' as GraphId)).toEqual({ ok: false, reason: 'unknown' })
+        expect(await useGraphExport().exportGraphTree('r' as GraphId)).toEqual({ ok: false, reason: 'unknown' })
     })
 
-    test('非根图损坏 → unknown（索引构建任一图读不到整体失败，不静默跳过）', () => {
-        commitGraphs({
+    test('非根图损坏 → unknown（索引构建任一图读不到整体失败，不静默跳过）', async () => {
+        await commitGraphs({
             upserts: [makeGraph('r', '根图'), makeGraph('a', '中间子图', 'r'), makeGraph('b', '深层子图', 'a')],
             deletes: [],
         })
         // 把中间图 'a' 的读取伪造成损坏：若遍历静默跳过它，'b' 会整支从可达域消失
         corruptGraphRead('graph:a')
 
-        expect(useGraphExport().exportGraphTree('r' as GraphId)).toEqual({ ok: false, reason: 'unknown' })
+        expect(await useGraphExport().exportGraphTree('r' as GraphId)).toEqual({ ok: false, reason: 'unknown' })
     })
 })
 
@@ -152,7 +152,7 @@ function makeGraph(id: string, title: string, parentGraphId?: string): GraphData
 /** 把某个 graph key 的读取伪造成损坏（其余 key 走真实介质）。 */
 function corruptGraphRead(key: string): void {
     const realReadString = medium.readString
-    vi.spyOn(medium, 'readString').mockImplementation((storageKey: string) => {
+    vi.spyOn(medium, 'readString').mockImplementation(async (storageKey: string) => {
         if (storageKey === key) return { ok: true, value: '{ 损坏的 JSON' }
         return realReadString(storageKey)
     })

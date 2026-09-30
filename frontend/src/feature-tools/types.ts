@@ -104,14 +104,14 @@ export interface ToolHandler {
     activate(): void
     deactivate(): void
 
-    onCanvasClick?(pos: { x: number; y: number }): void
-    onNodeClick?(nodeId: NodeId): void
-    onEdgeClick?(edgeId: EdgeId): void
-    onNodeDoubleClick?(nodeId: NodeId): void
+    onCanvasClick?(pos: { x: number; y: number }): void | Promise<void>
+    onNodeClick?(nodeId: NodeId): void | Promise<void>
+    onEdgeClick?(edgeId: EdgeId): void | Promise<void>
+    onNodeDoubleClick?(nodeId: NodeId): void | Promise<void>
     onNodeHover?(nodeId: NodeId): void
     onNodeHoverOut?(nodeId: NodeId): void
 
-    onConfirm?(label: string, summary: string): void
+    onConfirm?(label: string, summary: string): void | Promise<void>
     onCancel?(): void
 
     readonly cursorClass: string | null

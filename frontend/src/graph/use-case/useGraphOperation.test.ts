@@ -15,7 +15,7 @@
 import { useGraphStore, resetGraphStoreForTests } from '@/graph/graph_store'
 import { useLifecycle } from '@/graph/use-case/useLifecycle'
 import { commitGraphs } from '@/persistence'
-import * as medium from '@/persistence/medium/local_storage'
+import * as medium from '@/persistence/medium/indexed_db'
 import { createGoldenTestGraphV2 } from '@/dev/test_case_factory'
 import { useGraphOperation } from './useGraphOperation'
 
@@ -26,27 +26,27 @@ describe('useGraphOperation', () => {
     let operations: GraphOperationAPI
     let store: ReturnType<typeof useGraphStore>
 
-    beforeEach(() => {
+    beforeEach(async () => {
         resetGraphStoreForTests()
-        medium.resetMediumForTests()
-        const golden = createGoldenTestGraphV2()
-        commitGraphs({ upserts: [golden], deletes: [] })
+        await medium.resetMediumForTests()
+        const golden = await createGoldenTestGraphV2()
+        await commitGraphs({ upserts: [golden], deletes: [] })
         // loadGraphToView 不再负责注册——先全量注册所有持久化图
-        useLifecycle().registerAllGraphs()
+        await useLifecycle().registerAllGraphs()
         store = useGraphStore()
-        store.loadGraphToView(golden.id)
+        await store.loadGraphToView(golden.id)
         operations = useGraphOperation()
     })
 
-    test('模块级单例：多次调用返回同一实例', () => {
+    test('模块级单例：多次调用返回同一实例', async () => {
         const another = useGraphOperation()
         expect(another).toBe(operations)
     })
 
-    test('commitToCurrentGraph 提交后同步 lastValidationResult 并原样返回校验结果', () => {
+    test('commitToCurrentGraph 提交后同步 lastValidationResult 并原样返回校验结果', async () => {
         const nodeCountBefore = store.graphView!.nodes.length
 
-        const validation = operations.commitToCurrentGraph([
+        const validation = await operations.commitToCurrentGraph([
             {
                 type: 'add_node',
                 node: {
@@ -68,10 +68,10 @@ describe('useGraphOperation', () => {
         expect(store.graphView!.nodes.length).toBe(nodeCountBefore + 1)
     })
 
-    test('commitToCurrentGraph 校验失败时同步失败结果且不改动图', () => {
+    test('commitToCurrentGraph 校验失败时同步失败结果且不改动图', async () => {
         const nodeCountBefore = store.graphView!.nodes.length
 
-        const validation = operations.commitToCurrentGraph([
+        const validation = await operations.commitToCurrentGraph([
             {
                 type: 'delete_node',
                 nodeId: 'node-nonexistent' as NodeId,
@@ -84,7 +84,7 @@ describe('useGraphOperation', () => {
         expect(store.graphView!.nodes.length).toBe(nodeCountBefore)
     })
 
-    test('reportComposeValidation 含 error → 写 lastValidationResult 并返回 true', () => {
+    test('reportComposeValidation 含 error → 写 lastValidationResult 并返回 true', async () => {
         const failed = operations.reportComposeValidation(
             [
                 {
@@ -112,24 +112,24 @@ describe('useGraphOperation', () => {
         })
     })
 
-    test('reportComposeValidation 无 error → 不写 lastValidationResult 并返回 false', () => {
+    test('reportComposeValidation 无 error → 不写 lastValidationResult 并返回 false', async () => {
         const failed = operations.reportComposeValidation([], 'graph')
 
         expect(failed).toBe(false)
         expect(store.lastValidationResult).toBeNull()
     })
 
-    test('无当前图时 commitToCurrentGraph 抛错（编程错误通道）', () => {
+    test('无当前图时 commitToCurrentGraph 抛错（编程错误通道）', async () => {
         // store 无公开卸载入口，直接置空 graphViewId 模拟无图状态
         store.graphViewId = null
 
-        expect(() => operations.commitToCurrentGraph([])).toThrow()
+        await expect(operations.commitToCurrentGraph([])).rejects.toThrow()
     })
 
-    test('commitToCurrentGraph 经 commitBatchToGraphs 提交（不再经单图包装）', () => {
+    test('commitToCurrentGraph 经 commitBatchToGraphs 提交（不再经单图包装）', async () => {
         const spy = vi.spyOn(store, 'commitBatchToGraphs')
 
-        const validation = operations.commitToCurrentGraph([
+        const validation = await operations.commitToCurrentGraph([
             {
                 type: 'add_node',
                 node: {
@@ -149,14 +149,14 @@ describe('useGraphOperation', () => {
         spy.mockRestore()
     })
 
-    test('makeLookup 构造跨图查询函数', () => {
+    test('makeLookup 构造跨图查询函数', async () => {
         const lookup = operations.makeLookup()
 
         expect(lookup('graph-golden' as GraphId)?.title).toBe('金牌测试图')
         expect(lookup('graph-nonexistent' as GraphId)).toBeUndefined()
     })
 
-    test('clearValidationResult 置空 lastValidationResult', () => {
+    test('clearValidationResult 置空 lastValidationResult', async () => {
         store.lastValidationResult = { valid: false, issues: [] }
 
         operations.clearValidationResult()

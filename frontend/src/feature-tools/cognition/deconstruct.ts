@@ -45,7 +45,7 @@ export function useDeconstructTool(): ToolHandler {
      * （applyBatches 统一执行图内 / 图级批），完成后自动调用 mediator.deactivate()
      * 取消自身。
      */
-    function onNodeClick(nodeId: NodeId): void {
+    async function onNodeClick(nodeId: NodeId): Promise<void> {
         if (!graphStore.graphView || !nodeId) {
             return
         }
@@ -61,7 +61,7 @@ export function useDeconstructTool(): ToolHandler {
         }
 
         // 批次判别联合经用例层提交（父图 update_node + 子图 add_node 填充 + 图级 add_graph）
-        operations.commitBatches(result.batches, {
+        await operations.commitBatches(result.batches, {
             source: 'deconstruct',
         })
 

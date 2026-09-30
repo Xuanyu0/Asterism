@@ -18,7 +18,8 @@
 import type { GraphId, NodeId } from '@my-project/graph-engine'
 
 import { commitGraphs, loadGraph, saveLastActiveRootId, loadLastActiveRootId } from '@/persistence'
-import * as medium from '@/persistence/medium/local_storage'
+import * as graphMedium from '@/persistence/medium/indexed_db'
+import * as viewMedium from '@/persistence/medium/local_storage'
 import { createGoldenTestGraphV2 } from '@/dev/test_case_factory'
 
 import type { NavigationAPI } from './useNavigation'
@@ -36,7 +37,8 @@ describe('useNavigation', () => {
         // 会与用例层内部的新模块实例分叉成两个单例。
         // （vue 为 vitest 外部化依赖，重置后仍为同一实例，不会产生双实例。）
         vi.resetModules()
-        medium.resetMediumForTests()
+        viewMedium.resetMediumForTests()
+        await graphMedium.resetMediumForTests()
         storeModule = await import('@/graph/graph_store')
         storeModule.resetGraphStoreForTests()
         lifecycleModule = await import('./useLifecycle')
@@ -46,13 +48,13 @@ describe('useNavigation', () => {
     })
 
     /** 写入金牌图、全量注册并加载为当前视图，返回对应 store（无图态用例不调用）。 */
-    function loadGoldenGraph() {
-        const golden = createGoldenTestGraphV2()
-        commitGraphs({ upserts: [golden], deletes: [] })
+    async function loadGoldenGraph() {
+        const golden = await createGoldenTestGraphV2()
+        await commitGraphs({ upserts: [golden], deletes: [] })
         // loadGraphToView 不再负责注册——先经 registerAllGraphs 全量注册所有持久化图
-        lifecycleModule.useLifecycle().registerAllGraphs()
+        await lifecycleModule.useLifecycle().registerAllGraphs()
         const store = storeModule.useGraphStore()
-        store.loadGraphToView(golden.id)
+        await store.loadGraphToView(golden.id)
         return store
     }
 
@@ -61,8 +63,8 @@ describe('useNavigation', () => {
         expect(mod.useNavigation()).toBe(navigation)
     })
 
-    test('根图视图下派生正确', () => {
-        loadGoldenGraph()
+    test('根图视图下派生正确', async () => {
+        await loadGoldenGraph()
 
         expect(navigation.breadcrumb.value).toEqual([{ graphId: 'graph-golden', title: '金牌测试图', isCurrent: true }])
         expect(navigation.currentRootId.value).toBe('graph-golden')
@@ -71,9 +73,9 @@ describe('useNavigation', () => {
         expect(navigation.hasCurrentGraph.value).toBe(true)
     })
 
-    test('切换到子图后面包屑 / parentGraphId / isAtRoot 随视图更新', () => {
-        const store = loadGoldenGraph()
-        expect(store.loadGraphToView('sub-golden' as GraphId)).toBe(true)
+    test('切换到子图后面包屑 / parentGraphId / isAtRoot 随视图更新', async () => {
+        const store = await loadGoldenGraph()
+        expect(await store.loadGraphToView('sub-golden' as GraphId)).toBe(true)
 
         expect(navigation.breadcrumb.value).toEqual([
             { graphId: 'graph-golden', title: '金牌测试图', isCurrent: false },
@@ -84,7 +86,7 @@ describe('useNavigation', () => {
         expect(navigation.parentGraphId.value).toBe('graph-golden')
     })
 
-    test('无图状态：hasCurrentGraph 为 false、currentRootId 为 null', () => {
+    test('无图状态：hasCurrentGraph 为 false、currentRootId 为 null', async () => {
         // 不加载任何图：真实"无当前图"路径
         expect(navigation.hasCurrentGraph.value).toBe(false)
         expect(navigation.currentRootId.value).toBeNull()
@@ -93,93 +95,95 @@ describe('useNavigation', () => {
         expect(navigation.breadcrumb.value).toEqual([])
     })
 
-    test('goToGraph 透传 loadGraphToView：有效图返回 true，无效图返回 false', () => {
-        loadGoldenGraph()
+    test('goToGraph 透传 loadGraphToView：有效图返回 true，无效图返回 false', async () => {
+        await loadGoldenGraph()
 
-        expect(navigation.goToGraph('graph-silver' as GraphId)).toBe(true)
-        expect(navigation.goToGraph('graph-nonexistent' as GraphId)).toBe(false)
+        expect(await navigation.goToGraph('graph-silver' as GraphId)).toBe(true)
+        expect(await navigation.goToGraph('graph-nonexistent' as GraphId)).toBe(false)
     })
 
-    test('listRootGraphInfos 列出持久化根图（含金牌根图）', () => {
-        loadGoldenGraph()
+    test('listRootGraphInfos 列出持久化根图（含金牌根图）', async () => {
+        await loadGoldenGraph()
 
-        const infos = navigation.listRootGraphInfos()
+        const infos = await navigation.listRootGraphInfos()
         expect(infos.some((info) => info.id === 'graph-golden')).toBe(true)
     })
 
-    test('listRootGraphInfos 按标题排序（zh-Hans-CN）', () => {
-        loadGoldenGraph()
-        navigation.createRootGraph('丙图')
-        navigation.createRootGraph('甲图')
-        navigation.createRootGraph('乙图')
+    test('listRootGraphInfos 按标题排序（zh-Hans-CN）', async () => {
+        await loadGoldenGraph()
+        await navigation.createRootGraph('丙图')
+        await navigation.createRootGraph('甲图')
+        await navigation.createRootGraph('乙图')
 
-        const titles = navigation.listRootGraphInfos().map((info) => info.title)
+        const titles = (await navigation.listRootGraphInfos()).map((info) => info.title)
         expect(titles).toEqual([...titles].sort((a, b) => a.localeCompare(b, 'zh-Hans-CN')))
     })
 
-    test('getGraphById 按 ID 查询当前注册表', () => {
-        loadGoldenGraph()
+    test('getGraphById 按 ID 查询当前注册表', async () => {
+        await loadGoldenGraph()
 
         expect(navigation.getGraphById('graph-golden' as GraphId)?.title).toBe('金牌测试图')
         expect(navigation.getGraphById('graph-nonexistent' as GraphId)).toBeUndefined()
     })
 
-    test('createRootGraph 创建根图：registry 可查、持久化可见、listRootGraphInfos 可见', () => {
-        loadGoldenGraph()
+    test('createRootGraph 创建根图：registry 可查、持久化可见、listRootGraphInfos 可见', async () => {
+        await loadGoldenGraph()
 
-        const id = navigation.createRootGraph('新建根图')!
+        const id = (await navigation.createRootGraph('新建根图'))!
         expect(id).toBeTruthy()
         // registry 可查（add_graph 信号已注册）
         expect(storeModule.useGraphStore().graphRegistry.has(id)).toBe(true)
         // 持久化可见
-        const result = loadGraph(id)
+        const result = await loadGraph(id)
         expect(result.ok).toBe(true)
         if (result.ok) {
             expect(result.value.title).toBe('新建根图')
         }
-        expect(navigation.listRootGraphInfos().some((info) => info.id === id && info.title === '新建根图')).toBe(true)
+        expect(
+            (await navigation.listRootGraphInfos()).some((info) => info.id === id && info.title === '新建根图'),
+        ).toBe(true)
     })
 
-    test('createRootGraph 指定 ID 幂等：二次调用返回原 ID 且不覆盖已持久化图', () => {
-        loadGoldenGraph()
+    test('createRootGraph 指定 ID 幂等：二次调用返回原 ID 且不覆盖已持久化图', async () => {
+        await loadGoldenGraph()
 
-        const firstId = navigation.createRootGraph('原始标题', {
+        const firstId = await navigation.createRootGraph('原始标题', {
             id: 'graph-fixed' as GraphId,
         })
         expect(firstId).toBe('graph-fixed')
-        const firstLoad = loadGraph('graph-fixed' as GraphId)
+        const firstLoad = await loadGraph('graph-fixed' as GraphId)
         expect(firstLoad.ok).toBe(true)
         if (firstLoad.ok) {
             expect(firstLoad.value.title).toBe('原始标题')
         }
 
-        const secondId = navigation.createRootGraph('新标题', {
+        const secondId = await navigation.createRootGraph('新标题', {
             id: 'graph-fixed' as GraphId,
         })
         expect(secondId).toBe('graph-fixed')
-        const secondLoad = loadGraph('graph-fixed' as GraphId)
+        const secondLoad = await loadGraph('graph-fixed' as GraphId)
         expect(secondLoad.ok).toBe(true)
         if (secondLoad.ok) {
             expect(secondLoad.value.title).toBe('原始标题')
         }
     })
 
-    test('deleteGraphTree 级联删除根图，listRootGraphInfos 不再可见', () => {
-        loadGoldenGraph()
+    test('deleteGraphTree 级联删除根图，listRootGraphInfos 不再可见', async () => {
+        await loadGoldenGraph()
 
-        const id = navigation.createRootGraph('待删除图')!
-        expect(navigation.listRootGraphInfos().some((info) => info.id === id)).toBe(true)
+        const id = (await navigation.createRootGraph('待删除图'))!
+        expect((await navigation.listRootGraphInfos()).some((info) => info.id === id)).toBe(true)
 
-        navigation.deleteGraphTree(id)
-        expect(navigation.listRootGraphInfos().some((info) => info.id === id)).toBe(false)
+        await navigation.deleteGraphTree(id)
+        expect((await navigation.listRootGraphInfos()).some((info) => info.id === id)).toBe(false)
     })
 
-    test('deleteGraphTree 级联删除根图及其子图', () => {
-        loadGoldenGraph()
-        const rootId = navigation.createRootGraph('待删根图')!
+    test('deleteGraphTree 级联删除根图及其子图', async () => {
+        await loadGoldenGraph()
+        const rootId = (await navigation.createRootGraph('待删根图'))!
 
         // 构造子图并持久化（模拟子图创建结果）
-        commitGraphs({
+        await commitGraphs({
             upserts: [
                 {
                     id: 'sub-todelete' as GraphId,
@@ -195,32 +199,32 @@ describe('useNavigation', () => {
             deletes: [],
         })
         // 新实现经注册表枚举树成员——子图须先全量注册（与启动时序一致）
-        lifecycleModule.useLifecycle().registerAllGraphs()
+        await lifecycleModule.useLifecycle().registerAllGraphs()
 
-        expect(navigation.listRootGraphInfos().some((info) => info.id === rootId)).toBe(true)
+        expect((await navigation.listRootGraphInfos()).some((info) => info.id === rootId)).toBe(true)
 
-        navigation.deleteGraphTree(rootId)
+        await navigation.deleteGraphTree(rootId)
 
-        expect(navigation.listRootGraphInfos().some((info) => info.id === rootId)).toBe(false)
-        expect(loadGraph('sub-todelete' as GraphId)).toEqual({
+        expect((await navigation.listRootGraphInfos()).some((info) => info.id === rootId)).toBe(false)
+        expect(await loadGraph('sub-todelete' as GraphId)).toEqual({
             ok: false,
             reason: 'missing',
         })
     })
 
-    test('deleteGraphTree 防御：当前视图所在根图不可删除', () => {
-        loadGoldenGraph()
+    test('deleteGraphTree 防御：当前视图所在根图不可删除', async () => {
+        await loadGoldenGraph()
 
-        navigation.deleteGraphTree('graph-golden' as GraphId)
+        await navigation.deleteGraphTree('graph-golden' as GraphId)
 
-        expect(navigation.listRootGraphInfos().some((info) => info.id === 'graph-golden')).toBe(true)
+        expect((await navigation.listRootGraphInfos()).some((info) => info.id === 'graph-golden')).toBe(true)
     })
 
-    test('deleteGraphTree 只触发一次持久化提交：deletes 含整树全部 id、upserts 为空，且不记日志', () => {
-        const store = loadGoldenGraph()
-        const rootId = navigation.createRootGraph('待删根图')!
+    test('deleteGraphTree 只触发一次持久化提交：deletes 含整树全部 id、upserts 为空，且不记日志', async () => {
+        const store = await loadGoldenGraph()
+        const rootId = (await navigation.createRootGraph('待删根图'))!
 
-        commitGraphs({
+        await commitGraphs({
             upserts: [
                 {
                     id: 'sub-todelete' as GraphId,
@@ -235,17 +239,17 @@ describe('useNavigation', () => {
             ],
             deletes: [],
         })
-        lifecycleModule.useLifecycle().registerAllGraphs()
+        await lifecycleModule.useLifecycle().registerAllGraphs()
 
         // 先经一次记日志的操作（rename 默认 recordLog: true）建立非空日志，
         // 使「删除不进日志」的断言有意义
-        navigation.renameRootGraph('graph-golden' as GraphId, '金牌改名图')
+        await navigation.renameRootGraph('graph-golden' as GraphId, '金牌改名图')
         const entriesBefore = store.operationLog.entries.length
         const cursorBefore = store.operationLog.cursor
         expect(entriesBefore).toBeGreaterThan(0)
 
         const commitSpy = vi.spyOn(persistenceModule, 'commitGraphs')
-        navigation.deleteGraphTree(rootId)
+        await navigation.deleteGraphTree(rootId)
 
         // 整树删除只触发一次持久化提交，一批事务删净整棵树
         expect(commitSpy).toHaveBeenCalledTimes(1)
@@ -258,11 +262,11 @@ describe('useNavigation', () => {
         expect(store.operationLog.cursor).toBe(cursorBefore)
     })
 
-    test('deleteGraphTree 持久化提交失败：注册表与持久化均无变化（无半删），错误经 storageError 可见', () => {
-        const store = loadGoldenGraph()
-        const rootId = navigation.createRootGraph('待删根图')!
+    test('deleteGraphTree 持久化提交失败：注册表与持久化均无变化（无半删），错误经 storageError 可见', async () => {
+        const store = await loadGoldenGraph()
+        const rootId = (await navigation.createRootGraph('待删根图'))!
 
-        commitGraphs({
+        await commitGraphs({
             upserts: [
                 {
                     id: 'sub-todelete' as GraphId,
@@ -277,40 +281,40 @@ describe('useNavigation', () => {
             ],
             deletes: [],
         })
-        lifecycleModule.useLifecycle().registerAllGraphs()
+        await lifecycleModule.useLifecycle().registerAllGraphs()
 
-        vi.spyOn(persistenceModule, 'commitGraphs').mockReturnValue({ ok: false, reason: 'quota-exceeded' })
+        vi.spyOn(persistenceModule, 'commitGraphs').mockResolvedValue({ ok: false, reason: 'quota-exceeded' })
 
-        navigation.deleteGraphTree(rootId)
+        await navigation.deleteGraphTree(rootId)
 
         // 落盘失败不推进内存：注册表与持久化均保持原样（无半删）
         expect(store.storageError?.reason).toBe('quota-exceeded')
         expect(store.graphRegistry.has(rootId)).toBe(true)
         expect(store.graphRegistry.has('sub-todelete' as GraphId)).toBe(true)
-        expect(loadGraph(rootId).ok).toBe(true)
-        expect(loadGraph('sub-todelete' as GraphId).ok).toBe(true)
+        expect((await loadGraph(rootId)).ok).toBe(true)
+        expect((await loadGraph('sub-todelete' as GraphId)).ok).toBe(true)
     })
 
-    test('deleteGraphTree 删除后清除 lastActiveRootId（当它指向被删根图）', () => {
-        loadGoldenGraph()
-        const rootId = navigation.createRootGraph('待删根图')!
+    test('deleteGraphTree 删除后清除 lastActiveRootId（当它指向被删根图）', async () => {
+        await loadGoldenGraph()
+        const rootId = (await navigation.createRootGraph('待删根图'))!
         saveLastActiveRootId(rootId)
 
         // rootId 非当前视图（当前视图为金图）→ 允许删除
-        navigation.deleteGraphTree(rootId)
+        await navigation.deleteGraphTree(rootId)
 
         expect(loadLastActiveRootId()).toBeNull()
     })
 
-    test('renameRootGraph 提交 update_graph 批：registry / 持久化更新、进操作日志、逆元携带旧 title', () => {
-        const store = loadGoldenGraph()
+    test('renameRootGraph 提交 update_graph 批：registry / 持久化更新、进操作日志、逆元携带旧 title', async () => {
+        const store = await loadGoldenGraph()
 
-        const result = navigation.renameRootGraph('graph-golden' as GraphId, '金牌改名图')
+        const result = await navigation.renameRootGraph('graph-golden' as GraphId, '金牌改名图')
         expect(result.valid).toBe(true)
 
         // registry 与持久化同步更新
         expect(navigation.getGraphById('graph-golden' as GraphId)?.title).toBe('金牌改名图')
-        const loaded = loadGraph('graph-golden' as GraphId)
+        const loaded = await loadGraph('graph-golden' as GraphId)
         expect(loaded.ok).toBe(true)
         if (loaded.ok) {
             expect(loaded.value.title).toBe('金牌改名图')
@@ -326,13 +330,13 @@ describe('useNavigation', () => {
         })
     })
 
-    test('renameRootGraph 构造 graphLevel update_graph 批并显式剔除 updatedAt', () => {
-        loadGoldenGraph()
+    test('renameRootGraph 构造 graphLevel update_graph 批并显式剔除 updatedAt', async () => {
+        await loadGoldenGraph()
         const store = storeModule.useGraphStore()
         const spy = vi.spyOn(store, 'commitBatchToGraphs')
-        spy.mockReturnValue({ validation: { valid: true, issues: [] } })
+        spy.mockResolvedValue({ validation: { valid: true, issues: [] } })
 
-        const result = navigation.renameRootGraph('graph-golden' as GraphId, '金牌改名图')
+        const result = await navigation.renameRootGraph('graph-golden' as GraphId, '金牌改名图')
         expect(result.valid).toBe(true)
 
         expect(spy).toHaveBeenCalledTimes(1)
@@ -353,12 +357,12 @@ describe('useNavigation', () => {
         expect(op.graph.updatedAt).toBeUndefined()
     })
 
-    test('renameRootGraph 防御：目标不在注册表返回 TARGET_NOT_FOUND 且写入 lastValidationResult', () => {
-        loadGoldenGraph()
+    test('renameRootGraph 防御：目标不在注册表返回 TARGET_NOT_FOUND 且写入 lastValidationResult', async () => {
+        await loadGoldenGraph()
         const store = storeModule.useGraphStore()
         const spy = vi.spyOn(store, 'commitBatchToGraphs')
 
-        const result = navigation.renameRootGraph('graph-ghost' as GraphId, '幽灵图')
+        const result = await navigation.renameRootGraph('graph-ghost' as GraphId, '幽灵图')
         expect(result.valid).toBe(false)
         expect(result.issues).toEqual([
             expect.objectContaining({
@@ -373,11 +377,11 @@ describe('useNavigation', () => {
         expect(spy).not.toHaveBeenCalled()
     })
 
-    test('renameRootGraph 防御：trim 后空名由调用方 gate 拦住（EMPTY_TITLE，不落库）', () => {
-        loadGoldenGraph()
+    test('renameRootGraph 防御：trim 后空名由调用方 gate 拦住（EMPTY_TITLE，不落库）', async () => {
+        await loadGoldenGraph()
         const store = storeModule.useGraphStore()
 
-        const result = navigation.renameRootGraph('graph-golden' as GraphId, '   ')
+        const result = await navigation.renameRootGraph('graph-golden' as GraphId, '   ')
         expect(result.valid).toBe(false)
         expect(result.issues.some((issue) => issue.code === 'EMPTY_TITLE')).toBe(true)
         expect(store.lastValidationResult).toEqual(result)
@@ -386,12 +390,12 @@ describe('useNavigation', () => {
         expect(store.operationLog.entries).toHaveLength(0)
     })
 
-    test('renameRootGraph 防御：与已有根图谱重名由调用方 gate 拦住（TITLE_DUPLICATE，不落库）', () => {
-        loadGoldenGraph()
+    test('renameRootGraph 防御：与已有根图谱重名由调用方 gate 拦住（TITLE_DUPLICATE，不落库）', async () => {
+        await loadGoldenGraph()
         const store = storeModule.useGraphStore()
-        navigation.createRootGraph('并列根图')
+        await navigation.createRootGraph('并列根图')
 
-        const result = navigation.renameRootGraph('graph-golden' as GraphId, '并列根图')
+        const result = await navigation.renameRootGraph('graph-golden' as GraphId, '并列根图')
         expect(result.valid).toBe(false)
         expect(result.issues.some((issue) => issue.code === 'TITLE_DUPLICATE')).toBe(true)
         expect(store.lastValidationResult).toEqual(result)
@@ -399,61 +403,63 @@ describe('useNavigation', () => {
         expect(store.operationLog.entries).toHaveLength(0)
     })
 
-    test('createRootGraph 重名：调用方 title gate 拦住（返回 null、不落库）', () => {
-        loadGoldenGraph()
-        const beforeCount = navigation.listRootGraphInfos().filter((info) => info.title === '金牌测试图').length
+    test('createRootGraph 重名：调用方 title gate 拦住（返回 null、不落库）', async () => {
+        await loadGoldenGraph()
+        const beforeCount = (await navigation.listRootGraphInfos()).filter((info) => info.title === '金牌测试图').length
 
-        const id = navigation.createRootGraph('金牌测试图')
+        const id = await navigation.createRootGraph('金牌测试图')
         // gate TITLE_DUPLICATE：返回 null（不再产生幽灵 id），重名根图数量不变
         expect(id).toBeNull()
-        expect(navigation.listRootGraphInfos().filter((info) => info.title === '金牌测试图')).toHaveLength(beforeCount)
+        expect((await navigation.listRootGraphInfos()).filter((info) => info.title === '金牌测试图')).toHaveLength(
+            beforeCount,
+        )
     })
 
-    test('createRootGraph 空名：调用方 title gate 拦住（返回 null、不落库、EMPTY_TITLE）', () => {
-        loadGoldenGraph()
+    test('createRootGraph 空名：调用方 title gate 拦住（返回 null、不落库、EMPTY_TITLE）', async () => {
+        await loadGoldenGraph()
         const store = storeModule.useGraphStore()
-        const beforeCount = navigation.listRootGraphInfos().length
+        const beforeCount = (await navigation.listRootGraphInfos()).length
 
-        const id = navigation.createRootGraph('   ')
+        const id = await navigation.createRootGraph('   ')
         // gate EMPTY_TITLE：返回 null（不产生幽灵 id），根图数量不变
         expect(id).toBeNull()
-        expect(navigation.listRootGraphInfos()).toHaveLength(beforeCount)
+        expect(await navigation.listRootGraphInfos()).toHaveLength(beforeCount)
         expect(store.lastValidationResult?.issues.some((issue) => issue.code === 'EMPTY_TITLE')).toBe(true)
     })
 
-    test('renameRootGraph 成功后列表按新标题重排', () => {
-        loadGoldenGraph()
-        const 丙Id = navigation.createRootGraph('丙图')!
-        navigation.createRootGraph('丁图')
+    test('renameRootGraph 成功后列表按新标题重排', async () => {
+        await loadGoldenGraph()
+        const 丙Id = (await navigation.createRootGraph('丙图'))!
+        await navigation.createRootGraph('丁图')
 
-        const result = navigation.renameRootGraph(丙Id, '阿图')
+        const result = await navigation.renameRootGraph(丙Id, '阿图')
         expect(result.valid).toBe(true)
 
-        const infos = navigation.listRootGraphInfos()
+        const infos = await navigation.listRootGraphInfos()
         expect(infos[0]?.id).toBe(丙Id)
         expect(infos[0]?.title).toBe('阿图')
     })
 
-    test('renameRootGraph 集成：更名后 undo 回退旧 title、redo 重放新 title', () => {
-        const store = loadGoldenGraph()
+    test('renameRootGraph 集成：更名后 undo 回退旧 title、redo 重放新 title', async () => {
+        const store = await loadGoldenGraph()
 
-        const result = navigation.renameRootGraph('graph-golden' as GraphId, '金牌改名图')
+        const result = await navigation.renameRootGraph('graph-golden' as GraphId, '金牌改名图')
         expect(result.valid).toBe(true)
         expect(navigation.getGraphById('graph-golden' as GraphId)?.title).toBe('金牌改名图')
 
         // undo：逆元批经 buildBatchesFromLogItems 拆分，update_graph 逆元须落在 graphLevel 批
-        expect(store.undo()).toBe(true)
+        expect(await store.undo()).toBe(true)
         expect(navigation.getGraphById('graph-golden' as GraphId)?.title).toBe('金牌测试图')
-        const afterUndo = loadGraph('graph-golden' as GraphId)
+        const afterUndo = await loadGraph('graph-golden' as GraphId)
         expect(afterUndo.ok).toBe(true)
         if (afterUndo.ok) {
             expect(afterUndo.value.title).toBe('金牌测试图')
         }
 
         // redo：正向批重放，title 恢复新值
-        expect(store.redo()).toBe(true)
+        expect(await store.redo()).toBe(true)
         expect(navigation.getGraphById('graph-golden' as GraphId)?.title).toBe('金牌改名图')
-        const afterRedo = loadGraph('graph-golden' as GraphId)
+        const afterRedo = await loadGraph('graph-golden' as GraphId)
         expect(afterRedo.ok).toBe(true)
         if (afterRedo.ok) {
             expect(afterRedo.value.title).toBe('金牌改名图')

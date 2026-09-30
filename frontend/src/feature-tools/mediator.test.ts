@@ -14,7 +14,7 @@
 import { useGraphStore, resetGraphStoreForTests } from '@/graph/graph_store'
 import { useLifecycle } from '@/graph/use-case/useLifecycle'
 import { commitGraphs } from '@/persistence'
-import * as medium from '@/persistence/medium/local_storage'
+import * as medium from '@/persistence/medium/indexed_db'
 import { createGoldenTestGraphV2 } from '@/dev/test_case_factory'
 import { useToolMediator } from './mediator'
 import { useAddNodeTool } from './toolbar/add_node'
@@ -37,25 +37,28 @@ vi.mock('@/cytoscape/useRenderer', () => ({
     }),
 }))
 
-beforeEach(() => {
+beforeEach(async () => {
     resetGraphStoreForTests()
-    medium.resetMediumForTests()
-    const golden = createGoldenTestGraphV2()
-    commitGraphs({ upserts: [golden], deletes: [] })
+    await medium.resetMediumForTests()
+    const golden = await createGoldenTestGraphV2()
+    await commitGraphs({ upserts: [golden], deletes: [] })
     // loadGraphToView 不再负责注册——先全量注册所有持久化图
-    useLifecycle().registerAllGraphs()
+    await useLifecycle().registerAllGraphs()
     const store = useGraphStore()
-    store.loadGraphToView(golden.id)
+    await store.loadGraphToView(golden.id)
     // 用 mock 替换自动注册的 default 工具（测试需要可控的 isActive 状态）
     const mediator = useToolMediator()
+    let mockDefaultActive = false
     const mockDefault: ToolHandler = {
         id: 'default',
-        isActive: false,
+        get isActive() {
+            return mockDefaultActive
+        },
         activate() {
-            ;(mockDefault as any).isActive = true
+            mockDefaultActive = true
         },
         deactivate() {
-            ;(mockDefault as any).isActive = false
+            mockDefaultActive = false
         },
         cursorClass: null,
         notification: null,
@@ -66,22 +69,22 @@ beforeEach(() => {
 describe('useToolMediator', () => {
     let mediator: ToolMediatorAPI
 
-    beforeEach(() => {
+    beforeEach(async () => {
         mediator = useToolMediator()
     })
 
-    test('获取单例：两次调用返回同一实例', () => {
+    test('获取单例：两次调用返回同一实例', async () => {
         const m1 = useToolMediator()
         const m2 = useToolMediator()
         expect(m1).toBe(m2)
     })
 
-    test('初始化即激活 default（不存在"无工具"状态）', () => {
+    test('初始化即激活 default（不存在"无工具"状态）', async () => {
         expect(mediator.activeToolId.value).toBe('default')
         expect(mediator.activeHandler.value.id).toBe('default')
     })
 
-    test('activate 未注册 id 回退 default（不进入"无工具"状态）', () => {
+    test('activate 未注册 id 回退 default（不进入"无工具"状态）', async () => {
         mediator.register('add-real-node', useAddNodeTool('real'))
         mediator.activate('add-real-node')
 
@@ -91,7 +94,7 @@ describe('useToolMediator', () => {
         expect(mediator.activeHandler.value.id).toBe('default')
     })
 
-    test('注册 handler 后可激活', () => {
+    test('注册 handler 后可激活', async () => {
         const handler = useAddNodeTool('real')
         mediator.register('add-real-node', handler)
         mediator.activate('add-real-node')
@@ -99,7 +102,7 @@ describe('useToolMediator', () => {
         expect(mediator.activeHandler.value.id).toBe('add-real-node')
     })
 
-    test('激活新工具自动取消旧工具', () => {
+    test('激活新工具自动取消旧工具', async () => {
         const handlerA = useAddNodeTool('real')
         const handlerB = useFoldTool()
         mediator.register('add-real-node', handlerA)
@@ -113,7 +116,7 @@ describe('useToolMediator', () => {
         expect(handlerB.isActive).toBe(true)
     })
 
-    test('deactivate 取消并恢复 default', () => {
+    test('deactivate 取消并恢复 default', async () => {
         const handler = useAddNodeTool('real')
         mediator.register('add-real-node', handler)
         mediator.activate('add-real-node')
@@ -125,18 +128,21 @@ describe('useToolMediator', () => {
         expect(mediator.activeHandler.value.id).toBe('default')
     })
 
-    test('事件转发到 activeHandler', () => {
+    test('事件转发到 activeHandler', async () => {
         let canvasCalled = false
         let capturedPos = { x: 0, y: 0 }
 
+        let handlerActive = false
         const handler: ToolHandler = {
             id: 'add-real-node',
-            isActive: false,
+            get isActive() {
+                return handlerActive
+            },
             activate() {
-                ;(handler as any).isActive = true
+                handlerActive = true
             },
             deactivate() {
-                ;(handler as any).isActive = false
+                handlerActive = false
             },
             onCanvasClick(pos: { x: number; y: number }) {
                 canvasCalled = true
@@ -152,7 +158,7 @@ describe('useToolMediator', () => {
         expect(capturedPos).toEqual({ x: 150, y: 250 })
     })
 
-    test('onRightClick 执行 deactivate 并恢复 default', () => {
+    test('onRightClick 执行 deactivate 并恢复 default', async () => {
         const handler = useAddNodeTool('real')
         mediator.register('add-real-node', handler)
         mediator.activate('add-real-node')
@@ -161,5 +167,40 @@ describe('useToolMediator', () => {
         mediator.onRightClick()
         // 右键始终触发 deactivate，恢复 default
         expect(mediator.activeToolId.value).toBe('default')
+    })
+
+    test('转发处兜住 handler 拒绝：经既有 [data-integrity] 通道报告', async () => {
+        const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
+
+        let handlerActive = false
+        const handler: ToolHandler = {
+            id: 'add-real-node',
+            get isActive() {
+                return handlerActive
+            },
+            activate() {
+                handlerActive = true
+            },
+            deactivate() {
+                handlerActive = false
+            },
+            async onCanvasClick() {
+                throw new Error('handler 事件处理异常')
+            },
+            cursorClass: null,
+            notification: null,
+        }
+        mediator.register('add-real-node', handler)
+        mediator.activate('add-real-node')
+
+        // 转发为 fire-and-forget：调用返回 void，拒绝在下一微任务被捕获并报告
+        mediator.onCanvasClick({ x: 1, y: 2 })
+        await Promise.resolve()
+
+        expect(errorSpy).toHaveBeenCalledWith(
+            expect.stringContaining('[data-integrity]'),
+            expect.objectContaining({ message: 'handler 事件处理异常' }),
+        )
+        errorSpy.mockRestore()
     })
 })

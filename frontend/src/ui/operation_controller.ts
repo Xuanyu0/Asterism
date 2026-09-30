@@ -59,7 +59,7 @@ export function useOperationController() {
      * 委托引擎 induce 产出 batches（判别联合），commitBatchToGraphs 批量提交
      * 父图和子图；任一图失败则整批丢弃。
      */
-    function induce(nodeIds: NodeId[]): void {
+    async function induce(nodeIds: NodeId[]): Promise<void> {
         if (!graphStore.graphView || nodeIds.length < 2) {
             return
         }
@@ -79,7 +79,7 @@ export function useOperationController() {
         }
 
         // 批次判别联合 → commitBatchToGraphs 直接提交（applyBatches 统一执行图内 / 图级批）
-        graphStore.commitBatchToGraphs(result.batches, { source: 'induce' })
+        await graphStore.commitBatchToGraphs(result.batches, { source: 'induce' })
     }
 
     /**
@@ -90,7 +90,7 @@ export function useOperationController() {
      * inGraph 批），commitBatchToGraphs 直接提交（applyBatches 统一执行）。当前 registry
      * 中未找到常识层图时拒绝执行。
      */
-    function internalize(nodeIds: NodeId[]): void {
+    async function internalize(nodeIds: NodeId[]): Promise<void> {
         if (!graphStore.graphView || nodeIds.length === 0) {
             return
         }
@@ -118,7 +118,7 @@ export function useOperationController() {
         }
 
         // 批次判别联合 → commitBatchToGraphs 直接提交（父图 / 子图 / 常识层各成 inGraph 批）
-        graphStore.commitBatchToGraphs(result.batches, {
+        await graphStore.commitBatchToGraphs(result.batches, {
             source: 'internalize',
         })
     }
@@ -132,11 +132,11 @@ export function useOperationController() {
      * 批量提交 current 与 peer。peer 搜索域收敛为当前视图所在图谱树的成员，
      * 使跨树引用在正常路径上不可产生。
      */
-    function diverge(
+    async function diverge(
         sourceNodeId: NodeId,
         targetNodeId: NodeId,
         heuristicPosition: { x: number; y: number } | null,
-    ): void {
+    ): Promise<void> {
         if (!graphStore.graphView) {
             return
         }
@@ -161,7 +161,7 @@ export function useOperationController() {
         }
 
         // 批次判别联合 → commitBatchToGraphs 直接提交（当前图 / 对端图各成 inGraph 批）
-        graphStore.commitBatchToGraphs(result.batches, { source: 'diverge' })
+        await graphStore.commitBatchToGraphs(result.batches, { source: 'diverge' })
     }
 
     // ── 公开 API ──
