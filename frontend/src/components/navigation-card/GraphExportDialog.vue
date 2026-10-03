@@ -20,7 +20,7 @@ import { ref, watch, nextTick } from 'vue'
 import type { GraphId } from '@my-project/graph-engine'
 import type { RootGraphInfo } from '@/graph/use-case/useNavigation'
 
-import { ArrowDownTrayIcon } from '@heroicons/vue/24/outline'
+import { ArrowUpTrayIcon } from '@heroicons/vue/24/outline'
 
 import AsterismLogo from '@/assets/icon-asterism.svg?component'
 
@@ -76,7 +76,7 @@ watch(
                     <div class="export-dialog-header">
                         <div class="export-dialog-heading">
                             <h2 id="graph-export-dialog-title" class="export-dialog-title">导出图数据</h2>
-                            <p class="export-dialog-subtitle">选择一棵图谱树，导出为 JSON 文件（含其全部子图）</p>
+                            <p class="export-dialog-subtitle">选择一棵图谱树，导出为 .json 文件（含其全部子图）</p>
                         </div>
                         <button
                             type="button"
@@ -104,7 +104,7 @@ watch(
                             >
                                 <AsterismLogo class="export-item-icon size-3.5" />
                                 <span class="export-item-title">{{ info.title }}</span>
-                                <ArrowDownTrayIcon class="export-item-action size-3.5" />
+                                <ArrowUpTrayIcon class="export-item-action size-3.5" />
                             </button>
                         </li>
                     </ul>
@@ -137,7 +137,7 @@ watch(
 /* ── 弹窗卡片 ── */
 
 .export-dialog {
-    width: 320px;
+    width: 360px;
     max-width: 100%;
     max-height: 100%;
     display: flex;
@@ -169,14 +169,14 @@ watch(
 .export-dialog-title {
     margin: 0;
     color: #1e293b;
-    font-size: 14px;
+    font-size: 18px;
     font-weight: 600;
 }
 
 .export-dialog-subtitle {
     margin: 0;
     color: #94a3b8;
-    font-size: 11px;
+    font-size: 12px;
     line-height: 1.5;
 }
 
@@ -206,7 +206,7 @@ watch(
 .export-dialog-section-label {
     padding: 0 2px;
     color: #94a3b8;
-    font-size: 11px;
+    font-size: 14px;
     font-weight: 600;
     letter-spacing: 0.04em;
 }
