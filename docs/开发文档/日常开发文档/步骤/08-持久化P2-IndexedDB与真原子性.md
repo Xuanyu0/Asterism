@@ -1,6 +1,8 @@
 # 08-持久化P2-IndexedDB与真原子性 ⏳
 
 > **状态：已定稿**（2026-09-29）—— 规划决策已定（见 §1 / §2 的「决策项」）；**定稿硬前置已满足**：`07` 已于 2026-09-28 交付并合并回本工作树（`16d009f` / `9a7e2c0` / `318da02` / `1186d97`），其 `graph_store` 的 `skipValidate` 透传**已删除**（全仓零命中），本步不再与 `07` 争该文件。
+> **主体已交付**（2026-09-29，`8b04480` 实现 / `13a8d6e` 文档）。
+> **§2（收尾）已改版**（2026-10-01）—— 触发原因：规划期用**真实信封文件**对既有原语做干跑，暴露一处规划缺口（`F-2`）。改版结论见 §2.5「决策项」。
 > **权威关系**：设计以 `docs/临时文档/persistence-子架构.md`（**目标态图**）为准；本文补充进度、裁决与实施边界，不新增设计。
 > **与 `09` 的耦合**：介质策略与跨类别原子提交是 `08` / `09` 的交汇点（`09` §7 的 Q2 与本步 §1 决策项的「同库」是同一问题）。
 
@@ -65,7 +67,7 @@ s.t. ¬(介质层引用 §数据类别层)
 
 ## 交付摘要（主体阶段）
 
-> **状态**：`08` **主体**（`08.1` + `08.2` + `08.2c`）实现、简化、验证均已完成，**未提交**（`git commit` 待用户许可）。`08.3`（信封导入）是收尾阶段，尚未开始。
+> **状态**：`08` **主体**（`08.1` + `08.2` + `08.2c`）实现、简化、验证均已完成并**已提交**（`8b04480`，文档 `13a8d6e`）。`08.3`（信封导入）是收尾阶段，设计已按 2026-10-01 改版定案（见 §2），尚未执行。
 
 **实现范围**：46 个已跟踪文件修改 + 4 个新增（`medium/indexed_db.ts`、`medium/indexed_db.test.ts`、`tests/setup.ts`，及 `fake-indexeddb` 依赖登记）。
 
@@ -166,56 +168,134 @@ s.t. ¬(介质层引用 §数据类别层)
 
 ---
 
-## 2. 收尾：导出信封导入（产品功能） ⏳
+## 2. 收尾：信封导入（产品功能） ⏳
 
-> 本节点是 `08` 主体后的**额外独立收尾**（不单独开步骤）：主体执行 → 简化 → 验证 → 用户检查 → 提交之后，再执行本节点并作为**第二次提交**。
+> 本节点是 `08` 主体后的**额外独立收尾**（不单独开步骤）：主体已提交（`8b04480` / `13a8d6e`），本节点作为**第二次提交**。
 
 ### 目标
 
 「导出」有对称的「导入」：把 `exportGraphs` 产出的信封文件（`{ format, graphs }`）读回并写入库，使开发者能把自己在介质切换前导出的数据恢复进 IndexedDB。**不写任何数据兼容 / 转换代码** —— 信封内即 `GraphData`，落库即完成。
 
-### 2.1 `importGraphs`（persistence）
+**验收锚点（开发者指定）**：必须能导入开发者**真实导出**的信封文件（本地导出 → 导入 → 画布可见）。
 
-- 新增 `coordination/import_graphs.ts`：`importGraphs(envelope): Promise<ImportResult>`，校验 `format`，在**单事务**内按 id upsert 信封内全部图。
-- 结果类型区分：格式不合法 / 介质失败 / 成功（与既有 `ReadResult` / `WriteResult` 判别联合风格一致）。
+### 2.0 规划期实测（2026-10-01）
 
-### 2.2 use-case `importGraphTree`
+用**真实信封文件** + **既有原语**（`commitGraphs` → `listGraphIds` / `loadGraph` → 注册 → `validateRegistry`）做干跑，未写任何新代码：
 
-- 与 `export_graph_tree` 对称：读文件 → 校验格式 → `importGraphs` → **重跑 `registerAllGraphs`** → `validateRegistry` 校验（保证森林 / 树级不变量成立），失败**响亮报告**。
+| 文件 | `format` | 内容 | `validateRegistry` |
+| --- | --- | --- | --- |
+| `asterism-模型.json` | 1 | 1 根图（12 节点 / 10 边） | ✅ 通过 |
+| `asterism-模型 (1).json` | 1 | 1 根图，**同 id** `8553aba6…` | ✅ 通过 |
+| `asterism-金牌测试图.json` | 1 | 根 `graph-golden` + 子图 `sub-golden` | ❌ `TREE_REFERENCE_UNRESOLVABLE`（`node-g5` → `graph-silver` 不在信封内） |
 
-### 2.3 UI：激活导航面板导入入口
+两条结论：
 
-- `NavigationPanel.vue` 已有**占位导入按钮**（`disabled`，`title="导入 — 后续阶段"`）→ 激活并接入文件选择。
-- 导入前**提示用户「同 id 数据将被覆盖」**（用户裁决：覆盖 + 重跑校验）。
-- 交互与视觉对称于既有导出流程（`GraphExportDialog` 可参照）；视觉由 @designer 决定。
+* `F-1`：第三个文件是**旧版本产出的自相矛盾快照**（当前 `dev/test_case_factory.ts:144` 明确「银牌图挂在金图树内」，而该文件只含金图 + `sub-golden`），**不是导入缺陷**。
+* `F-2`：原 2026-09-29 版 §2.2 只写「失败响亮报告」，**未规定校验不通过后系统处于什么状态**。按 `validateRegistryOnStartup` 语义，校验不通过 ⇒ `baseValidationResult` 置位 ⇒ `graph_store.ts:305` 守卫**阻断一切写入（含 undo/redo），不降级运行**——即「导入一个内容悬空的信封 = 应用变只读」。该缺口由 §2.5 的「校验前置」决策关闭。
+
+### 2.1 信封契约双向化（persistence）
+
+- `coordination/export_graphs.ts` **改名为** `import_export_graphs.ts`（**只改本层**；`graph/use-case/` 与 UI 层保持「导出 / 导入」两文件形态，与两个 UI 组件的形态一致）。同目录测试文件同步改名。
+- 新增 `isSupportedExportEnvelope(value: unknown): value is GraphExportEnvelope`：信封 `format` 判据，与版本常量 `GraphExportFormatVersion` 同处（契约的唯一持有者）。
+- 新增 `importGraphs(envelope: GraphExportEnvelope): Promise<WriteResult>`：按 id upsert 信封内全部图，**单事务**；实现**委托 `commitGraphs({ upserts: envelope.graphs, deletes: [] })`**——不直连介质层、不重复键方案。
+- **不新增结果类型**：介质失败复用既有 `WriteResult`（`WriteFailureReason`）；格式不合法由 `isSupportedExportEnvelope` 在调用侧判定。
+- `persistence/index.ts` 增导出 `importGraphs` / `isSupportedExportEnvelope`。
+
+### 2.2 use-case：预检 + 导入
+
+- `graph/use-case/import_graphs.ts`（v2 已新增），与 `export_graphs.ts` 同骨架。**v3 公开面**：`useGraphImport()` → `{ inspectImportFile(file): Promise<ImportInspection>; importGraphTree(file): Promise<ImportResult> }`。文件 I/O 留在本层，对称于 `downloadJsonFile`。
+- **共享私有核心**（两个公开函数都走它，顺序即契约）：
+
+  1. 读文件文本（失败 → `unreadable-file`）
+  2. `JSON.parse`（失败 → `malformed-json`）
+  3. `isSupportedExportEnvelope`（不符 → `invalid-envelope`，**不写库**）
+  4. **结构守卫**（`R1`）：每个载荷元素必须是「非 `null` 对象 + `id` 为非空字符串」，且 **`id` 不得重复**；不满足 → `invalid-envelope`。理由：这是 `GraphRegistry` 键类型的**前置条件**（越过即污染键空间 `graph:undefined` / `graph:42`），**不是**图语义校验（那归 `validateRegistry`）。**重复 id** 另有一条专门理由（2026-10-02 裁决）：重复 id 的信封**自相矛盾**（写入是 last-wins，而值等价比较拿先到者比 → 会误报成 `storage-failed`，把排查引向存储层），故在守卫处显式拒绝。
+  5. **候选校验**：以内存注册表（启动已全量注册、导入只 upsert 不删除 ⟹ 内存 ⊇ 磁盘）叠加信封内图构造候选 → `validateRegistry`；不通过 → `invalid-registry`，**拒绝导入、库不变、应用仍可写**。
+     - **副作用归属（2026-10-02 用户验收期裁决，`E-24`）**：共享核心**不得**写校验通道；「写 `lastValidationResult` + `reportRegistryInvalid`」**只在 `importGraphTree` 的失败路径**执行（含队列内重跑失败）。理由：预检在**选文件**那一刻运行，若它写校验通道，错误面板会落在弹窗遮罩（`z-index` 1000 > 通知面板 998）的灰底上、不显眼；用户裁决「校验信息只在**确认导入**那一刻显示」。
+  6. **try/catch 兜底**（`R1`）：包住第 4–5 步，残余抛出 → `invalid-envelope`，兑现「不抛异常」承诺
+
+- **写入段**（`R2`）：第 5 步通过后，把「候选校验 → 写库 → 重注册 → 复核 → 后置条件自检」整段放进 `useSerialQueue().runExclusive(...)`，与 store 四入口共享同一串行队列 → 关闭「并发写交错丢图」与「并发删除致复核失败、应用变只读」。`inspectImportFile` **完全无副作用**（不写持久化 / 图数据 / store 状态，亦不报告）、**不入队**；预检与真正导入之间的 TOCTOU 由队列内重跑的候选校验兜住。
+- **三条后置条件**（任一不成立即返回失败，**不得报成功**）：
+
+  | # | 后置条件 | 不成立 |
+  | --- | --- | --- |
+  | 1 | `importGraphs` 返回 `{ ok: true }` | 写 `storageError` → `storage-failed` |
+  | 2 | 重注册后信封内每个 id **均以信封内的值**存在于 `store.graphRegistry`（值等价比较） | `storage-failed` |
+  | 3 | `validateRegistryOnStartup()` 后 `baseValidationResult === null` | `storage-failed` |
+
+- `inspectImportFile` 另做**冲突检测**：信封内 id 与内存注册表已存在 id 的交集 → 每个 id 映射为**所属根图标题**（私有辅助，不上提 `graph/utils/`），去重后返回 `conflictingRootTitles`。
+- 结果类型：`ImportFailureReason`（具名联合，两个结果类型共用）· `ImportResult = { ok: true } | { ok: false; reason: ImportFailureReason }` · `ImportInspection = { ok: true; value: { conflictingRootTitles: string[] } } | { ok: false; reason: ImportFailureReason }`。介质失败细因经既有 `storageError` 通道呈现，不塞进联合。
+- **不强制切图**；刷新导航列表由 UI 负责。
+
+### 2.3 UI：导入入口与**条件化**覆盖提示
+
+> v2 已新建 `GraphImportDialog.vue` 并激活占位按钮；v3 只改**覆盖提示的条件化**与预检接线。
+
+- **`GraphImportDialog.vue`**：props `{ visible; overwriteWarning: string | null }`，emits `{ selectFile; importFile; close }`；选文件后立即 `selectFile`；覆盖警告块**仅在 `overwriteWarning !== null` 时渲染**。
+- **删除 v2 的无条件警告**（「同 id 的图会被覆盖」整块）—— `id` 字段对用户不可见，**不得出现在用户文案里**。
+- **`NavigationPanel.vue`**：新增 `importOverwriteWarning`；`handleImportSelectFile` 调 `inspectImportFile` →
+  - 无冲突 → 警告 `null`（**不显示任何警告**）
+  - 恰 1 个受影响根图 → 「此操作会覆盖当前已有图谱「X」」
+  - >1 个 → 「此操作会覆盖当前已有图谱「X」等 N 棵」（**不得静默丢弃**其余冲突）
+  - 预检失败 → 警告 `null`，**不做任何上报**（`E-24` 裁决 ①：校验信息只在**确认导入**那一刻显示）；失败上报全部留给 `handleImportFile`（确认时弹窗已先关 → 底部错误面板可见，不被遮罩盖住）
+- 失败反馈走既有存储错误通道（`Graph.vue` 按 `graphStore.storageError` 渲染）与 `lastValidationResult`，与 `handleExportRootGraph` 同法；不新开提示机制。
+- 交互与视觉由 @designer 决定；视觉骨架与导出弹窗对称。
+
+### 2.4 测试
+
+- `importGraphs`：格式合法 / 非法、upsert 覆盖、单事务失败回滚。
+- `importGraphTree`：读文件失败、`JSON.parse` 失败、`invalid-envelope`、**`invalid-registry` 拒绝导入且库不变**、成功后重注册与复核。
+- **`R1` 结构守卫**：`[null]` / `[42]` / `[{}]` / `[{id:''}]` / `[{id:42}]` / `nodes:null` 等畸形载荷 → 一律 `invalid-envelope`、**不抛异常**、介质与注册表均无变化（断言不出现 `graph:undefined` / `graph:42` 键）。
+- **`R2` 后置条件**：重注册后置条件不成立 → 返回 `storage-failed`（**不得** `ok:true`）；复核失败 → 返回失败且如实登记 `baseValidationResult` 状态。
+- **`R2` 串行化**：导入飞行期间发起 store 写入 → 断言不交错、内存与磁盘一致。
+- **`inspectImportFile`**：无冲突 `[]`；根图 id 冲突 → 该根图标题；**子图 id 冲突 → 其所属根图标题**；多个不同根图冲突 → 去重不丢；文件层面失败 → 与 `importGraphTree` 同一 reason。
+- **集成往返**：golden fixture 导出 → 导入 → 注册 → `validateRegistry` 通过；悬空引用信封 → 被拒且库不变。
+- 遵守测试约定（`test()`；`.test.ts` 禁 `import ... from 'vitest'`）。
 
 ### 影响范围（实现落点）
 
-- **新增**：`frontend/src/persistence/coordination/import_graphs.ts` · `frontend/src/graph/use-case/import_graphs.ts` · 导入相关 UI（新组件或扩 `GraphExportDialog`）
-- **修改**：`persistence/index.ts` · `components/navigation-card/NavigationPanel.vue` · 测试
+- **改名（v2）**：`persistence/coordination/export_graphs.ts` → `import_export_graphs.ts`（+ 其测试文件）；同步 `persistence/index.ts` 与 import 方
+- **新增（v2）**：`graph/use-case/import_graphs.ts` · `components/navigation-card/GraphImportDialog.vue` · 上述测试
+- **修改（v2）**：`persistence/index.ts` · `components/navigation-card/NavigationPanel.vue` · `graph/use-case/useLifecycle.ts`（仅扩写 `validateRegistryOnStartup` 的 `@remarks`：启动与导入后均为「重算基线」）
+- **修改（v3）**：`graph/use-case/import_graphs.ts`（结构守卫 / 串行化 / 后置条件 / 预检）· `components/navigation-card/{GraphImportDialog,NavigationPanel}.vue`（覆盖提示条件化）· `tests/import_round_trip.test.ts`（过期注释）· `docs/开发文档/开发术语表.md`
+- **不动**：`persistence/**`（v3 不再动）· `graph/serial_queue.ts`（**只复用**）· `categories/**` · `medium/**` · `coordination/commit_graphs.ts` · 引擎包
 
-### 决策项
+### 2.5 决策项
 
 **已确定决策**：
 
 * **导入 = 产品功能**（与导出对称，长期保留、有测试），非一次性工具。
-* **冲突策略**：按 id upsert（覆盖同 id）；导入前**提示会覆盖**；导入后**重跑校验**。
+* **冲突策略**：按 id upsert（覆盖同 id）。
+* **覆盖提示条件化**（2026-10-02，用户口径）：`id` 字段对用户不可见 → **不得**无条件提示「同 id 会被覆盖」；只在导入确会覆盖**已有**图谱时，提示**相应根图的标题**（恰 1 个给标题；>1 个给首个 + 数量，不静默丢弃）。为此新增只读预检 `inspectImportFile`。
+* **校验前置**（2026-10-01 改版）：**导入前候选校验，不通过即拒绝**——库不变、应用仍可写。取代原「先写库再重跑校验，失败即进只读守卫」。
+* **元素形状兜底**（2026-10-02，回流 `R1`）：结构守卫（非 `null` 对象 + `id` 为非空字符串）+ try/catch 兜底，均归 `invalid-envelope`，**零新 reason**。判据 `isSupportedExportEnvelope` **不**加深元素校验。
+* **写入段原子化 + 失败显式化**（2026-10-02，回流 `R2`）：把「候选校验 → 写库 → 重注册 → 复核 → 后置条件自检」纳入 `useSerialQueue().runExclusive`（复用 store 同一队列）；三条后置条件任一不成立即返回 `storage-failed`，**不得报成功**。**不改** `registerAllGraphs` / `validateRegistryOnStartup` 签名。
+* **后置条件 2 收紧为值等价比较**（2026-10-02 验证期，`E-13`）：`E-13a`（单键回读失败 + 预存 id）与 `E-13b`（枚举失败 + 覆盖写）会漏过「只验存在性」→ 内存旧值 / 磁盘新值静默分叉。改为「信封内每个 id **均以信封内的值**存在」。
+* **重复 id 显式拒绝**（2026-10-02 验证期，`E-19`）：结构守卫拒绝重复 id → `invalid-envelope`。成因是**载荷歧义**（不是存储故障），归 `storage-failed` 会把排查引向错误方向；真实导出路径产不出重复 id，此判据只对手工 / 篡改文件生效。
+* **队列内异常不穿透 + 不静默**（2026-10-02 验证期，`E-20`）：队列任务体整体 try/catch → `storage-failed`；**catch 内补开发者通道报告**（复用 `DATA_INTEGRITY_PREFIX`），不得完全静默丢弃异常对象。用户可见文案不变。
+* **校验信息只在确认时显示**（2026-10-02 用户验收期，`E-24`）：预检在**选文件**时运行（仅为计算覆盖警告），但**不得**产生任何用户可见信号（不写校验 / 存储通道、不报告）；失败上报**全部后移到 `importGraphTree`**（确认时弹窗已先关 → 底部错误面板可见）。为此 `inspectImportFile` 必须是**完全无副作用**的只读预检。**注意**：仅改组件不够 —— 副作用原本在 use-case 的共享核心里（写 `lastValidationResult` + `reportRegistryInvalid`），必须一并后移。
+* **写路径复用**：`importGraphs` 委托既有 `commitGraphs`；不直连 `writeBatchAtomically`。
+* **信封契约同文件**：导出 / 导入同落 `import_export_graphs.ts`（只改 persistence 一层）。
+* **不新增 persistence 结果类型**：persistence 侧复用 `WriteResult`；用例侧 `ImportResult` / `ImportInspection` 与 `ExportResult` 同角色，共用具名联合 `ImportFailureReason`。
+* **UI = 新建 `GraphImportDialog.vue`**：与 `GraphExportDialog.vue` 对称。
+* **导入后仅刷新导航列表**：重注册 + 刷新导航面板，不强制切图；由开发者自行点选要看的根图。
 * **本节点不简化**（代码量小、且需与导出保持对称），但**必须验证**。
-* **导入后仅刷新导航列表**：重跑注册表 + 刷新导航面板，不强制切图；由开发者自行点选要看的根图。
+* **术语表须先获许可**再登记（本轮许可已取得）。
+* **回流改动并入 `08.3` 同一次提交**（2026-10-02）：`08.3` 尚未提交，不留下「已知不通过」的历史节点。
 
 ---
 
 ## 3. 前置与交付顺序
 
-**人工前置（开发者本人，须在介质切换合入前完成）**：
+**人工前置（开发者本人）**：
 
-1. 在**旧版本**（介质仍是 localStorage）下，逐棵根图树经导航面板「导出」产出信封文件，保存到本地。
-2. 切换后旧数据在 UI 上不可达 → 必须提前导出。
+1. ✅ **已完成**：在**旧版本**（介质仍是 localStorage）下逐棵根图树经导航面板「导出」产出信封文件。2026-10-01 规划期实测得 3 个信封（`asterism-模型.json`、`asterism-模型 (1).json`、`asterism-金牌测试图.json`），质量见 §2.0。
+2. 切换后旧数据在 UI 上不可达 → 必须提前导出（已满足）。
 
 **交付顺序**：
 
-1. `08` 主体：执行 → 简化（@cleaner）→ 验证（@oracle）→ 用户检查 → 提交。
-2. `08` 收尾：向步骤 / 提示词文档追加本节点 → 用户确认 → 执行 → 验证 → 用户检查测试 → 提交（第二次）。
+1. `08` 主体：✅ 已交付并提交（`8b04480` / `13a8d6e`）。
+2. `08` 收尾：契约改版（本文 §2 + 提示词 `08.3`）→ 用户确认 → 执行 → 验证 → **真实文件验收**（导入 `asterism-模型 (1).json`，画布可见 12 节点 / 10 边；同 id 二次导入验证覆盖）→ 用户检查 → 提交（第二次）。
 
 **定稿前置**：✅ 已满足（`07` 已于 2026-09-28 合并回本工作树）。
 
@@ -223,6 +303,9 @@ s.t. ¬(介质层引用 §数据类别层)
 
 ## 未决事项
 
-- 目标态图自身需更新（`import_export.ts` → 实际 `export_graphs.ts`；并补导入）—— 属 `docs/临时文档/` 变更，需用户许可。
+- 目标态图自身需更新（`import_export.ts` → 实际 `import_export_graphs.ts`；并补导入）—— 属 `docs/临时文档/` 变更，需用户许可。
 - `09` §6 要求 P3 收尾产出「持久化层**真实**子架构图」，届时需逐条核对 §1 的两列分叉与介质策略点。
 - `09` §7 的 Q2 与本步 §1 决策项的「同库」是同一问题，已在两处同时定案。
+- `步骤/09-持久化P3-操作日志持久化.md:78` 引用了 `export_graphs.ts`，本步改名后该行过期 → 待用户许可后同步。
+- `asterism-金牌测试图.json` 是**旧快照**（自相矛盾，见 §2.0），导入必被拒 → 若需保留该数据，应在**当前版本**重新导出；该文件同时是「拒绝导入」路径的真实样本。
+- **P3 与信封的关系（前瞻）**：本步信封只含图数据；P3 加入操作日志后，「导入是否需含日志」「格式版本是否升位」需在 `09` 规划期裁决。
