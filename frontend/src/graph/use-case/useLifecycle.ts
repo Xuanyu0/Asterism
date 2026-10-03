@@ -46,6 +46,9 @@ export interface LifecycleAPI {
      * 启动时在 registerAllGraphs 之后、任何写入之前调用。合法 → baseValidationResult 置 null
      * （正常路径静默）；违规 → baseValidationResult / lastValidationResult 同步为该结果并响亮报告，
      * 此后 commitBatchToGraphs 守卫阻断一切写入（含 undo/redo），**不降级运行**。
+     *
+     * 导入用例在重注册后也调用本函数作防御性复核：启动与导入后同属「以当前全注册表重算基线」，
+     * 故复用同一入口，不另设复核函数。
      */
     validateRegistryOnStartup(): void
 

@@ -88,7 +88,7 @@ function createGraphExport(): GraphExportAPI {
  * 读不到 parentGraphId 就无法判断该图是否属于目标树 —— 跳过会把
  * 「父图损坏 → 其后代整支消失」变成一次【不完整却报成功】的导出，
  * 而数据层的不变式是「缺图的导出是不完整副本，比失败更危险」
- * （见 persistence/coordination/export_graphs.ts 头注释）。
+ * （见 persistence/coordination/import_export_graphs.ts 头注释）。
  * 代价（接受）：一张【无关】图损坏也会导致导出失败 —— 可见的失败优于静默的不完整。
  *
  * 根图存在性：正常介质下 `loadGraph(rootId)` 成功 ⟹ `listGraphIds()` 必含 rootId（readString 与
