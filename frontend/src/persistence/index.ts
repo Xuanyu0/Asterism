@@ -6,8 +6,8 @@
  * 公开面收拢各消费方必需项（当前：图数据链路 + 视图状态）。
  */
 
-export { commitGraphs } from './coordination/commit'
-export { exportGraphs } from './coordination/export_graphs'
+export { commitGraphs } from './coordination/commit_graphs'
+export { exportGraphs, importGraphs, isSupportedExportEnvelope } from './coordination/import_export_graphs'
 
 export { loadGraph, listGraphIds, listRootGraphIds } from './categories/graph_data'
 export {
@@ -18,6 +18,6 @@ export {
     loadNavCardPosition,
 } from './categories/view_state'
 
-export type { GraphExportEnvelope, GraphExportFormatVersion } from './coordination/export_graphs'
+export type { GraphExportEnvelope, GraphExportFormatVersion } from './coordination/import_export_graphs'
 export type { ReadResult } from './categories/graph_data'
 export type { WriteFailureReason, WriteResult } from './medium/local_storage'

@@ -26,7 +26,7 @@
 import { useGraphStore, resetGraphStoreForTests } from '@/graph/graph_store'
 import { useLifecycle } from '@/graph/use-case/useLifecycle'
 import { commitGraphs } from '@/persistence'
-import * as medium from '@/persistence/medium/local_storage'
+import * as medium from '@/persistence/medium/indexed_db'
 import { createGoldenTestGraphV2 } from '@/dev/test_case_factory'
 import { useAddEdgeTool } from './add_edge'
 
@@ -54,15 +54,15 @@ vi.mock('@/feature-tools/preview/preview_engine', () => ({
 
 // ── 顶层 beforeEach：重置 store 单例 + 持久化 + 加载金牌图 ──
 
-beforeEach(() => {
+beforeEach(async () => {
     resetGraphStoreForTests()
-    medium.resetMediumForTests()
-    const golden = createGoldenTestGraphV2()
-    commitGraphs({ upserts: [golden], deletes: [] })
+    await medium.resetMediumForTests()
+    const golden = await createGoldenTestGraphV2()
+    await commitGraphs({ upserts: [golden], deletes: [] })
     // loadGraphToView 不再负责注册——先全量注册所有持久化图
-    useLifecycle().registerAllGraphs()
+    await useLifecycle().registerAllGraphs()
     const store = useGraphStore()
-    store.loadGraphToView(golden.id)
+    await store.loadGraphToView(golden.id)
 
     vi.clearAllMocks()
 
@@ -80,28 +80,28 @@ beforeEach(() => {
 describe('useAddEdgeTool', () => {
     let handler: ReturnType<typeof useAddEdgeTool>
 
-    beforeEach(() => {
+    beforeEach(async () => {
         handler = useAddEdgeTool('real', 'directed')
         handler.activate()
     })
 
-    test('激活后 isActive 为 true', () => {
+    test('激活后 isActive 为 true', async () => {
         expect(handler.isActive).toBe(true)
     })
 
-    test('首次 onNodeClick 记录 source 并施加起点高亮', () => {
-        handler.onNodeClick!('node-g1')
+    test('首次 onNodeClick 记录 source 并施加起点高亮', async () => {
+        await handler.onNodeClick!('node-g1')
         expect(mockAddNodeClass).toHaveBeenCalledWith('node-g1', 'edge-source-target', 'add-edge')
     })
 
-    test('cursorClass 变化', () => {
+    test('cursorClass 变化', async () => {
         expect(handler.cursorClass).toBe('cursor-crosshair')
-        handler.onNodeClick!('node-g1')
+        await handler.onNodeClick!('node-g1')
         expect(handler.cursorClass).toBe('cursor-cell')
     })
 
-    test('deactivate 非预览态不冗余 sync，仅清 class 与状态', () => {
-        handler.onNodeClick!('node-g1')
+    test('deactivate 非预览态不冗余 sync，仅清 class 与状态', async () => {
+        await handler.onNodeClick!('node-g1')
         handler.deactivate()
 
         expect(mockClearAllPreviews).toHaveBeenCalledWith('add-edge')
@@ -109,8 +109,8 @@ describe('useAddEdgeTool', () => {
         expect(handler.isActive).toBe(false)
     })
 
-    test('deactivate 在预览态时切回真实图', () => {
-        handler.onNodeClick!('node-g1')
+    test('deactivate 在预览态时切回真实图', async () => {
+        await handler.onNodeClick!('node-g1')
         handler.onNodeHover!('node-g6') // 进入预览态（hoverTargetId 置位）
         handler.deactivate()
 
@@ -119,7 +119,7 @@ describe('useAddEdgeTool', () => {
         expect(handler.isActive).toBe(false)
     })
 
-    test('deactivate 后可再次激活', () => {
+    test('deactivate 后可再次激活', async () => {
         handler.deactivate()
         handler.activate()
         expect(handler.isActive).toBe(true)
@@ -131,23 +131,23 @@ describe('useAddEdgeTool', () => {
 describe('两次点击添加边', () => {
     let handler: ReturnType<typeof useAddEdgeTool>
 
-    beforeEach(() => {
+    beforeEach(async () => {
         handler = useAddEdgeTool('real', 'directed')
         handler.activate()
     })
 
-    test('两次 onNodeClick 添加边', () => {
-        handler.onNodeClick!('node-g1')
-        handler.onNodeClick!('node-g6')
+    test('两次 onNodeClick 添加边', async () => {
+        await handler.onNodeClick!('node-g1')
+        await handler.onNodeClick!('node-g6')
 
         const store = useGraphStore()
         expect(store.graphView!.edges.length).toBe(5)
     })
 
-    test('第二次点击前调用 previewAddEdge 做碰撞校验', () => {
-        handler.onNodeClick!('node-g1')
+    test('第二次点击前调用 previewAddEdge 做碰撞校验', async () => {
+        await handler.onNodeClick!('node-g1')
         const graphBefore = useGraphStore().graphView
-        handler.onNodeClick!('node-g6')
+        await handler.onNodeClick!('node-g6')
 
         expect(mockPreviewAddEdge).toHaveBeenCalledWith(graphBefore, {
             sourceId: 'node-g1',
@@ -157,46 +157,46 @@ describe('两次点击添加边', () => {
         })
     })
 
-    test('添加成功后清空预览并复位 source', () => {
-        handler.onNodeClick!('node-g1')
-        handler.onNodeClick!('node-g6')
+    test('添加成功后清空预览并复位 source', async () => {
+        await handler.onNodeClick!('node-g1')
+        await handler.onNodeClick!('node-g6')
 
         expect(mockClearAllPreviews).toHaveBeenCalledWith('add-edge')
         // source 复位后，下一次点击应重新记录 source
-        handler.onNodeClick!('node-g2')
+        await handler.onNodeClick!('node-g2')
         expect(mockAddNodeClass).toHaveBeenLastCalledWith('node-g2', 'edge-source-target', 'add-edge')
     })
 
-    test('第二次可继续加边', () => {
-        handler.onNodeClick!('node-g1')
-        handler.onNodeClick!('node-g6')
+    test('第二次可继续加边', async () => {
+        await handler.onNodeClick!('node-g1')
+        await handler.onNodeClick!('node-g6')
         const store1 = useGraphStore()
         expect(store1.graphView!.edges.length).toBe(5)
 
         // 添加第二条边 g1→g3（g1→g3 尚无直接边）
-        handler.onNodeClick!('node-g1')
-        handler.onNodeClick!('node-g3')
+        await handler.onNodeClick!('node-g1')
+        await handler.onNodeClick!('node-g3')
         const store2 = useGraphStore()
         expect(store2.graphView!.edges.length).toBe(6)
     })
 
-    test('点击 source 自身被忽略（不创建自环）', () => {
-        handler.onNodeClick!('node-g1')
-        handler.onNodeClick!('node-g1')
+    test('点击 source 自身被忽略（不创建自环）', async () => {
+        await handler.onNodeClick!('node-g1')
+        await handler.onNodeClick!('node-g1')
 
         const store = useGraphStore()
         expect(store.graphView!.edges.length).toBe(4)
     })
 
-    test('碰撞时点击被忽略且 source 保持可重试', () => {
-        handler.onNodeClick!('node-g1')
+    test('碰撞时点击被忽略且 source 保持可重试', async () => {
+        await handler.onNodeClick!('node-g1')
         mockPreviewAddEdge.mockReturnValue({
             previewGraph: useGraphStore().graphView,
             valid: true,
             sourceCollides: true,
             targetCollides: false,
         })
-        handler.onNodeClick!('node-g6')
+        await handler.onNodeClick!('node-g6')
 
         const store = useGraphStore()
         expect(store.graphView!.edges.length).toBe(4)
@@ -205,25 +205,25 @@ describe('两次点击添加边', () => {
         expect(mockClearAllPreviews).not.toHaveBeenCalledWith('add-edge')
     })
 
-    test('校验失败时点击被忽略', () => {
-        handler.onNodeClick!('node-g1')
+    test('校验失败时点击被忽略', async () => {
+        await handler.onNodeClick!('node-g1')
         mockPreviewAddEdge.mockReturnValue({
             previewGraph: useGraphStore().graphView,
             valid: false,
             sourceCollides: false,
             targetCollides: false,
         })
-        handler.onNodeClick!('node-g6')
+        await handler.onNodeClick!('node-g6')
 
         const store = useGraphStore()
         expect(store.graphView!.edges.length).toBe(4)
         expect(handler.cursorClass).toBe('cursor-cell')
     })
 
-    test('端点 kind 违规（虚节点接有向实边）被 gate 拦住（不提交、有 notification）', () => {
+    test('端点 kind 违规（虚节点接有向实边）被 gate 拦住（不提交、有 notification）', async () => {
         // node-g4 是虚节点：虚节点只能通过无向虚边连接，real + directed 命中 VIRTUAL_NODE_EDGE_TYPE_INVALID
-        handler.onNodeClick!('node-g4')
-        handler.onNodeClick!('node-g6')
+        await handler.onNodeClick!('node-g4')
+        await handler.onNodeClick!('node-g6')
 
         const store = useGraphStore()
         expect(store.graphView!.edges.length).toBe(4)
@@ -239,35 +239,35 @@ describe('两次点击添加边', () => {
 describe('hover 预览', () => {
     let handler: ReturnType<typeof useAddEdgeTool>
 
-    beforeEach(() => {
+    beforeEach(async () => {
         handler = useAddEdgeTool('real', 'directed')
         handler.activate()
     })
 
-    test('source 未选中时 hover 不产生预览', () => {
+    test('source 未选中时 hover 不产生预览', async () => {
         handler.onNodeHover!('node-g6')
 
         expect(mockPreviewAddEdge).not.toHaveBeenCalled()
         expect(mockSyncFromGraphData).not.toHaveBeenCalled()
     })
 
-    test('hover 自身不产生预览', () => {
-        handler.onNodeClick!('node-g1')
+    test('hover 自身不产生预览', async () => {
+        await handler.onNodeClick!('node-g1')
         handler.onNodeHover!('node-g1')
 
         expect(mockPreviewAddEdge).not.toHaveBeenCalled()
     })
 
-    test('hover 到目标节点切换预览图并重施 source 高亮', () => {
-        handler.onNodeClick!('node-g1')
+    test('hover 到目标节点切换预览图并重施 source 高亮', async () => {
+        await handler.onNodeClick!('node-g1')
         handler.onNodeHover!('node-g6')
 
         expect(mockSyncFromGraphData).toHaveBeenCalledWith(useGraphStore().graphView)
         expect(mockAddNodeClass).toHaveBeenCalledWith('node-g1', 'edge-source-target', 'add-edge')
     })
 
-    test('hover 后 previewAddEdge 以正确 kind/direction 调用', () => {
-        handler.onNodeClick!('node-g1')
+    test('hover 后 previewAddEdge 以正确 kind/direction 调用', async () => {
+        await handler.onNodeClick!('node-g1')
         handler.onNodeHover!('node-g6')
 
         expect(mockPreviewAddEdge).toHaveBeenCalledWith(useGraphStore().graphView, {
@@ -278,8 +278,8 @@ describe('hover 预览', () => {
         })
     })
 
-    test('source 碰撞时施加 preview-collision', () => {
-        handler.onNodeClick!('node-g1')
+    test('source 碰撞时施加 preview-collision', async () => {
+        await handler.onNodeClick!('node-g1')
         mockPreviewAddEdge.mockReturnValue({
             previewGraph: useGraphStore().graphView,
             valid: true,
@@ -292,8 +292,8 @@ describe('hover 预览', () => {
         expect(mockAddNodeClass).not.toHaveBeenCalledWith('node-g6', 'preview-collision', 'add-edge')
     })
 
-    test('target 碰撞时施加 preview-collision', () => {
-        handler.onNodeClick!('node-g1')
+    test('target 碰撞时施加 preview-collision', async () => {
+        await handler.onNodeClick!('node-g1')
         mockPreviewAddEdge.mockReturnValue({
             previewGraph: useGraphStore().graphView,
             valid: true,
@@ -306,8 +306,8 @@ describe('hover 预览', () => {
         expect(mockAddNodeClass).not.toHaveBeenCalledWith('node-g1', 'preview-collision', 'add-edge')
     })
 
-    test('valid=false 时不切换预览图', () => {
-        handler.onNodeClick!('node-g1')
+    test('valid=false 时不切换预览图', async () => {
+        await handler.onNodeClick!('node-g1')
         mockPreviewAddEdge.mockReturnValue({
             previewGraph: useGraphStore().graphView,
             valid: false,
@@ -319,8 +319,8 @@ describe('hover 预览', () => {
         expect(mockSyncFromGraphData).not.toHaveBeenCalled()
     })
 
-    test('hover 离开切回真实图并保持 source 高亮', () => {
-        handler.onNodeClick!('node-g1')
+    test('hover 离开切回真实图并保持 source 高亮', async () => {
+        await handler.onNodeClick!('node-g1')
         handler.onNodeHover!('node-g6')
         handler.onNodeHoverOut!('node-g6')
 
@@ -340,14 +340,14 @@ describe('四种变体', () => {
         ['virtual', 'undirected', 'add-virtual-undirected'],
     ] as const
 
-    test.each(variants)('%s-%s 的 id 正确且两次点击可加边', (kind, direction, expectedId) => {
+    test.each(variants)('%s-%s 的 id 正确且两次点击可加边', async (kind, direction, expectedId) => {
         const h = useAddEdgeTool(kind, direction)
         expect(h.id).toBe(expectedId)
         h.activate()
 
-        h.onNodeClick!('node-g1')
+        await h.onNodeClick!('node-g1')
         const graphBefore = useGraphStore().graphView
-        h.onNodeClick!('node-g6')
+        await h.onNodeClick!('node-g6')
 
         const store = useGraphStore()
         expect(store.graphView!.edges.length).toBe(5)

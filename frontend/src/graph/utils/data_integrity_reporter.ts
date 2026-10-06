@@ -67,3 +67,22 @@ export function reportRegistryInvalid(result: ValidationResult): void {
         `${DATA_INTEGRITY_PREFIX} [REGISTRY_INVALID] 注册表体检发现 ${result.issues.length} 条违规${truncated}：${sample}。建议清空本应用在浏览器中的本地数据后重新初始化；注意，丢失的数据无法找回。`,
     )
 }
+
+/**
+ * 说明：
+ *
+ *     工具 handler 事件处理拒绝（rejected promise）报告（开发者通道）。
+ *     工具 handler 异步化后异常不再同步抛出，事件转发方须捕获 promise 拒绝并归到这里，
+ *     否则异常静默丢失（违背「不准任何形式的静默退出」）。
+ *
+ * 参数：
+ *
+ *     toolId — 转发时活跃的工具标识
+ *     error — handler 拒绝（reject）的原因
+ */
+export function reportToolHandlerRejection(toolId: string, error: unknown): void {
+    console.error(
+        `${DATA_INTEGRITY_PREFIX} [TOOL_HANDLER_REJECTED] 工具 "${toolId}" 的事件处理抛出了未捕获异常：`,
+        error,
+    )
+}

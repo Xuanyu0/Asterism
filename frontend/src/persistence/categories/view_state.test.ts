@@ -62,11 +62,22 @@ describe('view_state 单键视图状态', () => {
         expect(loadNavCardPosition()).toEqual({ x: 30, y: 40 })
     })
 
-    test('单键：两字段写完后介质中只有 view-state（无 last-active-root-id / nav-card-position）', () => {
+    test('单键：两字段合并存于 view-state（无独立的字段键）', () => {
         saveLastActiveRootId('graph-a' as GraphId)
         saveNavCardPosition({ x: 1, y: 2 })
 
-        expect(medium.listKeys()).toEqual({ ok: true, value: ['view-state'] })
+        // 单键约束：枚举能力随图数据迁往 IndexedDB（local_storage 不再导出 listKeys），
+        // 改以「字段键不存在 + 合体键存在且含两字段」断言单键方案
+        expect(medium.readString('last-active-root-id')).toEqual({ ok: false, reason: 'missing' })
+        expect(medium.readString('nav-card-position')).toEqual({ ok: false, reason: 'missing' })
+        const stored = medium.readString('view-state')
+        expect(stored.ok).toBe(true)
+        if (stored.ok) {
+            expect(JSON.parse(stored.value)).toMatchObject({
+                lastActiveRootId: 'graph-a',
+                navCardPosition: { x: 1, y: 2 },
+            })
+        }
     })
 
     test('整条记录损坏：非法 JSON → 两个读函数均返回 null 且不抛出', () => {

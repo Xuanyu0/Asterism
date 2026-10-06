@@ -3,11 +3,12 @@
  *
  * @remarks
  * 本层不知道介质是谁（不引用 storage API），只把 key + 字符串交给 medium/。
+ * 介质为 IndexedDB，故本类别的存取公开函数均返回 Promise；序列化是内存纯函数，保持同步。
  */
 
 import type { GraphData, GraphId } from '@my-project/graph-engine'
 
-import { listKeys, readString, removeKey, writeString, type WriteResult } from '../medium/local_storage'
+import { listKeys, readString } from '../medium/indexed_db'
 
 const GRAPH_KEY_PREFIX = 'graph'
 const GRAPH_KEY_SEPARATOR = ':'
@@ -35,8 +36,8 @@ export interface SerializedGraph {
  * @param graphId - 目标图谱 ID
  * @returns 成功为 `{ ok: true, value }`；key 不存在为 missing，JSON 解析失败为 corrupted。
  */
-export function loadGraph(graphId: GraphId): ReadResult<GraphData> {
-    const stored = readString(createGraphStorageKey(graphId))
+export async function loadGraph(graphId: GraphId): Promise<ReadResult<GraphData>> {
+    const stored = await readString(createGraphStorageKey(graphId))
     if (!stored.ok) {
         return stored
     }
@@ -58,8 +59,8 @@ export function loadGraph(graphId: GraphId): ReadResult<GraphData> {
  *
  * @returns 成功 `{ ok: true, value }`；介质不可用 `{ ok: false, reason: 'unavailable' }`。
  */
-export function listGraphIds(): ReadResult<GraphId[]> {
-    const listed = listKeys()
+export async function listGraphIds(): Promise<ReadResult<GraphId[]>> {
+    const listed = await listKeys()
     if (!listed.ok) {
         return listed
     }
@@ -88,8 +89,8 @@ export function listGraphIds(): ReadResult<GraphId[]> {
  *
  * @returns 成功 `{ ok: true, value }`；枚举或读取遇介质不可用 `{ ok: false, reason: 'unavailable' }`。
  */
-export function listRootGraphIds(): ReadResult<GraphId[]> {
-    const listed = listGraphIds()
+export async function listRootGraphIds(): Promise<ReadResult<GraphId[]>> {
+    const listed = await listGraphIds()
     if (!listed.ok) {
         return listed
     }
@@ -97,7 +98,7 @@ export function listRootGraphIds(): ReadResult<GraphId[]> {
     const rootIds: GraphId[] = []
 
     for (const graphId of listed.value) {
-        const result = loadGraph(graphId)
+        const result = await loadGraph(graphId)
         if (!result.ok) {
             if (result.reason === 'unavailable') return result
             continue
@@ -118,16 +119,12 @@ export function serializeGraphs(graphs: GraphData[]): SerializedGraph[] {
     }))
 }
 
-/** 写入一条已序列化的图数据，覆盖同 id 旧值。 */
-export function persistGraphEntry(entry: SerializedGraph): WriteResult {
-    return writeString(entry.key, entry.value)
-}
-
-/** 删除一条图数据；对应图不存在不是错误。 */
-export function removeGraphEntry(graphId: GraphId): WriteResult {
-    return removeKey(createGraphStorageKey(graphId))
-}
-
-function createGraphStorageKey(graphId: GraphId): string {
+/**
+ * 把 GraphId 映射为介质 key，供协调层的批量事务把删除项翻译为介质形态。
+ *
+ * @remarks
+ * 本类别自持键方案，协调层不得自行拼装键；故导出本函数而非暴露键前缀常量。
+ */
+export function createGraphStorageKey(graphId: GraphId): string {
     return `${GRAPH_KEY_PREFIX}${GRAPH_KEY_SEPARATOR}${graphId}`
 }

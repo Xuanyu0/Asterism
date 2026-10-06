@@ -155,7 +155,7 @@ export function useMoveNodeTool(): ToolHandler {
      *     待拾取 → 进入已拾取：记录 nodeId，节点开始跟随光标。
      *     已拾取 → 放置尝试（与 onCanvasClick 相同行为）。
      */
-    function onNodeClick(nodeId: NodeId): void {
+    async function onNodeClick(nodeId: NodeId): Promise<void> {
         if (!isPicked.value) {
             // ── 进入已拾取 ──
 
@@ -176,7 +176,7 @@ export function useMoveNodeTool(): ToolHandler {
             }
         } else {
             // ── 已拾取 → 放置尝试 ──
-            placeAttempt()
+            await placeAttempt()
         }
     }
 
@@ -185,9 +185,9 @@ export function useMoveNodeTool(): ToolHandler {
      *
      *     处理画布空白区域点击事件。
      */
-    function onCanvasClick(_pos: { x: number; y: number }): void {
+    async function onCanvasClick(_pos: { x: number; y: number }): Promise<void> {
         if (isPicked.value) {
-            placeAttempt()
+            await placeAttempt()
         }
     }
 
@@ -241,7 +241,7 @@ export function useMoveNodeTool(): ToolHandler {
      *
      *     在当前光标位置尝试放置节点。
      */
-    function placeAttempt(): void {
+    async function placeAttempt(): Promise<void> {
         if (!graphStore.graphView || pickedNodeId === null) {
             return
         }
@@ -271,7 +271,7 @@ export function useMoveNodeTool(): ToolHandler {
         }
 
         // 无碰撞 → 写入 GraphData
-        const validation = operations.commitToCurrentGraph(result.operations, {
+        const validation = await operations.commitToCurrentGraph(result.operations, {
             source: id,
         })
 

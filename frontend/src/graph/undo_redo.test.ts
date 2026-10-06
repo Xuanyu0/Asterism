@@ -25,9 +25,9 @@
  */
 
 import { useGraphStore, resetGraphStoreForTests } from '@/graph/graph_store'
-import { lookupGraph, registerGraph } from '@/graph/graph_registry'
+import { lookupGraph, registerGraph } from '@/graph/utils/graph_registry'
 import { commitGraphs, loadGraph } from '@/persistence'
-import * as medium from '@/persistence/medium/local_storage'
+import * as medium from '@/persistence/medium/indexed_db'
 import { assembleGraph, createNode, createEdge } from '@/dev/test_case_factory'
 
 import type {
@@ -76,18 +76,18 @@ function registerGraphs(store: ReturnType<typeof useGraphStore>, ...graphs: Grap
 }
 
 describe('双存接线（commitBatchToGraphs → CommitLog）', () => {
-    beforeEach(() => {
+    beforeEach(async () => {
         resetGraphStoreForTests()
-        medium.resetMediumForTests()
+        await medium.resetMediumForTests()
         vi.restoreAllMocks()
     })
 
-    afterAll(() => {
-        medium.resetMediumForTests()
+    afterAll(async () => {
+        await medium.resetMediumForTests()
         vi.restoreAllMocks()
     })
 
-    test('单图多操作提交 → 组装一条 entry（batch 正向 / reversalBatch item 内逆序 / parentIndex -1）', () => {
+    test('单图多操作提交 → 组装一条 entry（batch 正向 / reversalBatch item 内逆序 / parentIndex -1）', async () => {
         const store = useGraphStore()
         const graph = makeGraph(ROOT, [
             knowledgeNode('node-a', '节点A', 0, 0),
@@ -115,7 +115,7 @@ describe('双存接线（commitBatchToGraphs → CommitLog）', () => {
             },
         ]
 
-        const { validation } = store.commitBatchToGraphs([{ kind: 'inGraph', graph, operations: ops }])
+        const { validation } = await store.commitBatchToGraphs([{ kind: 'inGraph', graph, operations: ops }])
 
         expect(validation.valid).toBe(true)
         expect(store.operationLog.entries).toHaveLength(1)
@@ -164,13 +164,13 @@ describe('双存接线（commitBatchToGraphs → CommitLog）', () => {
         ])
     })
 
-    test('混合多图批 → reversalBatch item 间逆序（后提交的图先撤销）', () => {
+    test('混合多图批 → reversalBatch item 间逆序（后提交的图先撤销）', async () => {
         const store = useGraphStore()
         const graphA = makeGraph('graph-a', [knowledgeNode('a-1', 'A1', 0, 0)])
         const graphB = makeGraph('graph-b', [knowledgeNode('b-1', 'B1', 0, 0)])
         registerGraphs(store, graphA, graphB)
 
-        store.commitBatchToGraphs([
+        await store.commitBatchToGraphs([
             {
                 kind: 'inGraph',
                 graph: graphA,
@@ -202,7 +202,7 @@ describe('双存接线（commitBatchToGraphs → CommitLog）', () => {
         expect(entry.reversalBatches[1]!.operations).toEqual([{ type: 'delete_node', nodeId: 'a-2' }])
     })
 
-    test('图级逆元全量入 reversalBatch：add_graph ↔ delete_graph 互逆；parentIndex 首条 -1、第二条 0', () => {
+    test('图级逆元全量入 reversalBatch：add_graph ↔ delete_graph 互逆；parentIndex 首条 -1、第二条 0', async () => {
         const store = useGraphStore()
         const sub = makeGraph('graph-sub', [], [], {
             kind: 'subgraph',
@@ -213,13 +213,13 @@ describe('双存接线（commitBatchToGraphs → CommitLog）', () => {
         // 否则 add_graph 的 parentGraphId 悬空被树级不变量拒绝
         registerGraphs(store, makeGraph(ROOT))
 
-        store.commitBatchToGraphs([
+        await store.commitBatchToGraphs([
             {
                 kind: 'graphLevel',
                 operations: [{ type: 'add_graph', graph: sub }],
             },
         ])
-        store.commitBatchToGraphs([
+        await store.commitBatchToGraphs([
             {
                 kind: 'graphLevel',
                 operations: [{ type: 'delete_graph', graph: sub }],
@@ -243,13 +243,13 @@ describe('双存接线（commitBatchToGraphs → CommitLog）', () => {
         ])
     })
 
-    test('entry.timestamp 与 executedAt 同一值（批级唯一时间，undo/redo 回读用）', () => {
+    test('entry.timestamp 与 executedAt 同一值（批级唯一时间，undo/redo 回读用）', async () => {
         const store = useGraphStore()
         const graph = makeGraph(ROOT, [knowledgeNode('node-a', '节点A', 0, 0)])
         registerGraphs(store, graph)
         const EXEC = '2026-03-03T03:03:03.000Z'
 
-        store.commitBatchToGraphs(
+        await store.commitBatchToGraphs(
             [
                 {
                     kind: 'inGraph',
@@ -268,12 +268,12 @@ describe('双存接线（commitBatchToGraphs → CommitLog）', () => {
         expect(store.operationLog.entries[0]!.timestamp).toBe(EXEC)
     })
 
-    test('recordLog: false 提交 → 不追加 entry、cursor 不变（图修改仍生效）', () => {
+    test('recordLog: false 提交 → 不追加 entry、cursor 不变（图修改仍生效）', async () => {
         const store = useGraphStore()
         const graph = makeGraph(ROOT, [knowledgeNode('node-a', '节点A', 0, 0)])
         registerGraphs(store, graph)
 
-        store.commitBatchToGraphs(
+        await store.commitBatchToGraphs(
             [
                 {
                     kind: 'inGraph',
@@ -298,14 +298,14 @@ describe('双存接线（commitBatchToGraphs → CommitLog）', () => {
 })
 
 describe('undo 链', () => {
-    beforeEach(() => {
+    beforeEach(async () => {
         resetGraphStoreForTests()
-        medium.resetMediumForTests()
+        await medium.resetMediumForTests()
         vi.restoreAllMocks()
     })
 
-    afterAll(() => {
-        medium.resetMediumForTests()
+    afterAll(async () => {
+        await medium.resetMediumForTests()
         vi.restoreAllMocks()
     })
 
@@ -315,7 +315,7 @@ describe('undo 链', () => {
      * 修复前：第三级 undo 抛 DataCloneError（逆元 structuredClone 命中 reactive proxy
      * 烘焙的 position），链无法走完——"新增消失"无法验证。
      */
-    test('add_node → update_node(+summary) → delete_node 逐级 undo 精确恢复（节点/属性）', () => {
+    test('add_node → update_node(+summary) → delete_node 逐级 undo 精确恢复（节点/属性）', async () => {
         const store = useGraphStore()
         const graph = makeGraph(ROOT, [
             createNode({
@@ -329,7 +329,7 @@ describe('undo 链', () => {
 
         // 每条一次提交（单操作批）。update_node 的 node 用普通对象构造——
         // 不复用注册表中的图节点引用（避免后续断言被同一对象引用污染）
-        store.commitBatchToGraphs([
+        await store.commitBatchToGraphs([
             {
                 kind: 'inGraph',
                 graph,
@@ -341,7 +341,7 @@ describe('undo 链', () => {
                 ],
             },
         ])
-        store.commitBatchToGraphs([
+        await store.commitBatchToGraphs([
             {
                 kind: 'inGraph',
                 graph: store.graphRegistry.get(ROOT)!,
@@ -359,7 +359,7 @@ describe('undo 链', () => {
                 ],
             },
         ])
-        store.commitBatchToGraphs([
+        await store.commitBatchToGraphs([
             {
                 kind: 'inGraph',
                 graph: store.graphRegistry.get(ROOT)!,
@@ -371,7 +371,7 @@ describe('undo 链', () => {
         expect(store.operationLog.cursor).toBe(2)
 
         // ── undo 1（delete_node）：删除的节点带回 summary ──
-        expect(store.undo()).toBe(true)
+        expect(await store.undo()).toBe(true)
         let current = store.graphRegistry.get(ROOT)!
         expect((current.nodes.find((n) => n.id === 'node-b') as KnowledgeNodeData | undefined)?.summary).toBe(
             '补充摘要',
@@ -380,21 +380,21 @@ describe('undo 链', () => {
         expect(store.redoStack).toEqual([2])
 
         // ── undo 2（update_node）：更新回退旧值（summary 消失）──
-        expect(store.undo()).toBe(true)
+        expect(await store.undo()).toBe(true)
         current = store.graphRegistry.get(ROOT)!
         expect((current.nodes.find((n) => n.id === 'node-b') as KnowledgeNodeData | undefined)?.summary).toBeUndefined()
         expect(store.operationLog.cursor).toBe(0)
         expect(store.redoStack).toEqual([2, 1])
 
         // ── undo 3（add_node）：新增消失 —— 当前实现在此抛 DataCloneError（缺陷 #2）──
-        expect(store.undo()).toBe(true)
+        expect(await store.undo()).toBe(true)
         current = store.graphRegistry.get(ROOT)!
         expect(current.nodes.map((n) => n.id)).toEqual(['node-a'])
         expect(store.operationLog.cursor).toBe(-1)
         expect(store.redoStack).toEqual([2, 1, 0])
     })
 
-    test('undo 撤销 add_edge：边消失（边的逆元 delete_edge）', () => {
+    test('undo 撤销 add_edge：边消失（边的逆元 delete_edge）', async () => {
         const store = useGraphStore()
         const graph = makeGraph(ROOT, [
             knowledgeNode('node-a', '节点A', 0, 0),
@@ -402,7 +402,7 @@ describe('undo 链', () => {
         ])
         registerGraphs(store, graph)
 
-        store.commitBatchToGraphs([
+        await store.commitBatchToGraphs([
             {
                 kind: 'inGraph',
                 graph,
@@ -423,13 +423,13 @@ describe('undo 链', () => {
         ])
         expect(store.graphRegistry.get(ROOT)!.edges).toHaveLength(1)
 
-        expect(store.undo()).toBe(true)
+        expect(await store.undo()).toBe(true)
         expect(store.graphRegistry.get(ROOT)!.edges).toHaveLength(0)
         expect(store.operationLog.cursor).toBe(-1)
         expect(store.redoStack).toEqual([0])
     })
 
-    test('折叠链：collapse_dependency → expand_dependency 后 undo，折叠状态恢复（含 foldedNodeIds 成员）', () => {
+    test('折叠链：collapse_dependency → expand_dependency 后 undo，折叠状态恢复（含 foldedNodeIds 成员）', async () => {
         const store = useGraphStore()
         const graph = makeGraph(
             ROOT,
@@ -447,7 +447,7 @@ describe('undo 链', () => {
         )
         registerGraphs(store, graph)
 
-        store.commitBatchToGraphs([
+        await store.commitBatchToGraphs([
             {
                 kind: 'inGraph',
                 graph,
@@ -459,7 +459,7 @@ describe('undo 链', () => {
                 ],
             },
         ])
-        store.commitBatchToGraphs([
+        await store.commitBatchToGraphs([
             {
                 kind: 'inGraph',
                 graph: store.graphRegistry.get(ROOT)!,
@@ -476,22 +476,22 @@ describe('undo 链', () => {
         expect(store.graphRegistry.get(ROOT)!.cognitiveState.foldedDependencies).toEqual([])
 
         // undo expand → 折叠条目恢复（expand 的逆元 collapse 携带原折叠成员名单）
-        expect(store.undo()).toBe(true)
+        expect(await store.undo()).toBe(true)
         expect(store.graphRegistry.get(ROOT)!.cognitiveState.foldedDependencies).toEqual([
             { targetNodeId: 'node-t', foldedNodeIds: ['node-d'] },
         ])
 
         // 继续 undo collapse → 完全展开
-        expect(store.undo()).toBe(true)
+        expect(await store.undo()).toBe(true)
         expect(store.graphRegistry.get(ROOT)!.cognitiveState.foldedDependencies).toEqual([])
     })
 
-    test('undo 后执行新操作 → 旧 entry 保留（分支）+ redoStack 清空', () => {
+    test('undo 后执行新操作 → 旧 entry 保留（分支）+ redoStack 清空', async () => {
         const store = useGraphStore()
         const graph = makeGraph(ROOT, [knowledgeNode('node-a', '节点A', 0, 0)])
         registerGraphs(store, graph)
 
-        store.commitBatchToGraphs([
+        await store.commitBatchToGraphs([
             {
                 kind: 'inGraph',
                 graph,
@@ -503,7 +503,7 @@ describe('undo 链', () => {
                 ],
             },
         ])
-        store.commitBatchToGraphs([
+        await store.commitBatchToGraphs([
             {
                 kind: 'inGraph',
                 graph: store.graphRegistry.get(ROOT)!,
@@ -517,12 +517,12 @@ describe('undo 链', () => {
         ])
 
         // undo → cursor 回到 entry 0（B 的父索引），redoStack 记录 entry 1
-        expect(store.undo()).toBe(true)
+        expect(await store.undo()).toBe(true)
         expect(store.operationLog.cursor).toBe(0)
         expect(store.redoStack).toEqual([1])
 
         // 新操作 → 分支：新 entry 挂在 cursor 0 下，旧分支保留，redoStack 清空
-        store.commitBatchToGraphs([
+        await store.commitBatchToGraphs([
             {
                 kind: 'inGraph',
                 graph: store.graphRegistry.get(ROOT)!,
@@ -550,23 +550,23 @@ describe('undo 链', () => {
 })
 
 describe('redo 链', () => {
-    beforeEach(() => {
+    beforeEach(async () => {
         resetGraphStoreForTests()
-        medium.resetMediumForTests()
+        await medium.resetMediumForTests()
         vi.restoreAllMocks()
     })
 
-    afterAll(() => {
-        medium.resetMediumForTests()
+    afterAll(async () => {
+        await medium.resetMediumForTests()
         vi.restoreAllMocks()
     })
 
-    test('undo 后 redo 重走原路径（图数据恢复、cursor 前进到原 entry）', () => {
+    test('undo 后 redo 重走原路径（图数据恢复、cursor 前进到原 entry）', async () => {
         const store = useGraphStore()
         const graph = makeGraph(ROOT, [knowledgeNode('node-a', '节点A', 0, 0)])
         registerGraphs(store, graph)
 
-        store.commitBatchToGraphs([
+        await store.commitBatchToGraphs([
             {
                 kind: 'inGraph',
                 graph,
@@ -578,7 +578,7 @@ describe('redo 链', () => {
                 ],
             },
         ])
-        store.commitBatchToGraphs([
+        await store.commitBatchToGraphs([
             {
                 kind: 'inGraph',
                 graph: store.graphRegistry.get(ROOT)!,
@@ -591,27 +591,27 @@ describe('redo 链', () => {
             },
         ])
 
-        expect(store.undo()).toBe(true)
+        expect(await store.undo()).toBe(true)
         expect(store.graphRegistry.get(ROOT)!.nodes.map((n) => n.id)).toEqual(['node-a', 'node-b'])
 
-        expect(store.redo()).toBe(true)
+        expect(await store.redo()).toBe(true)
         expect(store.graphRegistry.get(ROOT)!.nodes.map((n) => n.id)).toEqual(['node-a', 'node-b', 'node-c'])
         expect(store.operationLog.cursor).toBe(1)
         expect(store.redoStack).toEqual([])
     })
 
-    test('redoStack 空时 redo() → false 且不写任何状态', () => {
+    test('redoStack 空时 redo() → false 且不写任何状态', async () => {
         const store = useGraphStore()
         const graph = makeGraph(ROOT, [knowledgeNode('node-a', '节点A', 0, 0)])
         registerGraphs(store, graph)
 
         // 从未 undo：redoStack 为空
-        expect(store.redo()).toBe(false)
+        expect(await store.redo()).toBe(false)
         expect(store.operationLog.cursor).toBe(-1)
         expect(store.operationLog.entries).toHaveLength(0)
         expect(store.redoStack).toEqual([])
 
-        store.commitBatchToGraphs([
+        await store.commitBatchToGraphs([
             {
                 kind: 'inGraph',
                 graph,
@@ -625,17 +625,17 @@ describe('redo 链', () => {
         ])
 
         // 提交后仍未 undo：redo 依旧 false
-        expect(store.redo()).toBe(false)
+        expect(await store.redo()).toBe(false)
         expect(store.operationLog.cursor).toBe(0)
         expect(store.redoStack).toEqual([])
     })
 
-    test('undo → 新操作 → redo 失效（redoStack 已清）', () => {
+    test('undo → 新操作 → redo 失效（redoStack 已清）', async () => {
         const store = useGraphStore()
         const graph = makeGraph(ROOT, [knowledgeNode('node-a', '节点A', 0, 0)])
         registerGraphs(store, graph)
 
-        store.commitBatchToGraphs([
+        await store.commitBatchToGraphs([
             {
                 kind: 'inGraph',
                 graph,
@@ -647,7 +647,7 @@ describe('redo 链', () => {
                 ],
             },
         ])
-        store.commitBatchToGraphs([
+        await store.commitBatchToGraphs([
             {
                 kind: 'inGraph',
                 graph: store.graphRegistry.get(ROOT)!,
@@ -660,11 +660,11 @@ describe('redo 链', () => {
             },
         ])
 
-        expect(store.undo()).toBe(true)
+        expect(await store.undo()).toBe(true)
         expect(store.redoStack).toEqual([1])
 
         // 新操作清空 redoStack → redo 失效
-        store.commitBatchToGraphs([
+        await store.commitBatchToGraphs([
             {
                 kind: 'inGraph',
                 graph: store.graphRegistry.get(ROOT)!,
@@ -677,24 +677,24 @@ describe('redo 链', () => {
             },
         ])
         expect(store.redoStack).toEqual([])
-        expect(store.redo()).toBe(false)
+        expect(await store.redo()).toBe(false)
         expect(store.operationLog.cursor).toBe(2) // 状态未被 redo 触碰
     })
 })
 
 describe('图级操作（add_graph / delete_graph）与视图一致性', () => {
-    beforeEach(() => {
+    beforeEach(async () => {
         resetGraphStoreForTests()
-        medium.resetMediumForTests()
+        await medium.resetMediumForTests()
         vi.restoreAllMocks()
     })
 
-    afterAll(() => {
-        medium.resetMediumForTests()
+    afterAll(async () => {
+        await medium.resetMediumForTests()
         vi.restoreAllMocks()
     })
 
-    test('含 add_graph 的批（add_graph + 子图内 add_node）：undo 注销子图（持久化跟随真删）/ redo 重新注册且节点完整', () => {
+    test('含 add_graph 的批（add_graph + 子图内 add_node）：undo 注销子图（持久化跟随真删）/ redo 重新注册且节点完整', async () => {
         const store = useGraphStore()
         const sub = makeGraph('graph-sub', [], [], {
             kind: 'subgraph',
@@ -705,7 +705,7 @@ describe('图级操作（add_graph / delete_graph）与视图一致性', () => {
         registerGraphs(store, makeGraph(ROOT))
 
         // 模拟 induce 子图批：add_graph 空壳（graphLevel 批）+ 子图内 add_node 填充（inGraph 批）
-        store.commitBatchToGraphs([
+        await store.commitBatchToGraphs([
             {
                 kind: 'graphLevel',
                 operations: [{ type: 'add_graph', graph: sub }],
@@ -742,20 +742,20 @@ describe('图级操作（add_graph / delete_graph）与视图一致性', () => {
 
         // undo：子图从 registry 注销，持久化同步删除（策略 A：注册表无 → 持久化真删，
         // 不再保留软删残留）
-        expect(store.undo()).toBe(true)
+        expect(await store.undo()).toBe(true)
         expect(lookupGraph(store.graphRegistry, 'graph-sub')).toBeUndefined()
-        const persistedSub = loadGraph('graph-sub' as GraphId)
+        const persistedSub = await loadGraph('graph-sub' as GraphId)
         expect(persistedSub.ok).toBe(false)
         expect(store.operationLog.cursor).toBe(-1)
 
         // redo：子图重新注册（add_graph 骨架 + add_node 重新填充），节点完整，持久化恢复
-        expect(store.redo()).toBe(true)
+        expect(await store.redo()).toBe(true)
         expect(lookupGraph(store.graphRegistry, 'graph-sub')!.nodes.map((n) => n.id)).toEqual(['sub-1'])
         expect(store.operationLog.cursor).toBe(0)
-        expect(loadGraph('graph-sub' as GraphId).ok).toBe(true)
+        expect((await loadGraph('graph-sub' as GraphId)).ok).toBe(true)
     })
 
-    test('含 delete_graph 的批：undo 逆元重建注册（持久化恢复）/ redo 再次注销（持久化真删）', () => {
+    test('含 delete_graph 的批：undo 逆元重建注册（持久化恢复）/ redo 再次注销（持久化真删）', async () => {
         const store = useGraphStore()
         // 引擎 06.1 语义：delete_graph 只能删空图（与 add_graph 只建空图对称），
         // 内容经图内批填充——此处用空子图验证注册/注销与持久化跟随（策略 A 真删）
@@ -768,7 +768,7 @@ describe('图级操作（add_graph / delete_graph）与视图一致性', () => {
         registerGraphs(store, makeGraph(ROOT))
 
         // 先注册 sub（add_graph 批注册 + 持久化）
-        store.commitBatchToGraphs([
+        await store.commitBatchToGraphs([
             {
                 kind: 'graphLevel',
                 operations: [{ type: 'add_graph', graph: sub }],
@@ -777,27 +777,27 @@ describe('图级操作（add_graph / delete_graph）与视图一致性', () => {
         expect(lookupGraph(store.graphRegistry, 'graph-sub')).toBeDefined()
 
         // delete_graph：registry 注销 + 持久化真删（策略 A，无软删残留）
-        store.commitBatchToGraphs([
+        await store.commitBatchToGraphs([
             {
                 kind: 'graphLevel',
                 operations: [{ type: 'delete_graph', graph: sub }],
             },
         ])
         expect(lookupGraph(store.graphRegistry, 'graph-sub')).toBeUndefined()
-        expect(loadGraph('graph-sub' as GraphId).ok).toBe(false)
+        expect((await loadGraph('graph-sub' as GraphId)).ok).toBe(false)
 
         // undo：add_graph 逆元重建注册（纯内存，不依赖持久化），持久化恢复
-        expect(store.undo()).toBe(true)
+        expect(await store.undo()).toBe(true)
         expect(lookupGraph(store.graphRegistry, 'graph-sub')).toBeDefined()
-        expect(loadGraph('graph-sub' as GraphId).ok).toBe(true)
+        expect((await loadGraph('graph-sub' as GraphId)).ok).toBe(true)
 
         // redo：再次注销 + 持久化真删
-        expect(store.redo()).toBe(true)
+        expect(await store.redo()).toBe(true)
         expect(lookupGraph(store.graphRegistry, 'graph-sub')).toBeUndefined()
-        expect(loadGraph('graph-sub' as GraphId).ok).toBe(false)
+        expect((await loadGraph('graph-sub' as GraphId)).ok).toBe(false)
     })
 
-    test('视图一致性：graphView 指向子图时 undo（撤销含 add_graph 的批）→ 上溯到父图 + graphPath 重算', () => {
+    test('视图一致性：graphView 指向子图时 undo（撤销含 add_graph 的批）→ 上溯到父图 + graphPath 重算', async () => {
         const store = useGraphStore()
         const root = makeGraph(ROOT)
         const sub = makeGraph('graph-sub', [], [], {
@@ -807,13 +807,13 @@ describe('图级操作（add_graph / delete_graph）与视图一致性', () => {
         })
 
         // root 先持久化并加载为视图（保证 undo 上溯时父图在 registry 中可达）
-        commitGraphs({ upserts: [root], deletes: [] })
-        store.loadGraphToView(ROOT)
+        await commitGraphs({ upserts: [root], deletes: [] })
+        await store.loadGraphToView(ROOT)
         // loadGraphToView 不注册——父根图显式入 registry，避免 add_graph 的 parentGraphId 悬空
         registerGraphs(store, root)
 
         // 提交 add_graph + 子图内 add_node 的批
-        store.commitBatchToGraphs([
+        await store.commitBatchToGraphs([
             {
                 kind: 'graphLevel',
                 operations: [{ type: 'add_graph', graph: sub }],
@@ -836,18 +836,18 @@ describe('图级操作（add_graph / delete_graph）与视图一致性', () => {
         ])
 
         // 用户导航进子图：graphView 指向子图，graphPath = [根, 子图]
-        store.loadGraphToView('graph-sub' as GraphId)
+        await store.loadGraphToView('graph-sub' as GraphId)
         expect(store.graphView!.id).toBe('graph-sub')
         expect(store.graphPath).toEqual([ROOT, 'graph-sub'])
 
         // undo 撤销含 add_graph 的批 → 子图被注销 → 视图上溯到父图根图
-        expect(store.undo()).toBe(true)
+        expect(await store.undo()).toBe(true)
         expect(lookupGraph(store.graphRegistry, 'graph-sub')).toBeUndefined()
         expect(store.graphView!.id).toBe(ROOT)
         expect(store.graphPath).toEqual([ROOT])
     })
 
-    test('graphView 为 null 时 undo 不崩溃', () => {
+    test('graphView 为 null 时 undo 不崩溃', async () => {
         const store = useGraphStore()
         const root = makeGraph(ROOT)
         const sub = makeGraph('graph-sub', [], [], {
@@ -856,11 +856,11 @@ describe('图级操作（add_graph / delete_graph）与视图一致性', () => {
             ownerNodeId: 'node-owner' as NodeId,
         })
 
-        commitGraphs({ upserts: [root], deletes: [] })
-        store.loadGraphToView(ROOT)
+        await commitGraphs({ upserts: [root], deletes: [] })
+        await store.loadGraphToView(ROOT)
         // loadGraphToView 不注册——父根图显式入 registry，避免 add_graph 的 parentGraphId 悬空
         registerGraphs(store, root)
-        store.commitBatchToGraphs([
+        await store.commitBatchToGraphs([
             {
                 kind: 'graphLevel',
                 operations: [{ type: 'add_graph', graph: sub }],
@@ -871,12 +871,12 @@ describe('图级操作（add_graph / delete_graph）与视图一致性', () => {
         store.graphViewId = null
 
         // undo 不崩溃且成功回溯（子图注销）；若内部抛异常则测试直接失败
-        const ok = store.undo()
+        const ok = await store.undo()
         expect(ok).toBe(true)
         expect(lookupGraph(store.graphRegistry, 'graph-sub')).toBeUndefined()
     })
 
-    test('delete 抽象节点可撤销：undo 完整恢复整棵子树（含子图注册与内容），redo 再次删除', () => {
+    test('delete 抽象节点可撤销：undo 完整恢复整棵子树（含子图注册与内容），redo 再次删除', async () => {
         const store = useGraphStore()
         const G0 = 'g0' as GraphId
         const G1 = 'g1' as GraphId
@@ -972,7 +972,7 @@ describe('图级操作（add_graph / delete_graph）与视图一致性', () => {
             registry: store.graphRegistry,
         })
         expect(result.issues.filter((i) => i.severity === 'error')).toHaveLength(0)
-        const { validation } = store.commitBatchToGraphs(result.batches)
+        const { validation } = await store.commitBatchToGraphs(result.batches)
         expect(validation.valid).toBe(true)
 
         // 删除后：G1/G2 注销，G0 仅剩 F（A-F 边随 delete_node 级联删除）
@@ -982,7 +982,7 @@ describe('图级操作（add_graph / delete_graph）与视图一致性', () => {
         expect(store.graphRegistry.get(G0)!.edges).toHaveLength(0)
 
         // undo：整棵子树完整恢复（子图注册 + 节点 + 边；图级逆元纯内存重建，不依赖持久化）
-        expect(store.undo()).toBe(true)
+        expect(await store.undo()).toBe(true)
         expect(lookupGraph(store.graphRegistry, G2)!.nodes.map((n) => n.id)).toEqual(['C'])
         const restoredG1 = lookupGraph(store.graphRegistry, G1)!
         expect(restoredG1.nodes.map((n) => n.id).sort()).toEqual(['B', 'D', 'E', 'comm'])
@@ -992,7 +992,7 @@ describe('图级操作（add_graph / delete_graph）与视图一致性', () => {
         expect(restoredG0.edges.map((e) => e.id)).toEqual(['e-AF'])
 
         // redo：再次整树删除（与正向一致）
-        expect(store.redo()).toBe(true)
+        expect(await store.redo()).toBe(true)
         expect(lookupGraph(store.graphRegistry, G1)).toBeUndefined()
         expect(lookupGraph(store.graphRegistry, G2)).toBeUndefined()
         expect(store.graphRegistry.get(G0)!.nodes.map((n) => n.id)).toEqual(['F'])
@@ -1000,34 +1000,34 @@ describe('图级操作（add_graph / delete_graph）与视图一致性', () => {
 })
 
 describe('边界', () => {
-    beforeEach(() => {
+    beforeEach(async () => {
         resetGraphStoreForTests()
-        medium.resetMediumForTests()
+        await medium.resetMediumForTests()
         vi.restoreAllMocks()
     })
 
-    afterAll(() => {
-        medium.resetMediumForTests()
+    afterAll(async () => {
+        await medium.resetMediumForTests()
         vi.restoreAllMocks()
     })
 
-    test('空日志（cursor = -1）undo() → false 不写状态；空 redoStack redo() → false 不写状态', () => {
+    test('空日志（cursor = -1）undo() → false 不写状态；空 redoStack redo() → false 不写状态', async () => {
         const store = useGraphStore()
 
-        expect(store.undo()).toBe(false)
-        expect(store.redo()).toBe(false)
+        expect(await store.undo()).toBe(false)
+        expect(await store.redo()).toBe(false)
         expect(store.operationLog.cursor).toBe(-1)
         expect(store.operationLog.entries).toHaveLength(0)
         expect(store.redoStack).toEqual([])
         expect(store.graphView).toBeNull()
     })
 
-    test('全部撤销后 cursor 回到 -1，再次 undo → false', () => {
+    test('全部撤销后 cursor 回到 -1，再次 undo → false', async () => {
         const store = useGraphStore()
         const graph = makeGraph(ROOT, [knowledgeNode('node-a', '节点A', 0, 0)])
         registerGraphs(store, graph)
 
-        store.commitBatchToGraphs([
+        await store.commitBatchToGraphs([
             {
                 kind: 'inGraph',
                 graph,
@@ -1039,10 +1039,10 @@ describe('边界', () => {
                 ],
             },
         ])
-        expect(store.undo()).toBe(true)
+        expect(await store.undo()).toBe(true)
         expect(store.operationLog.cursor).toBe(-1)
 
-        expect(store.undo()).toBe(false)
+        expect(await store.undo()).toBe(false)
         expect(store.operationLog.cursor).toBe(-1)
         expect(store.redoStack).toEqual([0])
     })
@@ -1071,18 +1071,18 @@ describe('边界', () => {
  *     #2 带 position 节点的多级 undo 链不崩溃、逐级精确恢复。
  */
 describe('缺陷修复回归（D1 级联撤销 / D2 多级 undo）', () => {
-    beforeEach(() => {
+    beforeEach(async () => {
         resetGraphStoreForTests()
-        medium.resetMediumForTests()
+        await medium.resetMediumForTests()
         vi.restoreAllMocks()
     })
 
-    afterAll(() => {
-        medium.resetMediumForTests()
+    afterAll(async () => {
+        await medium.resetMediumForTests()
         vi.restoreAllMocks()
     })
 
-    test('D1 回归：delete_node 级联边撤销恢复节点（含 summary）与关联边', () => {
+    test('D1 回归：delete_node 级联边撤销恢复节点（含 summary）与关联边', async () => {
         const store = useGraphStore()
         const graph = makeGraph(
             ROOT,
@@ -1109,7 +1109,7 @@ describe('缺陷修复回归（D1 级联撤销 / D2 多级 undo）', () => {
         )
         registerGraphs(store, graph)
 
-        store.commitBatchToGraphs([
+        await store.commitBatchToGraphs([
             {
                 kind: 'inGraph',
                 graph,
@@ -1123,7 +1123,7 @@ describe('缺陷修复回归（D1 级联撤销 / D2 多级 undo）', () => {
         expect(afterDelete.edges).toHaveLength(0)
 
         // 期望：undo 恢复节点（含 summary）与关联边（修复后 undo 返回 true）
-        expect(store.undo()).toBe(true)
+        expect(await store.undo()).toBe(true)
         const restored = store.graphRegistry.get(ROOT)!
         expect((restored.nodes.find((n) => n.id === 'node-a') as KnowledgeNodeData | undefined)?.summary).toBe(
             '原始摘要',

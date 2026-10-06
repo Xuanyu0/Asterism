@@ -24,7 +24,7 @@ import type {
 } from '@my-project/graph-engine'
 
 import { useGraphStore } from '@/graph/graph_store'
-import { lookupGraph } from '@/graph/graph_registry'
+import { lookupGraph } from '@/graph/utils/graph_registry'
 import { hasErrors } from '@/graph/utils/issue_guard'
 import { splitOperationsIntoBatches } from '@/graph/utils/operation_batches'
 
@@ -45,7 +45,7 @@ export interface GraphOperationAPI {
      * （写入 entry.source，缺省 undefined = 未知来源）。
      * @returns 校验结果（valid + issues 汇总）。
      */
-    commitToCurrentGraph(operations: AtomicOperation[], options?: { source?: string }): ValidationResult
+    commitToCurrentGraph(operations: AtomicOperation[], options?: { source?: string }): Promise<ValidationResult>
 
     /**
      * 对多个目标图提交预组装批次并返回校验结果。
@@ -60,7 +60,7 @@ export interface GraphOperationAPI {
      * @param options - [可选] source：操作来源的工具标识
      * @returns 校验结果（valid + issues 汇总）。
      */
-    commitBatches(batches: OperationBatch[], options?: { source?: string }): ValidationResult
+    commitBatches(batches: OperationBatch[], options?: { source?: string }): Promise<ValidationResult>
 
     /**
      * 上报 compose 层校验结果。
@@ -99,14 +99,14 @@ export interface GraphOperationAPI {
      *
      * @returns 是否存在可撤销的历史且撤销成功。
      */
-    undo(): boolean
+    undo(): Promise<boolean>
 
     /**
      * 重做最近一次撤销（日志驱动，薄封装透传 store.redo）。
      *
      * @returns 是否存在可重做的历史且重做成功。
      */
-    redo(): boolean
+    redo(): Promise<boolean>
 }
 
 let singleton: GraphOperationAPI | null = null
@@ -126,7 +126,10 @@ export function useGraphOperation(): GraphOperationAPI {
 }
 
 function createGraphOperation(): GraphOperationAPI {
-    function commitToCurrentGraph(operations: AtomicOperation[], options?: { source?: string }): ValidationResult {
+    async function commitToCurrentGraph(
+        operations: AtomicOperation[],
+        options?: { source?: string },
+    ): Promise<ValidationResult> {
         const graphStore = useGraphStore()
         const graphView = graphStore.graphView
         if (!graphView) {
@@ -136,13 +139,13 @@ function createGraphOperation(): GraphOperationAPI {
 
         const batches = splitOperationsIntoBatches(operations, graphView)
 
-        const result = graphStore.commitBatchToGraphs(batches, options)
+        const result = await graphStore.commitBatchToGraphs(batches, options)
 
         return result.validation
     }
 
-    function commitBatches(batches: OperationBatch[], options?: { source?: string }): ValidationResult {
-        return useGraphStore().commitBatchToGraphs(batches, options).validation
+    async function commitBatches(batches: OperationBatch[], options?: { source?: string }): Promise<ValidationResult> {
+        return (await useGraphStore().commitBatchToGraphs(batches, options)).validation
     }
 
     function reportComposeValidation(
@@ -177,11 +180,11 @@ function createGraphOperation(): GraphOperationAPI {
         useGraphStore().lastValidationResult = null
     }
 
-    function undo(): boolean {
+    async function undo(): Promise<boolean> {
         return useGraphStore().undo()
     }
 
-    function redo(): boolean {
+    async function redo(): Promise<boolean> {
         return useGraphStore().redo()
     }
 

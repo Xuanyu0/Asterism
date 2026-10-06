@@ -9,7 +9,7 @@
  */
 
 import { createGoldenTestGraphV2 } from '@/dev/test_case_factory'
-import * as medium from '@/persistence/medium/local_storage'
+import * as medium from '@/persistence/medium/indexed_db'
 import { previewAddEdge, previewAddNode, previewMoveNode } from './preview_engine'
 
 import type { EdgeData, GraphData, GraphId, KnowledgeNodeData, NodeData, NodeId } from '@my-project/graph-engine'
@@ -17,13 +17,13 @@ import type { EdgeData, GraphData, GraphId, KnowledgeNodeData, NodeData, NodeId 
 describe('previewAddEdge', () => {
     let golden: GraphData
 
-    beforeEach(() => {
-        medium.resetMediumForTests()
-        golden = createGoldenTestGraphV2()
+    beforeEach(async () => {
+        await medium.resetMediumForTests()
+        golden = await createGoldenTestGraphV2()
     })
 
     describe('金牌图（稀疏）', () => {
-        test('不碰撞对返回 valid 且两端 false，previewGraph 含新边', () => {
+        test('不碰撞对返回 valid 且两端 false，previewGraph 含新边', async () => {
             const result = previewAddEdge(golden, {
                 sourceId: 'node-g1' as NodeId,
                 targetId: 'node-g6' as NodeId,
@@ -40,7 +40,7 @@ describe('previewAddEdge', () => {
             ).toBe(true)
         })
 
-        test('previewGraph 中 source/target degree 比原图 +1，其他节点不变', () => {
+        test('previewGraph 中 source/target degree 比原图 +1，其他节点不变', async () => {
             const result = previewAddEdge(golden, {
                 sourceId: 'node-g1' as NodeId,
                 targetId: 'node-g6' as NodeId,
@@ -57,7 +57,7 @@ describe('previewAddEdge', () => {
             expect(g2?.degree).toBe(2) // 不变
         })
 
-        test('不修改入参 graph', () => {
+        test('不修改入参 graph', async () => {
             const edgesBefore = golden.edges.length
 
             const result = previewAddEdge(golden, {
@@ -72,7 +72,7 @@ describe('previewAddEdge', () => {
             expect(result.previewGraph).not.toBe(golden)
         })
 
-        test('kind / direction 透传到新边', () => {
+        test('kind / direction 透传到新边', async () => {
             const result = previewAddEdge(golden, {
                 sourceId: 'node-g2' as NodeId,
                 targetId: 'node-g6' as NodeId,
@@ -87,7 +87,7 @@ describe('previewAddEdge', () => {
             expect(edge?.direction).toBe('undirected')
         })
 
-        test('端点不存在时返回 valid: false 且碰撞布尔为 false', () => {
+        test('端点不存在时返回 valid: false 且碰撞布尔为 false', async () => {
             const result = previewAddEdge(golden, {
                 sourceId: 'node-g1' as NodeId,
                 targetId: 'node-missing' as NodeId,
@@ -105,7 +105,7 @@ describe('previewAddEdge', () => {
     describe('自定义密集图（碰撞）', () => {
         // 加边前各节点互不重叠（degree 0 时 minDist = 84）；加边后端点 degree+1，
         // 半径扩大为 unitDistance * sqrt(1 + degree)，与 90 距离的邻居重叠
-        test('两端都与各自邻居碰撞', () => {
+        test('两端都与各自邻居碰撞', async () => {
             const graph = buildGraph([node('s', 0, 0), node('t', 300, 0), node('x', 90, 0), node('y', 210, 0)])
 
             const result = previewAddEdge(graph, {
@@ -120,7 +120,7 @@ describe('previewAddEdge', () => {
             expect(result.targetCollides).toBe(true)
         })
 
-        test('仅 source 端碰撞', () => {
+        test('仅 source 端碰撞', async () => {
             const graph = buildGraph([node('s', 0, 0), node('t', 300, 0), node('x', 90, 0)])
 
             const result = previewAddEdge(graph, {
@@ -134,7 +134,7 @@ describe('previewAddEdge', () => {
             expect(result.targetCollides).toBe(false)
         })
 
-        test('仅 target 端碰撞', () => {
+        test('仅 target 端碰撞', async () => {
             const graph = buildGraph([node('s', 0, 0), node('t', 300, 0), node('y', 210, 0)])
 
             const result = previewAddEdge(graph, {
@@ -148,7 +148,7 @@ describe('previewAddEdge', () => {
             expect(result.targetCollides).toBe(true)
         })
 
-        test('source 与 target 互碰（回归：B2 误放行）', () => {
+        test('source 与 target 互碰（回归：B2 误放行）', async () => {
             // s(0,0) 与 t(100,0) 相距 100。加边后两者 degree 1、
             // 半径 = 42*sqrt(2) ≈ 59.4，半径和 ≈ 118.8 > 100 → 视觉重叠。
             // 修复前 hasCollisionAt 排除对端 → 误判无碰撞 → 点击执行。
@@ -171,12 +171,12 @@ describe('previewAddEdge', () => {
 describe('previewMoveNode', () => {
     let golden: GraphData
 
-    beforeEach(() => {
-        medium.resetMediumForTests()
-        golden = createGoldenTestGraphV2()
+    beforeEach(async () => {
+        await medium.resetMediumForTests()
+        golden = await createGoldenTestGraphV2()
     })
 
-    test('移动到空位：collides false，previewGraph 中目标节点位置已更新，其他节点不变', () => {
+    test('移动到空位：collides false，previewGraph 中目标节点位置已更新，其他节点不变', async () => {
         const result = previewMoveNode(golden, 'node-g1' as NodeId, {
             x: 1000,
             y: 400,
@@ -188,7 +188,7 @@ describe('previewMoveNode', () => {
         expect(result.previewGraph.nodes.find((node) => node.id === 'node-g3')?.position).toEqual({ x: 650, y: 200 })
     })
 
-    test('移动到 node-g2 所在位置 (350,200) → collides true', () => {
+    test('移动到 node-g2 所在位置 (350,200) → collides true', async () => {
         const result = previewMoveNode(golden, 'node-g1' as NodeId, {
             x: 350,
             y: 200,
@@ -199,7 +199,7 @@ describe('previewMoveNode', () => {
         expect(result.previewGraph.nodes.find((node) => node.id === 'node-g1')?.position).toEqual({ x: 350, y: 200 })
     })
 
-    test('不修改入参 graph', () => {
+    test('不修改入参 graph', async () => {
         const result = previewMoveNode(golden, 'node-g1' as NodeId, {
             x: 1000,
             y: 400,
@@ -213,12 +213,12 @@ describe('previewMoveNode', () => {
 describe('previewAddNode', () => {
     let golden: GraphData
 
-    beforeEach(() => {
-        medium.resetMediumForTests()
-        golden = createGoldenTestGraphV2()
+    beforeEach(async () => {
+        await medium.resetMediumForTests()
+        golden = await createGoldenTestGraphV2()
     })
 
-    test('金牌图空位 (1000,400)：valid true、不碰撞、节点数 +1、position 正确、kind 透传', () => {
+    test('金牌图空位 (1000,400)：valid true、不碰撞、节点数 +1、position 正确、kind 透传', async () => {
         const result = previewAddNode(golden, { x: 1000, y: 400 }, 'real')
 
         expect(result.valid).toBe(true)
@@ -232,7 +232,7 @@ describe('previewAddNode', () => {
         expect(added?.kind).toBe('real')
     })
 
-    test('与 node-g1 位置 (50,200) 重叠：collides true（previewGraph 仍含新节点）', () => {
+    test('与 node-g1 位置 (50,200) 重叠：collides true（previewGraph 仍含新节点）', async () => {
         const result = previewAddNode(golden, { x: 50, y: 200 }, 'real')
 
         expect(result.valid).toBe(true)
@@ -240,7 +240,7 @@ describe('previewAddNode', () => {
         expect(result.previewGraph.nodes.some((node) => node.id === result.nodeId)).toBe(true)
     })
 
-    test('不修改入参 graph', () => {
+    test('不修改入参 graph', async () => {
         const nodesBefore = golden.nodes.length
 
         const result = previewAddNode(golden, { x: 1000, y: 400 }, 'real')
@@ -249,7 +249,7 @@ describe('previewAddNode', () => {
         expect(result.previewGraph).not.toBe(golden)
     })
 
-    test('kind 透传：virtual 节点且 form 为空', () => {
+    test('kind 透传：virtual 节点且 form 为空', async () => {
         const result = previewAddNode(golden, { x: 1000, y: 400 }, 'virtual')
 
         expect(result.valid).toBe(true)

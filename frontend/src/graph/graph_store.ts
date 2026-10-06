@@ -28,7 +28,9 @@ import type {
 
 import { applyBatches } from '@my-project/graph-engine'
 
-import { createRegistry, lookupGraph } from '@/graph/graph_registry'
+import { createRegistry, lookupGraph } from '@/graph/utils/graph_registry'
+
+import { resetSerialQueueForTests, useSerialQueue } from '@/graph/serial_queue'
 
 import { commitGraphs, loadGraph, saveLastActiveRootId, type WriteFailureReason } from '@/persistence'
 
@@ -89,7 +91,7 @@ export interface GraphStoreAPI {
     redoStack: number[]
 
     // 唯一切换
-    loadGraphToView(graphId: GraphId): boolean
+    loadGraphToView(graphId: GraphId): Promise<boolean>
 
     // 功能行为
     commitBatchToGraphs(
@@ -99,9 +101,9 @@ export interface GraphStoreAPI {
             source?: string
             executedAt?: string
         },
-    ): { validation: ValidationResult }
-    undo(): boolean
-    redo(): boolean
+    ): Promise<{ validation: ValidationResult }>
+    undo(): Promise<boolean>
+    redo(): Promise<boolean>
 }
 
 let singleton: GraphStoreAPI | null = null
@@ -124,9 +126,15 @@ export function useGraphStore(): GraphStoreAPI {
  */
 export function resetGraphStoreForTests(): void {
     singleton = null
+    // 队列单例与 store 单例解耦，且状态收在其闭包内：一并丢弃以给下个用例一个全新队列。
+    // 注意：丢弃只影响后续 useSerialQueue 取到的实例；旧队列已启动的出队循环仍会走完其残留任务。
+    resetSerialQueueForTests()
 }
 
 function createGraphStore(): GraphStoreAPI {
+    // 本 store 四个入口共享的串行队列（模块级单例，与 store 自身同构）
+    const serialQueue = useSerialQueue()
+
     // 嵌套对象（GraphData / 数组 / Map）保持 raw——引擎 structuredClone 可安全克隆
     const store: GraphStoreAPI = shallowReactive({
         // ── 响应式状态：顶层属性替换触发更新（Graph.vue watch / 导航 computed 消费）──
@@ -159,10 +167,30 @@ function createGraphStore(): GraphStoreAPI {
         redo,
     })
 
+    // ── 四入口（in-flight 串行化）──
+    // 并发交错：四入口的「读 registry → 算新值 → 写回」被 await 切成两段，
+    //   后完成者用旧快照覆盖先完成者 → lost update
+    // 处置：四入口统一为「薄包装（入队） + *Direct（业务体）」——薄包装经 serialQueue.runExclusive 入队，
+    //   恢复异步化前同步临界区的「同任务内原子」语义；返回值语义与错误通道不变
+
     /**
      * 用户切换图谱的唯一入口：从持久化加载图谱并设为当前视图。
      *
      * @remarks
+     * 薄包装：只把任务排入串行队列，无业务逻辑；实现体见 {@link loadGraphToViewDirect}。
+     *
+     * @param graphId - 目标图谱 ID
+     * @returns 加载成功 true；图不存在或损坏 false。
+     */
+    function loadGraphToView(graphId: GraphId): Promise<boolean> {
+        return serialQueue.runExclusive(() => loadGraphToViewDirect(graphId))
+    }
+    /**
+     * loadGraphToView 的无队列实现体。
+     *
+     * @remarks
+     * 绕过串行保证：只可在「已持有串行权」的语境调用（即 loadGraphToView 的入队体内）；
+     * 模块内私有，不得 export。
      * 本函数不负责完整图校验。
      *
      * 错误出口：
@@ -173,8 +201,8 @@ function createGraphStore(): GraphStoreAPI {
      * @param graphId - 目标图谱 ID
      * @returns 加载成功 true；图不存在或损坏 false。
      */
-    function loadGraphToView(graphId: GraphId): boolean {
-        const loadedResult = loadGraph(graphId)
+    async function loadGraphToViewDirect(graphId: GraphId): Promise<boolean> {
+        const loadedResult = await loadGraph(graphId)
         if (!loadedResult.ok) {
             // missing（图不存在）为正常状态，静默；corrupted（图损坏）为系统异常，走开发者通道
             if (loadedResult.reason === 'corrupted') {
@@ -190,7 +218,7 @@ function createGraphStore(): GraphStoreAPI {
         // 同一图谱树内导航（子图↔根图）不清空。
         // previousRootId 必须在覆盖 graphPath 之前读取
         const previousRootId = store.graphPath[0]
-        const { path, terminal } = buildGraphPath(loadedResult.value)
+        const { path, terminal } = await buildGraphPath(loadedResult.value)
         store.graphPath = path
         if (path.length > 0 && previousRootId !== undefined && previousRootId !== path[0]) {
             store.operationLog = { entries: [], cursor: -1 }
@@ -215,6 +243,28 @@ function createGraphStore(): GraphStoreAPI {
      * 对多个目标图批量执行操作，是全部图写入的统一入口。
      *
      * @remarks
+     * 薄包装：只把任务排入串行队列，无业务逻辑；实现体见 {@link commitBatchToGraphsDirect}。
+     */
+    function commitBatchToGraphs(
+        operationBatch: OperationBatch[],
+        options?: {
+            recordLog?: boolean
+            source?: string
+            executedAt?: string
+        },
+    ): Promise<{ validation: ValidationResult }> {
+        return serialQueue.runExclusive(() => commitBatchToGraphsDirect(operationBatch, options))
+    }
+    /**
+     * commitBatchToGraphs 的无队列实现体：委托引擎批量执行并承担落盘、注册表替换与日志组装。
+     *
+     * @remarks
+     * 绕过串行保证：只可在「已持有串行权」的语境调用（即 commitBatchToGraphs 的入队体，
+     * 或 undo / redo 的入队体内）；模块内私有，不得 export。
+     * 仅供 applyLogEntry 调用——它已在 undo/redo 经 serialQueue.runExclusive 排入的队列任务内执行，
+     * 若在此再入队，则任务会排队等待自己出队而**自锁**。
+     * 外部调用一律走 commitBatchToGraphs（入队后进入本函数）。
+     *
      * 直接委托引擎 {@link applyBatches}：统一循环执行图内（applyBatch）与图级
      * （add_graph / delete_graph 兑现）操作，返回新注册表 + 聚合校验 + 逆元序列。
      *
@@ -242,14 +292,14 @@ function createGraphStore(): GraphStoreAPI {
      * @returns 校验结果（valid + issues 汇总）；落盘失败时 valid 为 false、issues 含
      *          STORAGE_WRITE_FAILED，真实错误另见 store.storageError。
      */
-    function commitBatchToGraphs(
+    async function commitBatchToGraphsDirect(
         operationBatch: OperationBatch[],
         options?: {
             recordLog?: boolean
             source?: string
             executedAt?: string
         },
-    ): { validation: ValidationResult } {
+    ): Promise<{ validation: ValidationResult }> {
         // 初始校验不成立：注册表本身已违规，禁止任何写入（含 undo/redo 的重放批）。
         // 归因明确指向既有坏数据，而不是"这次写入坏了"。
         const baseFailure = store.baseValidationResult
@@ -261,7 +311,6 @@ function createGraphStore(): GraphStoreAPI {
         // 时间源：缺省时内部生成当前时刻（前端即 Runtime，是合法的时间源）
         const executedAt = options?.executedAt ?? new Date().toISOString()
 
-        // P!委托引擎 applyBatches：统一循环执行图内（applyBatch）与图级（add_graph / delete_graph 兑现）操作
         const result = applyBatches(store.graphRegistry, operationBatch, {
             executedAt,
             recordLog: options?.recordLog !== false, // undo/redo 执行时不收集逆元（日志已有）
@@ -294,7 +343,7 @@ function createGraphStore(): GraphStoreAPI {
             else deletes.push(graphId)
         }
 
-        const writeResult = commitGraphs({ upserts, deletes })
+        const writeResult = await commitGraphs({ upserts, deletes })
         if (!writeResult.ok) {
             const storageError = createStorageError(writeResult.reason)
             store.storageError = storageError
@@ -331,22 +380,35 @@ function createGraphStore(): GraphStoreAPI {
      * 撤销最近一次操作。
      *
      * @remarks
+     * 薄包装：只把任务排入串行队列，无业务逻辑；实现体见 {@link undoDirect}。
+     *
+     * @returns 存在可撤销历史且撤销成功 true；无历史或逆元提交未成功 false。
+     */
+    function undo(): Promise<boolean> {
+        return serialQueue.runExclusive(() => undoDirect())
+    }
+    /**
+     * undo 的无队列实现体。
+     *
+     * @remarks
+     * 绕过串行保证：只可在「已持有串行权」的语境调用（即 undo 的入队体内）；
+     * 模块内私有，不得 export。
      * 对当前 cursor 指向的 entry 执行逆元序列（applyLogEntry 'undo'），成功后游标回退到
      * parentIndex 并把 entry 索引推入 redoStack；视图图被注销时切到最近可达图
      * （优先 applyLogEntry 附带提取的父图 hint，否则 root 兜底）。
      *
      * @returns 存在可撤销历史且撤销成功 true；无历史或逆元提交未成功 false。
      */
-    function undo(): boolean {
+    async function undoDirect(): Promise<boolean> {
         if (store.operationLog.cursor < 0) {
             return false
         }
 
         const entryIndex = store.operationLog.cursor
-        const result = applyLogEntry(entryIndex, 'undo')
+        const result = await applyLogEntry(entryIndex, 'undo')
         if (result.ok) {
             store.redoStack.push(entryIndex)
-            goToNearestAvailableGraph(result.orphanedParentHint)
+            await goToNearestAvailableGraph(result.orphanedParentHint)
             return true
         }
 
@@ -357,21 +419,34 @@ function createGraphStore(): GraphStoreAPI {
      * 重做最近一次撤销（日志驱动）。
      *
      * @remarks
+     * 薄包装：只把任务排入串行队列，无业务逻辑；实现体见 {@link redoDirect}。
+     *
+     * @returns 存在可重做历史且重做成功 true；无历史或提交未成功 false。
+     */
+    function redo(): Promise<boolean> {
+        return serialQueue.runExclusive(() => redoDirect())
+    }
+    /**
+     * redo 的无队列实现体。
+     *
+     * @remarks
+     * 绕过串行保证：只可在「已持有串行权」的语境调用（即 redo 的入队体内）；
+     * 模块内私有，不得 export。
      * 从 redoStack 弹出 entry 索引并正向执行（applyLogEntry 'redo'），成功后游标前进到该 entry；
      * 视图图被注销时切到最近可达图（applyLogEntry 附带 hint，redo 下通常为 undefined → root 兜底）。
      *
      * @returns 存在可重做历史且重做成功 true；无历史或提交未成功 false。
      */
-    function redo(): boolean {
+    async function redoDirect(): Promise<boolean> {
         const entryIndex = store.redoStack.pop()
 
         if (entryIndex === undefined) {
             return false
         }
 
-        const result = applyLogEntry(entryIndex, 'redo')
+        const result = await applyLogEntry(entryIndex, 'redo')
         if (result.ok) {
-            goToNearestAvailableGraph(result.orphanedParentHint)
+            await goToNearestAvailableGraph(result.orphanedParentHint)
             return true
         }
 
@@ -391,7 +466,7 @@ function createGraphStore(): GraphStoreAPI {
      * 2. cursor 目标：undo → entry.parentIndex；redo → entryIndex
      * 3. 失败报告方向字符串：'undo' / 'redo'
      *
-     * 其余逻辑共用：buildBatchesFromLogItems 组装 → commitBatchToGraphs（recordLog: false /
+     * 其余逻辑共用：buildBatchesFromLogItems 组装 → commitBatchToGraphsDirect（recordLog: false /
      * executedAt = entry.timestamp）→ 失败报告返回 false → 成功移 cursor。
      * 对称化执行路径：图级逆元与图内逆元同序列执行，不依赖持久化恢复
      * （delete_graph 已真删，逆元自包含重建）
@@ -405,10 +480,10 @@ function createGraphStore(): GraphStoreAPI {
      * @returns 执行结果：ok = 是否成功（entry 不存在或校验失败为 false，此时无附带信息）；
      *          ok 为 true 时 orphanedParentHint 可能附带被注销视图图的父图 id。
      */
-    function applyLogEntry(
+    async function applyLogEntry(
         entryIndex: number,
         direction: 'undo' | 'redo',
-    ): { ok: boolean; orphanedParentHint?: GraphId } {
+    ): Promise<{ ok: boolean; orphanedParentHint?: GraphId }> {
         const entry = store.operationLog.entries[entryIndex]
 
         if (!entry) {
@@ -421,7 +496,8 @@ function createGraphStore(): GraphStoreAPI {
         if (batch.length > 0) {
             // undo/redo 重放经完整 Phase 1 + Phase 3 校验：悬空边规则在 Phase 3 结果图校验，
             // 逆元批内 add_edge 依赖同批 add_node 重建端点不再误报
-            const result = commitBatchToGraphs(batch, {
+            // 走 Direct（不经队列）：undo/redo 已由 serialQueue.runExclusive 排入队列，在任务内再入队会自锁
+            const result = await commitBatchToGraphsDirect(batch, {
                 recordLog: false,
                 executedAt: entry.timestamp,
             })
@@ -466,7 +542,7 @@ function createGraphStore(): GraphStoreAPI {
      * @param orphanedParentHint - [可选] 被注销视图图的父图 id（undo 建图场景精确恢复；
      *                            无法提取时 undefined → root 兜底）
      */
-    function goToNearestAvailableGraph(orphanedParentHint?: GraphId): void {
+    async function goToNearestAvailableGraph(orphanedParentHint?: GraphId): Promise<void> {
         const currentViewId = store.graphViewId
         if (!currentViewId) return
         if (store.graphView) return
@@ -494,7 +570,7 @@ function createGraphStore(): GraphStoreAPI {
         }
 
         store.graphViewId = fallback.id
-        const { path, terminal } = buildGraphPath(fallback)
+        const { path, terminal } = await buildGraphPath(fallback)
         store.graphPath = path
 
         // 必要时更新最后活跃根图（undo/redo 不改变根图谱，防御性更新）
@@ -519,10 +595,10 @@ function createGraphStore(): GraphStoreAPI {
      * @param graph - 起始图
      * @returns path（根→叶的 ID 序列）与 terminal（链末端图）。
      */
-    function buildGraphPath(graph: GraphData): {
+    async function buildGraphPath(graph: GraphData): Promise<{
         path: GraphId[]
         terminal: GraphData
-    } {
+    }> {
         const path: GraphId[] = [graph.id]
         const visited = new Set<GraphId>([graph.id])
         let currentGraph: GraphData = graph
@@ -533,7 +609,7 @@ function createGraphStore(): GraphStoreAPI {
             if (visited.has(parentId)) break
             visited.add(parentId)
 
-            const parent = findParentGraph(store.graphRegistry, parentId)
+            const parent = await findParentGraph(store.graphRegistry, parentId)
             // 链不可解析：引擎校验负责报告；此处只停止回溯，terminal 停在断裂处
             if (!parent) break
 
@@ -560,11 +636,11 @@ function createGraphStore(): GraphStoreAPI {
  * @param parentId - 父图 ID
  * @returns 父图 GraphData；registry 与持久化均不可达时返回 undefined，调用方据此判定链断裂。
  */
-function findParentGraph(registry: GraphRegistry, parentId: GraphId): GraphData | undefined {
+async function findParentGraph(registry: GraphRegistry, parentId: GraphId): Promise<GraphData | undefined> {
     const inRegistry = lookupGraph(registry, parentId)
     if (inRegistry) return inRegistry
 
-    const result = loadGraph(parentId)
+    const result = await loadGraph(parentId)
     if (result.ok) {
         return result.value
     }

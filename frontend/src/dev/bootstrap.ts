@@ -20,27 +20,27 @@ import { useNavigation } from '@/graph/use-case/useNavigation'
 
 declare global {
     interface Window {
-        bootstrapDevTools: () => void
+        bootstrapDevTools: () => Promise<void>
     }
 }
 
-export function bootstrapDevTools(): void {
+export async function bootstrapDevTools(): Promise<void> {
     const graphStore = useGraphStore()
     const navigation = useNavigation()
 
     // createRootGraph 幂等——指定 ID，图已存在则跳过创建
-    const GOLDEN_ID = navigation.createRootGraph('金牌测试图', {
+    const GOLDEN_ID = await navigation.createRootGraph('金牌测试图', {
         id: 'graph-golden' as GraphId,
     })
     if (GOLDEN_ID === null) return
-    graphStore.loadGraphToView(GOLDEN_ID)
+    await graphStore.loadGraphToView(GOLDEN_ID)
 
     // 首次创建：空图 = 未曾构造过节点/边/子图
     if (graphStore.graphView!.nodes.length === 0) {
-        seedGoldenTree()
+        await seedGoldenTree()
 
         // 切回金图视图（种子构造过程中视图在子树间切换，bootstrap 完成后画布默认显示金图）
-        graphStore.loadGraphToView(GOLDEN_ID)
+        await graphStore.loadGraphToView(GOLDEN_ID)
     }
 }
 
@@ -52,13 +52,13 @@ export function bootstrapDevTools(): void {
  * 子图（`parentGraphId` 指向金图），故两条引用都闭合在同一棵树内。
  * 调用前提：金图已创建且当前视图为金图（bootstrapDevTools 保证）。
  */
-function seedGoldenTree(): void {
+async function seedGoldenTree(): Promise<void> {
     const graphStore = useGraphStore()
     const operations = useGraphOperation()
 
     // ═══════ 空子图骨架（graphLevel 批先建空图；add_graph 只构造空图，内容由后续图内批填充） ═══════
 
-    operations.commitToCurrentGraph([
+    await operations.commitToCurrentGraph([
         {
             type: 'add_graph',
             graph: {
@@ -106,7 +106,7 @@ function seedGoldenTree(): void {
     const gId = 'graph-golden' as GraphId
 
     // — 金图节点（6 个，一批；node-g7 为银图挂入金图的抽象节点。node-g5 引用银图 sv-node-1，单独后置） —
-    operations.commitToCurrentGraph([
+    await operations.commitToCurrentGraph([
         {
             type: 'add_node',
             node: {
@@ -185,8 +185,8 @@ function seedGoldenTree(): void {
 
     // — 银图跳转目标 sv-node-1 提前落盘：金图引用节点 node-g5 指向它 —
     // 先建被引用节点，引用节点后建，使每次提交的后置状态自洽（树级「引用不悬空」）
-    graphStore.loadGraphToView('graph-silver' as GraphId)
-    operations.commitToCurrentGraph([
+    await graphStore.loadGraphToView('graph-silver' as GraphId)
+    await operations.commitToCurrentGraph([
         {
             type: 'add_node',
             node: {
@@ -202,8 +202,8 @@ function seedGoldenTree(): void {
     ])
 
     // — 金图引用节点 node-g5（→ 银图 sv-node-1，现已落盘） —
-    graphStore.loadGraphToView(gId)
-    operations.commitToCurrentGraph([
+    await graphStore.loadGraphToView(gId)
+    await operations.commitToCurrentGraph([
         {
             type: 'add_node',
             node: {
@@ -221,7 +221,7 @@ function seedGoldenTree(): void {
     ])
 
     // — 金图边（4 条，单独 batch——节点必须已存在） —
-    operations.commitToCurrentGraph([
+    await operations.commitToCurrentGraph([
         {
             type: 'add_edge',
             edge: {
@@ -274,9 +274,9 @@ function seedGoldenTree(): void {
 
     // ═══════ 金牌子图内容 ═══════
 
-    graphStore.loadGraphToView('sub-golden' as GraphId)
+    await graphStore.loadGraphToView('sub-golden' as GraphId)
 
-    operations.commitToCurrentGraph([
+    await operations.commitToCurrentGraph([
         {
             type: 'add_node',
             node: {
@@ -303,7 +303,7 @@ function seedGoldenTree(): void {
         },
     ])
 
-    operations.commitToCurrentGraph([
+    await operations.commitToCurrentGraph([
         {
             type: 'add_edge',
             edge: {
@@ -320,12 +320,12 @@ function seedGoldenTree(): void {
 
     // ═══════ 银图内容（金图树的子图） ═══════
 
-    graphStore.loadGraphToView('graph-silver' as GraphId)
+    await graphStore.loadGraphToView('graph-silver' as GraphId)
 
     const sId = 'graph-silver' as GraphId
 
     // — 银图节点（4 个，一批；sv-node-1 已提前落盘以先于金图引用节点 node-g5） —
-    operations.commitToCurrentGraph([
+    await operations.commitToCurrentGraph([
         {
             type: 'add_node',
             node: {
@@ -380,7 +380,7 @@ function seedGoldenTree(): void {
     ])
 
     // — 银图边（3 条，单独 batch——节点必须已存在） —
-    operations.commitToCurrentGraph([
+    await operations.commitToCurrentGraph([
         {
             type: 'add_edge',
             edge: {
@@ -421,9 +421,9 @@ function seedGoldenTree(): void {
 
     // ═══════ 银牌子图内容 ═══════
 
-    graphStore.loadGraphToView('sub-silver' as GraphId)
+    await graphStore.loadGraphToView('sub-silver' as GraphId)
 
-    operations.commitToCurrentGraph([
+    await operations.commitToCurrentGraph([
         {
             type: 'add_node',
             node: {
@@ -450,7 +450,7 @@ function seedGoldenTree(): void {
         },
     ])
 
-    operations.commitToCurrentGraph([
+    await operations.commitToCurrentGraph([
         {
             type: 'add_edge',
             edge: {

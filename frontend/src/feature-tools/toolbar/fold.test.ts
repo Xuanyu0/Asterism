@@ -13,71 +13,71 @@
 import { useGraphStore, resetGraphStoreForTests } from '@/graph/graph_store'
 import { useLifecycle } from '@/graph/use-case/useLifecycle'
 import { commitGraphs } from '@/persistence'
-import * as medium from '@/persistence/medium/local_storage'
+import * as medium from '@/persistence/medium/indexed_db'
 import { createGoldenTestGraphV2 } from '@/dev/test_case_factory'
 import { useFoldTool } from './fold'
 
-beforeEach(() => {
+beforeEach(async () => {
     resetGraphStoreForTests()
-    medium.resetMediumForTests()
-    const golden = createGoldenTestGraphV2()
-    commitGraphs({ upserts: [golden], deletes: [] })
+    await medium.resetMediumForTests()
+    const golden = await createGoldenTestGraphV2()
+    await commitGraphs({ upserts: [golden], deletes: [] })
     // loadGraphToView 不再负责注册——先全量注册所有持久化图
-    useLifecycle().registerAllGraphs()
+    await useLifecycle().registerAllGraphs()
     const store = useGraphStore()
-    store.loadGraphToView(golden.id)
+    await store.loadGraphToView(golden.id)
 })
 
 describe('useFoldTool', () => {
     let handler: ReturnType<typeof useFoldTool>
 
-    beforeEach(() => {
+    beforeEach(async () => {
         handler = useFoldTool()
         handler.activate()
     })
 
-    test('激活后 isActive 为 true', () => {
+    test('激活后 isActive 为 true', async () => {
         expect(handler.isActive).toBe(true)
     })
 
-    test('onNodeClick 折叠节点', () => {
-        handler.onNodeClick!('node-g2')
+    test('onNodeClick 折叠节点', async () => {
+        await handler.onNodeClick!('node-g2')
 
         const store = useGraphStore()
         expect(store.graphView!.cognitiveState.foldedDependencies.length).toBeGreaterThan(0)
     })
 
-    test('再次点击同一节点展开', () => {
-        handler.onNodeClick!('node-g2')
+    test('再次点击同一节点展开', async () => {
+        await handler.onNodeClick!('node-g2')
 
         const store = useGraphStore()
         const foldCount = store.graphView!.cognitiveState.foldedDependencies.length
         expect(foldCount).toBeGreaterThan(0)
 
         // 再次点击同一个节点展开
-        handler.onNodeClick!('node-g2')
+        await handler.onNodeClick!('node-g2')
         expect(store.graphView!.cognitiveState.foldedDependencies.length).toBe(0)
     })
 
-    test('折叠非依赖节点不改变 foldedDependencies', () => {
+    test('折叠非依赖节点不改变 foldedDependencies', async () => {
         const store = useGraphStore()
         const before = store.graphView!.cognitiveState.foldedDependencies.length
-        handler.onNodeClick!('node-g6')
+        await handler.onNodeClick!('node-g6')
         const after = store.graphView!.cognitiveState.foldedDependencies.length
         expect(after).toBe(before)
     })
 
-    test('对无依赖节点折叠被 gate 拦住（不提交、有 notification）', () => {
+    test('对无依赖节点折叠被 gate 拦住（不提交、有 notification）', async () => {
         // node-g6 无有向实边前置依赖 → gateDependencyCollapse 命中 NO_DEPENDENCY_TO_COLLAPSE
         const store = useGraphStore()
         const before = store.graphView!.cognitiveState.foldedDependencies.length
-        handler.onNodeClick!('node-g6')
+        await handler.onNodeClick!('node-g6')
 
         expect(store.graphView!.cognitiveState.foldedDependencies.length).toBe(before)
         expect(handler.notification).not.toBeNull()
     })
 
-    test('deactivate 取消激活', () => {
+    test('deactivate 取消激活', async () => {
         handler.deactivate()
         expect(handler.isActive).toBe(false)
     })

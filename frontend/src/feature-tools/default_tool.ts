@@ -90,7 +90,7 @@ export function useDefaultTool(): ToolHandler {
      *     6. 本函数不检查 activeToolId——由 Graph.vue 的调用者完成。
      *     7. 本函数不调 mediator.deactivate()——由 Graph.vue 的调用者在调用前自行处理。
      */
-    function onNodeDoubleClick(nodeId: NodeId): void {
+    async function onNodeDoubleClick(nodeId: NodeId): Promise<void> {
         if (!graphStore.graphView) return
 
         const node = graphStore.graphView.nodes.find((n) => n.id === nodeId)
@@ -116,7 +116,7 @@ export function useDefaultTool(): ToolHandler {
 
         floatingWindow.close()
 
-        if (!graphStore.loadGraphToView(targetGraphId)) return
+        if (!(await graphStore.loadGraphToView(targetGraphId))) return
 
         if (focusNodeId) {
             canvasFocus.requestCanvasFocus(focusNodeId)
@@ -136,7 +136,7 @@ export function useDefaultTool(): ToolHandler {
      *     1. 校验通过后关闭浮空窗。
      *     2. 校验失败时浮空窗保留。
      */
-    function onConfirm(label: string, summary: string): void {
+    async function onConfirm(label: string, summary: string): Promise<void> {
         const data = floatingWindow.floatingData.value
         if (!data || !graphStore.graphView) {
             return
@@ -148,7 +148,7 @@ export function useDefaultTool(): ToolHandler {
             const { updatedAt: _updatedAt, ...edgeData } = data
             const edge: EdgeData = { ...edgeData, label }
 
-            const validation = operations.commitToCurrentGraph([{ type: 'update_edge', edge }], { source: id })
+            const validation = await operations.commitToCurrentGraph([{ type: 'update_edge', edge }], { source: id })
 
             if (validation.valid) {
                 floatingWindow.close()
@@ -162,7 +162,7 @@ export function useDefaultTool(): ToolHandler {
                 ;(node as KnowledgeNodeData).summary = summary
             }
 
-            const validation = operations.commitToCurrentGraph([{ type: 'update_node', node }], { source: id })
+            const validation = await operations.commitToCurrentGraph([{ type: 'update_node', node }], { source: id })
 
             if (validation.valid) {
                 floatingWindow.close()

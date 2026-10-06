@@ -16,105 +16,105 @@ import { useGraphStore, resetGraphStoreForTests } from '@/graph/graph_store'
 import { useGraphOperation } from '@/graph/use-case/useGraphOperation'
 import { useLifecycle } from '@/graph/use-case/useLifecycle'
 import { commitGraphs, loadGraph, listRootGraphIds } from '@/persistence'
-import * as medium from '@/persistence/medium/local_storage'
+import * as medium from '@/persistence/medium/indexed_db'
 import { createGoldenTestGraphV2, createSilverTestGraph } from '@/dev/test_case_factory'
 import { validateGraph } from '@my-project/graph-engine'
 import type { NodeId } from '@my-project/graph-engine'
 
 describe('数据合法性校验', () => {
-    beforeEach(() => {
+    beforeEach(async () => {
         resetGraphStoreForTests()
-        medium.resetMediumForTests()
+        await medium.resetMediumForTests()
     })
 
-    afterAll(() => {
-        medium.resetMediumForTests()
+    afterAll(async () => {
+        await medium.resetMediumForTests()
     })
 
-    test('金牌图通过全图所有全局规则校验', () => {
-        const golden = createGoldenTestGraphV2()
+    test('金牌图通过全图所有全局规则校验', async () => {
+        const golden = await createGoldenTestGraphV2()
         const result = validateGraph(golden)
         expect(result.valid).toBe(true)
     })
 
-    test('银牌图通过全图所有全局规则校验', () => {
-        const silver = createSilverTestGraph()
+    test('银牌图通过全图所有全局规则校验', async () => {
+        const silver = await createSilverTestGraph()
         const result = validateGraph(silver)
         expect(result.valid).toBe(true)
     })
 })
 
 describe('Store 加载', () => {
-    beforeEach(() => {
+    beforeEach(async () => {
         resetGraphStoreForTests()
-        medium.resetMediumForTests()
+        await medium.resetMediumForTests()
     })
 
-    afterAll(() => {
-        medium.resetMediumForTests()
+    afterAll(async () => {
+        await medium.resetMediumForTests()
     })
 
-    test('保存并加载金牌图后 graphView 不为 null', () => {
-        const golden = createGoldenTestGraphV2()
-        commitGraphs({ upserts: [golden], deletes: [] })
+    test('保存并加载金牌图后 graphView 不为 null', async () => {
+        const golden = await createGoldenTestGraphV2()
+        await commitGraphs({ upserts: [golden], deletes: [] })
         // loadGraphToView 不再负责注册——先全量注册所有持久化图
-        useLifecycle().registerAllGraphs()
+        await useLifecycle().registerAllGraphs()
         const store = useGraphStore()
-        const loaded = store.loadGraphToView(golden.id)
+        const loaded = await store.loadGraphToView(golden.id)
         expect(loaded).toBe(true)
         expect(store.graphView).not.toBeNull()
     })
 
-    test('金牌图节点数 === 6', () => {
-        const golden = createGoldenTestGraphV2()
-        commitGraphs({ upserts: [golden], deletes: [] })
+    test('金牌图节点数 === 6', async () => {
+        const golden = await createGoldenTestGraphV2()
+        await commitGraphs({ upserts: [golden], deletes: [] })
         // loadGraphToView 不再负责注册——先全量注册所有持久化图
-        useLifecycle().registerAllGraphs()
+        await useLifecycle().registerAllGraphs()
         const store = useGraphStore()
-        store.loadGraphToView(golden.id)
+        await store.loadGraphToView(golden.id)
         expect(store.graphView!.nodes.length).toBe(6)
     })
 
-    test('金牌图边数 === 4', () => {
-        const golden = createGoldenTestGraphV2()
-        commitGraphs({ upserts: [golden], deletes: [] })
+    test('金牌图边数 === 4', async () => {
+        const golden = await createGoldenTestGraphV2()
+        await commitGraphs({ upserts: [golden], deletes: [] })
         // loadGraphToView 不再负责注册——先全量注册所有持久化图
-        useLifecycle().registerAllGraphs()
+        await useLifecycle().registerAllGraphs()
         const store = useGraphStore()
-        store.loadGraphToView(golden.id)
+        await store.loadGraphToView(golden.id)
         expect(store.graphView!.edges.length).toBe(4)
     })
 
-    test('graphPath 长度 === 1', () => {
-        const golden = createGoldenTestGraphV2()
-        commitGraphs({ upserts: [golden], deletes: [] })
+    test('graphPath 长度 === 1', async () => {
+        const golden = await createGoldenTestGraphV2()
+        await commitGraphs({ upserts: [golden], deletes: [] })
         // loadGraphToView 不再负责注册——先全量注册所有持久化图
-        useLifecycle().registerAllGraphs()
+        await useLifecycle().registerAllGraphs()
         const store = useGraphStore()
-        store.loadGraphToView(golden.id)
+        await store.loadGraphToView(golden.id)
         expect(store.graphPath.length).toBe(1)
     })
 })
 
 describe('原子操作链路', () => {
-    beforeEach(() => {
+    beforeEach(async () => {
         resetGraphStoreForTests()
-        medium.resetMediumForTests()
+        await medium.resetMediumForTests()
     })
 
-    afterAll(() => {
-        medium.resetMediumForTests()
+    afterAll(async () => {
+        await medium.resetMediumForTests()
     })
 
-    test('add_node：节点数从 6 变为 7', () => {
-        const golden = createGoldenTestGraphV2()
-        commitGraphs({ upserts: [golden], deletes: [] })
+    test('add_node：节点数从 6 变为 7', async () => {
+        const golden = await createGoldenTestGraphV2()
+        await commitGraphs({ upserts: [golden], deletes: [] })
         // loadGraphToView 不再负责注册——先全量注册所有持久化图
-        useLifecycle().registerAllGraphs()
+        await useLifecycle().registerAllGraphs()
         const store = useGraphStore()
-        store.loadGraphToView(golden.id)
+        await store.loadGraphToView(golden.id)
 
-        const result = useGraphOperation().commitToCurrentGraph([
+        const result = await useGraphOperation().commitToCurrentGraph([
             {
                 type: 'add_node',
                 node: {
@@ -136,24 +136,24 @@ describe('原子操作链路', () => {
 })
 
 describe('fold/expand + undo', () => {
-    beforeEach(() => {
+    beforeEach(async () => {
         resetGraphStoreForTests()
-        medium.resetMediumForTests()
+        await medium.resetMediumForTests()
     })
 
-    afterAll(() => {
-        medium.resetMediumForTests()
+    afterAll(async () => {
+        await medium.resetMediumForTests()
     })
 
-    test('fold：折叠 node-g2 后 foldedDependencies 非空', () => {
-        const golden = createGoldenTestGraphV2()
-        commitGraphs({ upserts: [golden], deletes: [] })
+    test('fold：折叠 node-g2 后 foldedDependencies 非空', async () => {
+        const golden = await createGoldenTestGraphV2()
+        await commitGraphs({ upserts: [golden], deletes: [] })
         // loadGraphToView 不再负责注册——先全量注册所有持久化图
-        useLifecycle().registerAllGraphs()
+        await useLifecycle().registerAllGraphs()
         const store = useGraphStore()
-        store.loadGraphToView(golden.id)
+        await store.loadGraphToView(golden.id)
 
-        useGraphOperation().commitToCurrentGraph([
+        await useGraphOperation().commitToCurrentGraph([
             {
                 type: 'collapse_dependency',
                 targetNodeId: 'node-g2' as NodeId,
@@ -163,15 +163,15 @@ describe('fold/expand + undo', () => {
         expect(store.graphView!.cognitiveState.foldedDependencies.length).toBeGreaterThan(0)
     })
 
-    test('undo：撤销折叠后 foldedDependencies 为空', () => {
-        const golden = createGoldenTestGraphV2()
-        commitGraphs({ upserts: [golden], deletes: [] })
+    test('undo：撤销折叠后 foldedDependencies 为空', async () => {
+        const golden = await createGoldenTestGraphV2()
+        await commitGraphs({ upserts: [golden], deletes: [] })
         // loadGraphToView 不再负责注册——先全量注册所有持久化图
-        useLifecycle().registerAllGraphs()
+        await useLifecycle().registerAllGraphs()
         const store = useGraphStore()
-        store.loadGraphToView(golden.id)
+        await store.loadGraphToView(golden.id)
 
-        useGraphOperation().commitToCurrentGraph([
+        await useGraphOperation().commitToCurrentGraph([
             {
                 type: 'collapse_dependency',
                 targetNodeId: 'node-g2' as NodeId,
@@ -180,22 +180,22 @@ describe('fold/expand + undo', () => {
 
         expect(store.graphView!.cognitiveState.foldedDependencies.length).toBeGreaterThan(0)
 
-        const undone = store.undo()
+        const undone = await store.undo()
         expect(undone).toBe(true)
 
         const folded = store.graphView!.cognitiveState.foldedDependencies
         expect(folded.length).toBe(0)
     })
 
-    test('非法操作拒绝：delete 不存在的节点', () => {
-        const golden = createGoldenTestGraphV2()
-        commitGraphs({ upserts: [golden], deletes: [] })
+    test('非法操作拒绝：delete 不存在的节点', async () => {
+        const golden = await createGoldenTestGraphV2()
+        await commitGraphs({ upserts: [golden], deletes: [] })
         // loadGraphToView 不再负责注册——先全量注册所有持久化图
-        useLifecycle().registerAllGraphs()
+        await useLifecycle().registerAllGraphs()
         const store = useGraphStore()
-        store.loadGraphToView(golden.id)
+        await store.loadGraphToView(golden.id)
 
-        const result = useGraphOperation().commitToCurrentGraph([
+        const result = await useGraphOperation().commitToCurrentGraph([
             {
                 type: 'delete_node',
                 nodeId: 'non-existent-node' as NodeId,
@@ -208,38 +208,38 @@ describe('fold/expand + undo', () => {
 })
 
 describe('持久化', () => {
-    beforeEach(() => {
+    beforeEach(async () => {
         resetGraphStoreForTests()
-        medium.resetMediumForTests()
+        await medium.resetMediumForTests()
     })
 
-    afterAll(() => {
-        medium.resetMediumForTests()
+    afterAll(async () => {
+        await medium.resetMediumForTests()
     })
 
-    test('save → load 往返：节点数不变', () => {
-        const golden = createGoldenTestGraphV2()
-        commitGraphs({ upserts: [golden], deletes: [] })
+    test('save → load 往返：节点数不变', async () => {
+        const golden = await createGoldenTestGraphV2()
+        await commitGraphs({ upserts: [golden], deletes: [] })
 
-        const loaded = loadGraph(golden.id)
+        const loaded = await loadGraph(golden.id)
         expect(loaded.ok).toBe(true)
         if (loaded.ok) {
             expect(loaded.value.nodes.length).toBe(6)
         }
     })
 
-    test('delete → load 返回 missing', () => {
-        const golden = createGoldenTestGraphV2()
-        commitGraphs({ upserts: [golden], deletes: [] })
-        commitGraphs({ upserts: [], deletes: [golden.id] })
-        const loaded = loadGraph(golden.id)
+    test('delete → load 返回 missing', async () => {
+        const golden = await createGoldenTestGraphV2()
+        await commitGraphs({ upserts: [golden], deletes: [] })
+        await commitGraphs({ upserts: [], deletes: [golden.id] })
+        const loaded = await loadGraph(golden.id)
         expect(loaded).toEqual({ ok: false, reason: 'missing' })
     })
 
-    test('listRootGraphIds 包含金牌图 ID', () => {
-        const golden = createGoldenTestGraphV2()
-        commitGraphs({ upserts: [golden], deletes: [] })
-        const ids = listRootGraphIds()
+    test('listRootGraphIds 包含金牌图 ID', async () => {
+        const golden = await createGoldenTestGraphV2()
+        await commitGraphs({ upserts: [golden], deletes: [] })
+        const ids = await listRootGraphIds()
         expect(ids.ok).toBe(true)
         if (ids.ok) {
             expect(ids.value).toContain(golden.id)

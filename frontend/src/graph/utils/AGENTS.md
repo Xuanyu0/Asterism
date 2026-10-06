@@ -28,7 +28,7 @@
 
 ### 为什么有这条规则（真实案例）
 
-`collectGraphTreeIds` 曾在本目录，它把**导出场景的失败取舍**（「任一图读不到 → 整体失败，不静默跳过」）写成了自己的契约 —— 而那段论证的依据指向的却是 `persistence/coordination/export_graphs.ts` 的不变式。**通用工具替消费者背了策略。**
+`collectGraphTreeIds` 曾在本目录，它把**导出场景的失败取舍**（「任一图读不到 → 整体失败，不静默跳过」）写成了自己的契约 —— 而那段论证的依据指向的却是 `persistence/coordination/import_export_graphs.ts` 的不变式。**通用工具替消费者背了策略。**
 
 收敛后：只保留纯算法 `collectDescendantIds`（数据以参数传入），两个数据源适配各自回到消费者（导出用例的 `collectTreeIds`、`diverge` 调用侧）。
 

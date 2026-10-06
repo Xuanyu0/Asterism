@@ -1,6 +1,6 @@
 <script lang="ts" setup>
 /**
- * 导航面板：根图谱的列表管理（切换 / 重命名 / 级联删除）与图数据导出入口。浮层，不参与 Dock 尺寸计算。
+ * 导航面板：根图谱的列表管理（切换 / 重命名 / 级联删除）与图数据导入 / 导出入口。浮层，不参与 Dock 尺寸计算。
  *
  * @remarks
  * 规则：
@@ -12,12 +12,18 @@
  * 6. 本组件自管理 rootInfos / newRootTitle / editingId / editTitle / armedDeleteId 状态；校验失败**不就地提示** —— 错误消息统一由画布通知面板展示，组件只按 gate 结果拦截并保持编辑态。
  * 7. 导出选择弹窗为受控子组件：显隐（exportDialogVisible）与导出调用在本组件，
  *    弹窗只上报选中项与关闭。一次操作只导出一棵图谱树（规避浏览器连续多文件下载拦截）。
+ * 8. 导入弹窗同为受控子组件：显隐（importDialogVisible）与预检 / 导入调用在本组件，
+ *    弹窗只上报所选文件、确认与关闭。选文件后立即预检：覆盖警告成句后经 prop 下发
+ *    （无冲突不显示）；导入成功后仅刷新根图谱列表，不强制切图；
+ *    失败反馈经既有通道（storageError / lastValidationResult），不新开提示机制；
+ *    预检失败不在选文件时上报（`E-24`），校验信息只在确认导入那一刻显示。
  */
 
 import { ref, computed, onMounted, nextTick } from 'vue'
 
 import type { GraphId } from '@my-project/graph-engine'
 import type { RootGraphInfo } from '@/graph/use-case/useNavigation'
+import type { ImportFailureReason } from '@/graph/use-case/import_graphs'
 
 import { PlusIcon, TrashIcon, PencilIcon, ArrowDownTrayIcon, ArrowUpTrayIcon } from '@heroicons/vue/24/outline'
 import AsterismLogo from '@/assets/icon-asterism.svg?component'
@@ -25,18 +31,14 @@ import AsterismLogo from '@/assets/icon-asterism.svg?component'
 import { useGraphStore } from '@/graph/graph_store'
 import { useNavigation } from '@/graph/use-case/useNavigation'
 import { useGraphExport } from '@/graph/use-case/export_graphs'
+import { useGraphImport } from '@/graph/use-case/import_graphs'
 import { hasEmptyRootTitle } from '@/graph/use-case/semantic_gate'
 
 import GraphExportDialog from './GraphExportDialog.vue'
+import GraphImportDialog from './GraphImportDialog.vue'
 
-// ── 常量（新建与更名流程共用） ──
+// ── 共享（跨组复用的常量、组件契约与用例单例） ──
 const ROOT_TITLE_MAX_LENGTH = 40
-
-// 导出失败文案（按用例层 ExportResult 的失败成因区分），经既有存储错误通道展示
-const EXPORT_FAILURE_MESSAGES: Record<'unavailable' | 'unknown', string> = {
-    unavailable: '导出失败：浏览器存储不可用',
-    unknown: '导出失败：未知错误',
-}
 
 const props = defineProps<{
     currentRootId: GraphId | null
@@ -51,15 +53,14 @@ const emits = defineEmits<{
 
 const navigation = useNavigation()
 const graphExport = useGraphExport()
+const graphImport = useGraphImport()
 
-// ── 根图谱列表 ──
+// ── 根图谱列表（模板 <ul class="root-list">：列表项 + 行内重命名 + 删除） ──
 const rootInfos = ref<RootGraphInfo[]>([])
-function refreshRootInfos(): void {
-    rootInfos.value = navigation.listRootGraphInfos()
-}
-onMounted(() => {
-    refreshRootInfos()
-})
+const editingId = ref<GraphId | null>(null)
+const editTitle = ref('')
+const editInputEl = ref<HTMLInputElement | null>(null)
+const armedDeleteId = ref<GraphId | null>(null)
 
 function selectRootGraph(info: RootGraphInfo): void {
     if (info.id !== props.currentRootId) {
@@ -68,95 +69,29 @@ function selectRootGraph(info: RootGraphInfo): void {
     emits('close')
 }
 
-// ── 新建根图谱 ──
-const newRootTitle = ref('')
-const canCreate = computed(() => !hasEmptyRootTitle(newRootTitle.value))
-function createAndSwitch(): void {
-    const title = newRootTitle.value.trim()
-
-    const graphId = navigation.createRootGraph(title)
-    if (graphId === null) {
-        // 失败（空名 / 重名）：不切图，也不在本组件就地提示；
-        // 错误消息由用例层写入统一校验通道，由画布通知面板展示
-        return
-    }
-
-    newRootTitle.value = ''
-
-    emits('switchRootGraph', graphId)
-    refreshRootInfos()
-    emits('close')
-}
-
-// ── 删除根图谱（二次点击确认）──
-const armedDeleteId = ref<GraphId | null>(null)
-/**
- * 删除根图谱入口。第一次点击进入待确认态，第二次点击执行级联删除。
- *
- * @remarks
- * 1. 当前浏览中的根图不可删除。
- * 2. 确认后经导航用例层 deleteGraphTree 级联删除整棵图谱树。
- * 3. 与行内编辑互斥：任何删除点击先取消编辑态（编辑内容不提交）。
- */
-function requestDeleteRoot(info: RootGraphInfo): void {
-    if (info.id === props.currentRootId) return
-
-    // 互斥：点击删除时清空编辑态（行内编辑的失焦确认对操作按钮跳过，此处显式取消）
-    cancelRename()
-
-    if (armedDeleteId.value === info.id) {
-        navigation.deleteGraphTree(info.id)
-        armedDeleteId.value = null
-        refreshRootInfos()
-        return
-    }
-
-    armedDeleteId.value = info.id
-}
-
-// ── 重命名根图谱（行内编辑）──
-const editingId = ref<GraphId | null>(null)
-const editTitle = ref('')
-const editInputEl = ref<HTMLInputElement | null>(null)
-
-/**
- * 进入某行的行内编辑态：预填当前标题并在下一帧聚焦输入框。
- *
- * @remarks
- * 与删除 armed 态互斥：进入编辑清空 armedDeleteId（同一行同一时刻只处于一种操作状态）。
- *
- * @param info - 目标根图谱列表项
- */
-function startRename(info: RootGraphInfo): void {
-    editingId.value = info.id
-    editTitle.value = info.title
-    armedDeleteId.value = null
-    void nextTick(() => editInputEl.value?.focus())
-}
-
-function cancelRename(): void {
-    editingId.value = null
-    editTitle.value = ''
-}
-
 /**
  * 提交行内更名：空名 / 重名由用例层 gate 判定（EMPTY_TITLE / TITLE_DUPLICATE issue 写入
  * lastValidationResult 并随返回值透传，保持编辑态，不提交）；
  * 成功（validation.valid）退出编辑态并刷新列表。
  * 失败消息不在本组件就地展示 —— 由画布通知面板统一呈现。
  */
-function confirmRename(): void {
+async function confirmRename(): Promise<void> {
     const targetId = editingId.value
     if (targetId === null) return
 
     const title = editTitle.value.trim()
 
-    const validation = navigation.renameRootGraph(targetId, title)
+    const validation = await navigation.renameRootGraph(targetId, title)
     if (validation.valid) {
         cancelRename()
-        refreshRootInfos()
+        await refreshRootInfos()
     }
     // 失败（含 gate 的 EMPTY_TITLE / TITLE_DUPLICATE）：保持编辑态，消息由画布通知面板展示
+}
+
+function cancelRename(): void {
+    editingId.value = null
+    editTitle.value = ''
 }
 
 /**
@@ -175,14 +110,94 @@ function onRenameBlur(event: FocusEvent): void {
     confirmRename()
 }
 
-// ── 导出（导出选择弹窗 + 导出调用）──
-const exportDialogVisible = ref(false)
+/**
+ * 进入某行的行内编辑态：预填当前标题并在下一帧聚焦输入框。
+ *
+ * @remarks
+ * 与删除 armed 态互斥：进入编辑清空 armedDeleteId（同一行同一时刻只处于一种操作状态）。
+ *
+ * @param info - 目标根图谱列表项
+ */
+function startRename(info: RootGraphInfo): void {
+    editingId.value = info.id
+    editTitle.value = info.title
+    armedDeleteId.value = null
+    void nextTick(() => editInputEl.value?.focus())
+}
 
+/**
+ * 删除根图谱入口。第一次点击进入待确认态，第二次点击执行级联删除。
+ *
+ * @remarks
+ * 1. 当前浏览中的根图不可删除。
+ * 2. 确认后经导航用例层 deleteGraphTree 级联删除整棵图谱树。
+ * 3. 与行内编辑互斥：任何删除点击先取消编辑态（编辑内容不提交）。
+ */
+async function requestDeleteRoot(info: RootGraphInfo): Promise<void> {
+    if (info.id === props.currentRootId) return
+
+    // 互斥：点击删除时清空编辑态（行内编辑的失焦确认对操作按钮跳过，此处显式取消）
+    cancelRename()
+
+    if (armedDeleteId.value === info.id) {
+        await navigation.deleteGraphTree(info.id)
+        armedDeleteId.value = null
+        await refreshRootInfos()
+        return
+    }
+
+    armedDeleteId.value = info.id
+}
+
+async function refreshRootInfos(): Promise<void> {
+    rootInfos.value = await navigation.listRootGraphInfos()
+}
+onMounted(() => {
+    void refreshRootInfos()
+})
+
+// ── 新建根图谱（模板 <form class="create-row">） ──
+const newRootTitle = ref('')
+const canCreate = computed(() => !hasEmptyRootTitle(newRootTitle.value))
+async function createAndSwitch(): Promise<void> {
+    const title = newRootTitle.value.trim()
+
+    const graphId = await navigation.createRootGraph(title)
+    if (graphId === null) {
+        // 失败（空名 / 重名）：不切图，也不在本组件就地提示；
+        // 错误消息由用例层写入统一校验通道，由画布通知面板展示
+        return
+    }
+
+    newRootTitle.value = ''
+
+    emits('switchRootGraph', graphId)
+    await refreshRootInfos()
+    emits('close')
+}
+
+// ── 操作栏（模板 .data-io-row：导出 / 导入入口） ──
 /** 打开导出选择弹窗。打开前刷新列表，保证弹窗内的可导出单位与持久化一致。 */
-function openExportDialog(): void {
-    refreshRootInfos()
+async function openExportDialog(): Promise<void> {
+    await refreshRootInfos()
     exportDialogVisible.value = true
 }
+
+/** 打开导入弹窗：复位上次的覆盖警告，每次打开都是一次新的导入。 */
+function openImportDialog(): void {
+    importInspectionSequence += 1
+    importOverwriteWarning.value = null
+    importDialogVisible.value = true
+}
+
+// ── 图数据导出（模板 <GraphExportDialog>） ──
+// 导出失败文案（按用例层 ExportResult 的失败成因区分），经既有存储错误通道展示
+const EXPORT_FAILURE_MESSAGES: Record<'unavailable' | 'unknown', string> = {
+    unavailable: '导出失败：浏览器存储不可用',
+    unknown: '导出失败：未知错误',
+}
+
+const exportDialogVisible = ref(false)
 
 /**
  * 导出一棵图谱树（弹窗选中项的落地处理）。
@@ -195,17 +210,129 @@ function openExportDialog(): void {
  *
  * @param rootId - 选中的根图 ID，其整棵树（含全部子图）为一个导出文件。
  */
-function handleExportRootGraph(rootId: GraphId): void {
+async function handleExportRootGraph(rootId: GraphId): Promise<void> {
     if (!exportDialogVisible.value) return
 
     exportDialogVisible.value = false
 
-    const result = graphExport.exportGraphTree(rootId)
+    const result = await graphExport.exportGraphTree(rootId)
     if (result.ok) return
 
     useGraphStore().storageError = {
         reason: result.reason,
         message: EXPORT_FAILURE_MESSAGES[result.reason],
+    }
+}
+
+// ── 图数据导入（模板 <GraphImportDialog>） ──
+// 导入失败文案（仅文件层面的三种成因）
+// 其余两类成因已在用例层落通道（invalid-registry → lastValidationResult；storage-failed →
+// storageError），此处不重复写入，见 reportFileLevelImportFailure 的 @remarks。
+const IMPORT_FAILURE_MESSAGES: Record<'unreadable-file' | 'malformed-json' | 'invalid-envelope', string> = {
+    'unreadable-file': '导入失败：无法读取所选文件',
+    'malformed-json': '导入失败：文件内容不是合法的 JSON',
+    'invalid-envelope': '导入失败：文件不是本应用导出的图数据',
+}
+
+const importDialogVisible = ref(false)
+
+// 覆盖警告：预检发现覆盖冲突时成句（经弹窗 overwriteWarning prop 下发）；无冲突 / 预检失败为 null
+const importOverwriteWarning = ref<string | null>(null)
+
+// 预检时序号：新选文件 / 重新打开弹窗时递增；在途预检的过期结果一律丢弃
+let importInspectionSequence = 0
+
+/**
+ * 预检所选文件（弹窗上报 selectFile 后的落地处理）。
+ *
+ * @remarks
+ * 1. 预检只读、结果仅作提示：覆盖警告经 overwriteWarning 下发，null = 不显示任何警告。
+ * 2. 预检失败**不做任何上报**：此刻弹窗遮罩（z-index 1000）高于底部通知面板（998），
+ *    上报会落在灰底上、不显眼；校验信息只在**确认导入**那一刻显示，失败上报全部留给 handleImportFile。
+ * 3. 过期预检丢弃：期间又选了新文件或弹窗已关闭时，结果不落任何用户可见状态。
+ *
+ * @param file - 弹窗中刚选中的待导入文件
+ */
+async function handleImportSelectFile(file: File): Promise<void> {
+    if (!importDialogVisible.value) return
+
+    const sequence = ++importInspectionSequence
+    importOverwriteWarning.value = null
+
+    const inspection = await graphImport.inspectImportFile(file)
+    if (sequence !== importInspectionSequence || !importDialogVisible.value) return
+
+    if (!inspection.parsedResult) {
+        // 故意抛弃解析失败的原因
+        return
+    }
+
+    importOverwriteWarning.value = composeImportOverwriteWarning(inspection.conflictedTitles)
+}
+
+/**
+ * 导入一个信封文件（弹窗确认后的落地处理）。
+ *
+ * @remarks
+ * 1. 先关弹窗并复位覆盖警告，再触发导入：失败反馈落在底部通知面板（z-index 998），
+ *    不关弹窗会被遮罩盖住；预检提示随本次确认失效，下次打开重新预检。
+ * 2. 已关弹窗后的重复确认直接忽略——同一次确认在淡出期内连点可能再报一次，忽略它才保证
+ *    一次确认只落一次导入（导入是覆盖写，重复执行会再写一遍同一份数据）。
+ * 3. 失败反馈按成因分道，均用既有通道，不新开提示机制：文件层面三种经
+ *    reportFileLevelImportFailure 写 storageError，其余两类由用例层落通道（见该辅助）。
+ *    选文件时的预检失败不上报（`E-24`），故本确认路径是本组件**唯一**的失败上报点。
+ *
+ * @param file - 弹窗中确认的待导入文件
+ */
+async function handleImportFile(file: File): Promise<void> {
+    if (!importDialogVisible.value) return
+
+    importDialogVisible.value = false
+    importOverwriteWarning.value = null
+
+    const result = await graphImport.importGraphTree(file)
+    if (result.ok) {
+        await refreshRootInfos()
+        return
+    }
+
+    reportFileLevelImportFailure(result.reason)
+}
+
+/**
+ * 由冲突根图标题成句：无冲突 null；恰 1 棵给标题；多棵给首个 + 总数（不静默丢弃）。
+ */
+function composeImportOverwriteWarning(conflictedTitles: string[]): string | null {
+    const firstTitle = conflictedTitles[0]
+    if (firstTitle === undefined) return null
+
+    if (conflictedTitles.length === 1) {
+        return `此操作会覆盖当前已有图谱「${firstTitle}」`
+    }
+    return `此操作会覆盖当前已有图谱「${firstTitle}」等 ${conflictedTitles.length} 棵`
+}
+
+/**
+ * 上报文件层面的导入失败（写入既有存储错误通道）；非文件层面则不动。
+ *
+ * @remarks
+ * 只在确认路径（handleImportFile）调用：选文件时的预检失败一律不上报（`E-24`）。
+ * 仅处理 unreadable-file / malformed-json / invalid-envelope 三种：用例层不写它们，
+ * 不写就没有任何用户可见反馈；其成因不属介质写入失败，reason 取 'unknown'
+ * （Graph.vue 只消费 message）。
+ *
+ * invalid-registry / storage-failed 不在此处写：用例层持有真实细节（引擎校验结果 /
+ * WriteFailureReason），已分别写 lastValidationResult 与 storageError。若在此覆盖，
+ * 前者会因「存储错误优先」的展示规则盖掉真实的校验问题，后者会丢掉「空间不足」这类可行动信息。
+ *
+ * @param reason - 导入失败成因
+ */
+function reportFileLevelImportFailure(reason: ImportFailureReason): void {
+    if (reason === 'invalid-registry' || reason === 'storage-failed') return
+
+    useGraphStore().storageError = {
+        reason: 'unknown',
+        message: IMPORT_FAILURE_MESSAGES[reason],
     }
 }
 </script>
@@ -282,18 +409,23 @@ function handleExportRootGraph(rootId: GraphId): void {
 
         <div class="panel-divider"></div>
 
-        <div class="export-row">
+        <div class="data-io-row">
             <button
                 type="button"
-                class="btn-secondary export-btn"
+                class="btn-secondary data-io-btn"
                 v-bind:title="'导出图谱树为 JSON 文件'"
                 v-on:click="openExportDialog"
             >
-                <ArrowDownTrayIcon class="size-4" />
+                <ArrowUpTrayIcon class="size-4" />
                 <span>导出</span>
             </button>
-            <button type="button" class="btn-secondary export-btn" disabled v-bind:title="'导入 — 后续阶段'">
-                <ArrowUpTrayIcon class="size-4" />
+            <button
+                type="button"
+                class="btn-secondary data-io-btn"
+                v-bind:title="'从 JSON 文件导入图数据'"
+                v-on:click="openImportDialog"
+            >
+                <ArrowDownTrayIcon class="size-4" />
                 <span>导入</span>
             </button>
         </div>
@@ -303,6 +435,14 @@ function handleExportRootGraph(rootId: GraphId): void {
             v-bind:root-infos="rootInfos"
             v-on:select-root-graph="handleExportRootGraph"
             v-on:close="exportDialogVisible = false"
+        />
+
+        <GraphImportDialog
+            v-bind:visible="importDialogVisible"
+            v-bind:overwrite-warning="importOverwriteWarning"
+            v-on:select-file="handleImportSelectFile"
+            v-on:import-file="handleImportFile"
+            v-on:close="importDialogVisible = false"
         />
     </div>
 </template>
@@ -489,13 +629,13 @@ function handleExportRootGraph(rootId: GraphId): void {
     background: #e2e8f0;
 }
 
-.export-row {
+.data-io-row {
     display: flex;
     flex-direction: row;
     gap: 6px;
 }
 
-.export-btn {
+.data-io-btn {
     flex: 1 1 0;
     display: flex;
     flex-direction: row;
