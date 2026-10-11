@@ -40,15 +40,11 @@ const canvasFocus = useCanvasFocus()
 const mediator = useToolMediator()
 
 /**
- * 功能：
- *
- *     根据当前激活工具决定画布光标样式。
- *
- * 规则：
- *
- *     所有工具光标由 mediator.activeHandler 的 cursorClass 统一提供。
+ * 根据当前激活工具决定画布光标样式。
+ * @remarks
+ * 所有工具光标由 mediator.activeHandler 的 cursorClass 统一提供。
  */
-const containerClasses = computed(() => {
+const cursorClasses = computed(() => {
     const toolCursor = mediator.activeHandler.value?.cursorClass
     if (toolCursor) {
         return { [toolCursor]: true }
@@ -57,11 +53,7 @@ const containerClasses = computed(() => {
 })
 
 /**
- * 功能：
- *
- *     临时快捷键接线（010 §3.2，非契约）：Ctrl+Z 撤销 / Ctrl+Shift+Z 或 Ctrl+Y 重做，
- *     供手动冒烟验证。命中组合时 preventDefault 拦截浏览器原生回退；
- *     不做焦点判断（试玩阶段全页面拦截），正式 UI 由步骤 04 承接。
+ * 临时快捷键接线：Ctrl+Z 撤销 / Ctrl+Shift+Z 或 Ctrl+Y 重做，
  */
 async function handleUndoRedoKeydown(event: KeyboardEvent): Promise<void> {
     if (event.ctrlKey && event.key.toLowerCase() === 'z') {
@@ -81,12 +73,12 @@ async function handleUndoRedoKeydown(event: KeyboardEvent): Promise<void> {
 }
 
 /**
- * 功能：
- *     读取画布级操作的 error 校验问题。
- *
- * 规则：
- *     1. 只显示 severity === 'error' 的 issues。
- *     2. 画布操作（Cognition / Arrangement）的错误在此显示。
+ * 读取画布级操作的 error 校验问题。
+ * @remarks
+ * 1. 只显示 severity === 'error' 的 issues。
+ * 2. 画布操作（Cognition / Arrangement）的错误在此显示。
+ * @todo 
+ * 这里的错误消息需要被统一
  */
 const canvasErrorIssues = computed(() => {
     const validation = graphStore.lastValidationResult
@@ -97,31 +89,44 @@ const canvasErrorIssues = computed(() => {
 })
 
 /**
- * 功能：
- *     存储错误文案（持久化写入失败）。
- *
- * 规则：
- *     存储错误优先于业务校验错误：有存储错误时错误面板只显示它，不显示业务校验问题。
+ * 存储错误信息
+ * 存储错误优先于业务校验错误：有存储错误时错误面板只显示它，不显示业务校验问题。
+ * @todo
+ * 这里的错误信息的处理也要被统一
  */
 const storageErrorMessage = computed(() => graphStore.storageError?.message ?? null)
 
-/** 错误面板显隐：存储错误或业务校验错误任一存在即可见。 */
+/** 
+ * 错误面板显隐
+ * @todo
+ * 这里可以考虑统一其他类型面板的消息并改名
+ */
 const errorPanelVisible = computed(() => storageErrorMessage.value !== null || canvasErrorIssues.value.length > 0)
+
+/**
+ * 编辑窗保存成功提示
+ * @todo
+ * same
+ */
+const saveNoticeVisible = ref(false)
 
 const activeNotification = computed(() => mediator.activeHandler.value?.notification ?? null)
 
-// 错误通知面板根元素（组件 ref → $el 取根 DOM）
+// 错误通知面板根元素
 const errorPanelRef = ref<ComponentPublicInstance | null>(null)
 
 /**
- * 功能：
- *     错误通知面板的外部交互关闭：点击面板外任意处清空校验结果与存储错误。
- *
- * 规则：
- *     1. 点击目标在面板根元素内（含子孙）不清错——用户在面板内交互。
- *     2. 面板不可见时 $el 非 HTMLElement，点击任意处清错（置 null 无害）。
+ * 错误通知面板的外部交互关闭：点击面板外任意处清空校验结果与存储错误
+ * @remarks
+ * 1. 点击目标在面板根元素内（含子孙）不清除
+ * 2. 面板不可见时 $el 非 HTMLElement，点击任意处清错
+ * @todo
+ * Graph.vue 不应该定义函数，考虑迁移
  */
 function handleErrorPanelPointerdown(event: PointerEvent): void {
+    // 保存那次点击停在遮罩上，到不了这里；下一次点击收起
+    saveNoticeVisible.value = false
+
     const target = event.target
     const panelEl = errorPanelRef.value?.$el
     if (panelEl instanceof HTMLElement && target instanceof Node && panelEl.contains(target)) {
@@ -132,21 +137,21 @@ function handleErrorPanelPointerdown(event: PointerEvent): void {
 }
 
 onMounted(async () => {
-    // 临时快捷键接线（010 §3.2）：注册后随组件卸载移除
+    // 临时快捷键接线：注册后随组件卸载移除
     window.addEventListener('keydown', handleUndoRedoKeydown)
 
     // 错误通知外部交互关闭：点击面板外任意处清错，随组件卸载移除
     window.addEventListener('pointerdown', handleErrorPanelPointerdown)
 
-    // 时序编排：全量注册 → 启动全量校验（base case，失败则阻断写入）→ 恢复上次视图根图（无则兜底创建）→ 切换视图
+    // 时序编排：全量注册 → 启动全量校验（失败则阻断写入）→ 恢复上次视图根图（无则兜底创建）→ 切换视图
     await useLifecycle().registerAllGraphs()
     useLifecycle().validateRegistryOnStartup()
     const rootId = await useLifecycle().ensureWorkspaceRoot()
     await graphStore.loadGraphToView(rootId)
 
-    // default 已由 mediator 初始激活（createMediator 创建即 default），无需手动激活
+    // default 工具已由 mediator 初始激活（createMediator 创建即 default 工具），无需手动激活
 
-    // 注册认知工具 handler（3.0-1：deconstruct 作为原型）
+    // 注册认知工具 handler（deconstruct 作为原型进行测试）
     mediator.register('deconstruct', useDeconstructTool())
 
     renderer.mount({
@@ -163,10 +168,9 @@ onMounted(async () => {
             mediator.onRightClick()
         },
         onNodeDoubleClicked(nodeId: NodeId) {
-            // 步骤 A：工具激活检查 — 有非默认工具激活时不执行导航
+            // 先工具激活检查
             if (mediator.activeToolId.value !== 'default') return
-
-            // 步骤 B：清理 + 导航（委托 mediator 转发至 default handler）
+            // 再清理 + 导航
             mediator.deactivate()
             mediator.onNodeDoubleClick(nodeId)
         },
@@ -184,14 +188,9 @@ onMounted(async () => {
 })
 
 /**
- * 功能：
- *     监听当前 GraphData 的变化，并同步 Cytoscape 渲染元素。
- *
- * 规则：
- *     1. Graph.vue 只负责组合 Runtime。
- *     2. Renderer 内部完成 GraphData → CyElements 映射。
- *     3. 本监听不负责修改 GraphData。
- *     4. 本监听不负责决定图谱视角策略。
+ * 监听当前 GraphData 的变化，并同步 Cytoscape 渲染元素
+ * @remarks
+ * Renderer 内部完成 GraphData → CyElements 的用户可见的映射
  */
 watch(
     () => graphStore.graphView,
@@ -203,18 +202,18 @@ watch(
         renderer.syncFromGraphData(newGraph)
     },
 )
-
-// 删除目标高亮：通过 ToolHandler 接口的可选 highlightNode / highlightEdge 统一消费
+/**
+ * 删除目标高亮：通过 ToolHandler 接口的可选 highlightNode / highlightEdge 统一消费
+ * @todo
+ * 工具视觉效果需要统一定义与使用
+ */
 renderer.bindHighlight(() => mediator.activeHandler.value?.highlightNode ?? null, 'delete-target')
 renderer.bindHighlight(() => mediator.activeHandler.value?.highlightEdge ?? null, 'delete-target')
 
 /**
- * 功能：
- *     消费画布定位请求：useCanvasFocus.pendingCanvasFocusId → renderer.centerOnElement。
- *
- * 规则：
- *     1. 消费后立即清除请求，保证同一元素可重复触发定位。
- *     2. 本监听不修改 GraphData。
+ * 消费画布定位请求
+ * @remarks
+ * 消费后立即清除请求，保证可重复触发定位。
  */
 watch(
     () => canvasFocus.pendingCanvasFocusId.value,
@@ -261,7 +260,7 @@ onBeforeUnmount(() => {
                 2. h-full / w-full 继承父容器尺寸。
                 3. 本节点只给 Cytoscape 使用，不放业务逻辑。
         -->
-        <div ref="cyContainer" class="h-full w-full" v-bind:class="containerClasses" v-on:contextmenu.prevent></div>
+        <div ref="cyContainer" class="h-full w-full" v-bind:class="cursorClasses" v-on:contextmenu.prevent></div>
 
         <!--
             功能：
@@ -271,7 +270,7 @@ onBeforeUnmount(() => {
                 1. DraftNode / 已有节点后续都通过这个组件展示。
                 2. 不直接操作 Cytoscape。
         -->
-        <GraphNodeWindow />
+        <GraphNodeWindow v-on:saved="saveNoticeVisible = true" />
 
         <!--
             功能：
@@ -312,6 +311,10 @@ onBeforeUnmount(() => {
                     {{ issue.message }}
                 </p>
             </template>
+        </NotificationPanel>
+
+        <NotificationPanel v-bind:visible="saveNoticeVisible" accent="blue">
+            <span>已保存</span>
         </NotificationPanel>
 
         <!--

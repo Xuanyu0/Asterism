@@ -111,7 +111,8 @@ export interface ToolHandler {
     onNodeHover?(nodeId: NodeId): void
     onNodeHoverOut?(nodeId: NodeId): void
 
-    onConfirm?(label: string, summary: string): void | Promise<void>
+    /** 确认浮空窗。编辑窗实现返回是否写入成功；草稿实现可不返回。 */
+    onConfirm?(label: string, summary: string): void | boolean | Promise<void | boolean>
     onCancel?(): void
 
     readonly cursorClass: string | null

@@ -1,68 +1,106 @@
 <template>
-    <!-- 物理挂 body，逻辑仍组件树；popper 注入 left/top 实现锚定到目标 -->
+    <!-- 挂 body，逻辑仍组件树；popper 注入 left/top 实现锚定到目标 -->
     <Teleport to="body">
-        <!-- 浮空窗（新建草稿 / 节点边编辑共用）：数据源与差异全部折叠进 formModel。
-            拼接式布局：标题卡 + 功能面板 + 双圆钮在同一容器内组合。
-            floating-window 类承载产品色 CSS 变量（--product-color）供各处复用 -->
+        <!-- 浮空窗外围遮罩 -->
+        <!-- Teleport 更晚绘制所以盖住工具栏与画布。不用拦 Cytoscape mousedown -->
+        <div
+            v-if="editingWindowOpen"
+            class="fixed inset-0 z-999"
+            v-on:pointerdown="onScrimPointerDown"
+            v-on:contextmenu.prevent="cancel"
+        />
+
+        <!-- 浮空窗本体 -->
+        <!-- 拼接式布局：标题卡片 + 功能面板；草稿模式另有双圆钮 -->
         <div
             v-if="formModel"
             v-bind:ref="registerWindowRoot"
             class="floating-window fixed z-999 flex items-center gap-2"
+            v-on:pointerdown.stop
+            v-on:contextmenu.prevent="cancel"
         >
-            <!-- 锚点指示：圆角正三角尖端朝左指向被操作对象，以明确 gap 拼接（解决直接粘合时的缝隙问题）。
-                SVG polygon + stroke-linejoin round 实现圆角（border 三角形无法加圆角） -->
+            <!-- 锚点指示三角形 -->
+            <!-- 圆角正三角尖端朝左指向被操作对象，SVG polygon + stroke-linejoin round 实现圆角 -->
             <svg
-                viewBox="0 0 22 20"
-                class="h-4.5 w-5 fill-current stroke-current text-(--product-color)"
+                viewBox="-2 0 22 20"
+                class="h-4.5 w-5 fill-current stroke-current text-(--card-color)"
                 stroke-width="4"
             >
                 <polygon points="4,10 18,2 18,18" stroke-linejoin="round" />
             </svg>
 
-            <!-- 标题卡：橙底白字，对称圆角（rounded-2xl）与托盘一致 -->
-            <div class="flex items-center rounded-2xl bg-(--product-color) px-1 py-3 font-bold text-white shadow-md">
+            <!-- 浮空窗功能标题 -->
+            <!-- 橙底白字，圆角 -->
+            <div class="flex items-center rounded-2xl bg-(--card-color) px-1 py-3 font-bold text-white shadow-md">
                 <h3 class="text-base font-semibold tracking-widest text-white [writing-mode:vertical-rl]">
                     {{ formModel.title }}
                 </h3>
             </div>
 
-            <!-- 功能面板：标签 + 摘要表单。橙色托盘作为容器（padding 撑出露边 + 顶部标签区），
-                白色内容卡内嵌其上。托盘为文档流元素，flex items-center 自动对齐其中心 -->
-            <div class="rounded-2xl bg-(--product-color) p-1 pt-1 shadow-md">
-                <!-- 标签输入条：托盘顶部橙色区（白字 + 透明输入框） -->
-                <div class="flex items-center gap-1 px-2 pb-1">
-                    <label class="text-sm font-semibold text-white">标签：</label>
-                    <input
-                        class="min-w-0 flex-1 rounded-md px-2 py-0.5 text-center text-sm text-white outline-none"
-                        v-bind:value="formModel.label"
-                        v-on:input="formModel.onLabelInput"
-                    />
+            <!-- 辅助额外显示快捷键提示信息 -->
+            <div class="flex flex-col">
+                <!-- 功能面板 -->
+                <!-- 元素标签 + 元素摘要 -->
+                <!-- 白色内容卡内嵌其上。托盘为文档流元素，flex items-center 自动对齐其中心 -->
+                <div class="rounded-2xl bg-(--card-color) p-1 pt-1 shadow-md">
+                    <!-- 标签输入区域 -->
+                    <div class="flex items-center gap-1 px-2 pb-1">
+                        <label class="text-sm font-semibold text-white">标签：</label>
+                        <input
+                            ref="labelInputEl"
+                            class="flex-1 rounded-md px-2 py-0.5 text-center text-sm text-white outline-none"
+                            v-bind:value="formModel.label"
+                            v-on:input="formModel.onLabelInput"
+                        />
+                    </div>
+
+                    <!-- 白色内容区域 -->
+                    <div class="w-60 rounded-xl bg-white px-4 py-1 shadow-md">
+                        <template v-if="formModel.showSummary">
+                            <label class="mb-1 flex items-center justify-between text-sm font-semibold text-stone-800">
+                                <!-- 左边：标题文字 -->
+                                <span>摘要</span>
+                                <!-- 右边：换行提示 + 字数统计 -->
+                                <span class="flex items-center gap-2 font-normal text-[10px] text-stone-300">
+                                    <kbd >
+                                        <kbd class="rounded border border-stone-200 bg-stone-50 px-0.5 py-0.5 font-mono text-[10px] text-stone-500">Ctrl</kbd>
+                                        + 
+                                        <kbd class="rounded border border-stone-200 bg-stone-50 px-0.5 py-0.5 font-mono text-[10px] text-stone-500">Enter</kbd>
+                                    </kbd>
+                                    <span> 换行&nbsp; </span>
+                                    <span class="font-mono text-xs text-stone-400">
+                                        {{ formModel.summary.length }}/80
+                                    </span>
+                                </span>
+                            </label>
+                            <textarea
+                                rows="3"
+                                maxlength="80"
+                                class="[field-sizing:content] max-h-40 min-h-15 w-full resize-none border border-stone-200 px-1 py-1 text-sm text-slate-800 outline-none"
+                                v-bind:value="formModel.summary"
+                                v-on:input="formModel.onSummaryInput"
+                            />
+                        </template>
+                    </div>
                 </div>
 
-                <!-- 白色内容卡：内嵌托盘内，投影落于托盘橙面；仅承载摘要（无摘要时保持空卡） -->
-                <div class="w-60 rounded-xl bg-white px-4 py-1 shadow-md">
-                    <template v-if="formModel.showSummary">
-                        <label class="mb-1 flex items-center justify-between text-sm font-semibold text-stone-800">
-                            <!-- 左边：标题文字 -->
-                            <span>摘要</span>
-                            <!-- 右边：字数统计（去掉 absolute，加 font-normal 防止继承加粗） -->
-                            <span class="font-mono text-xs font-normal text-stone-400">
-                                {{ formModel.summary.length }}/80
-                            </span>
-                        </label>
-                        <textarea
-                            rows="3"
-                            maxlength="80"
-                            class="[field-sizing:content] max-h-40 min-h-15 w-full resize-none rounded-md border border-stone-200 px-2 py-1 text-sm text-slate-900 outline-none"
-                            v-bind:value="formModel.summary"
-                            v-on:input="formModel.onSummaryInput"
-                        />
-                    </template>
+                <!-- 撤销提示 -->
+                <div
+                    class="flex-col-reverse pt-1.5 text-[10px] leading-none text-stone-400"
+                >   
+                    <kbd> 
+                        <kbd class="rounded border border-stone-200 bg-stone-50 px-0.5 py-0.5 font-mono text-[10px] text-stone-500"> Esc</kbd>
+                        <span> 或 </span>
+                        <kbd class="rounded border border-stone-200 bg-stone-50 px-0.5 py-0.5 font-mono text-[10px] text-stone-500">right-click </kbd>
+                    </kbd>
+                    <span>放弃更改</span>
                 </div>
             </div>
 
-            <!-- 操作双钮：吸附面板右缘，毛玻璃垂直胶囊（对齐工具栏风格），仅图标着色 -->
+            <!-- 操作双钮：仅新建草稿。-->
+            <!-- 编辑窗改为点窗外 / Enter 保存，Esc / 右键取消。 -->
             <div
+                v-if="formModel.showActions"
                 class="flex flex-col items-center gap-1 rounded-full border border-stone-200 bg-stone-100/50 px-1 py-1.5 shadow-sm backdrop-blur-sm"
             >
                 <button
@@ -88,30 +126,10 @@
 
 <script setup lang="ts">
 /**
- * 功能：
- *
- *     节点/边浮空窗——新建草稿（DraftNode）与已有节点/边编辑共用同一模板。
- *
- * 总体结构：
- *
- *     1. 数据源：draftNode（新建草稿，add_node handler 持有）与 floatingData
- *        （编辑数据，floatingWindow 单例持有）互斥出现，同时为空则不渲染。
- *     2. formModel：computed 派生视图模型，把两分支的差异（标题 / 是否显示
- *        Summary / Cancel / ✕ / 处理函数）折叠成模板唯一消费对象。
- *     3. 锚定：watch(anchorTargetId + windowRootEl) → attachPopper，与渲染解耦。
- *
- * 规则：
- *
- *     1. 经 <Teleport to="body"> 物理挂载到 body；锚定位置由 renderer.attachPopper
- *        注入 left/top（草稿窗锚定预览节点，编辑窗锚定目标节点/边中点）。
- *     2. 根元素注册沿用 useFloatingWindow.registerContainer（外部点击关闭判定），
- *        与锚定共用同一根元素。
- *     3. 取消走 ✕、确认走 ✓：草稿模式 ✕=onCancel（清草稿 + 清理预览），
- *        编辑模式 ✕=floatingWindow.close()；外部点击仅对编辑模式生效
- *        （useFloatingWindow 的监听规则只认 floatingData）。
+ * 节点/边浮空窗——新建草稿（DraftNode）与已有节点/边编辑共用同一模板。
  */
 
-import { computed, watch, ref, onBeforeUnmount } from 'vue'
+import { computed, watch, ref, onBeforeUnmount, nextTick } from 'vue'
 
 import { XMarkIcon, CheckIcon } from '@heroicons/vue/24/outline'
 
@@ -122,17 +140,21 @@ import { useRenderer } from '@/cytoscape/useRenderer'
 import type { ComponentPublicInstance } from 'vue'
 import type { NodeData, EdgeData, KnowledgeNodeData } from '@my-project/graph-engine'
 
+const emit = defineEmits<{
+    saved: []
+}>()
+
 const mediator = useToolMediator()
 const floatingWindow = useFloatingWindow()
 const renderer = useRenderer()
 
 const draftNode = computed(() => mediator.activeHandler.value?.draftNode ?? null)
 
-// 数据源切换：经 default handler 门面转发单例状态（getter 在 computed 内访问以建立响应式依赖）
+// 数据源切换：经 default handler 门面转发单例状态
 const defaultHandler = mediator.defaultHandler
 const floatingData = computed(() => defaultHandler.floatingWindowData ?? null)
 
-// ── 编辑草稿（本地状态，Confirm 时才提交）──
+// --- 编辑草稿 ---
 
 const editingData = ref<NodeData | EdgeData | null>(null)
 
@@ -151,7 +173,7 @@ const isKnowledgeNode = computed(() => {
     return !!data && !isEdge.value && 'role' in data && data.role === 'knowledge'
 })
 
-// ── 统一视图模型 ──
+// --- 统一视图模型 ---
 
 /**
  * 浮空窗表单的完整描述：模板只消费本对象，两分支差异全部折叠进字段。
@@ -161,6 +183,7 @@ interface FloatingFormModel {
     label: string
     summary: string
     showSummary: boolean
+    showActions: boolean
     onLabelInput: (event: Event) => void
     onSummaryInput: (event: Event) => void
     onConfirm: () => void
@@ -175,10 +198,13 @@ const formModel = computed<FloatingFormModel | null>(() => {
             label: draft.label,
             summary: draft.summary,
             showSummary: true,
+            showActions: true,
             onLabelInput: handleDraftLabelInput,
             onSummaryInput: handleDraftSummaryInput,
-            onConfirm: handleConfirmDraftNode,
-            onClose: handleCancelDraftNode,
+            onConfirm: () => {
+                void confirm()
+            },
+            onClose: cancel,
         }
     }
 
@@ -189,17 +215,23 @@ const formModel = computed<FloatingFormModel | null>(() => {
             label: editingData.value?.label ?? data.label ?? '',
             summary: isKnowledgeNode.value ? (((editingData.value ?? data) as KnowledgeNodeData).summary ?? '') : '',
             showSummary: isKnowledgeNode.value,
+            showActions: false,
             onLabelInput: handleFloatingLabelInput,
             onSummaryInput: handleFloatingSummaryInput,
-            onConfirm: handleFloatingConfirm,
-            onClose: closeFloatingWindow,
+            onConfirm: () => {
+                void confirm()
+            },
+            onClose: cancel,
         }
     }
 
     return null
 })
 
-// ==================== 草稿模式（新建节点） ====================
+/** 编辑窗开着（非草稿）。遮罩只在这条分支出现。 */
+const editingWindowOpen = computed(() => formModel.value !== null && draftNode.value === null)
+
+// --- 草稿模式（新建节点）---
 
 function handleDraftLabelInput(event: Event): void {
     const target = event.target as HTMLInputElement
@@ -217,18 +249,18 @@ function handleDraftSummaryInput(event: Event): void {
     })
 }
 
-function handleConfirmDraftNode(): void {
+async function handleConfirmDraftNode(): Promise<void> {
     const active = mediator.activeHandler.value
     if (!active?.draftNode) return
 
-    active.onConfirm?.(active.draftNode.label, active.draftNode.summary)
+    await active.onConfirm?.(active.draftNode.label, active.draftNode.summary)
 }
 
 function handleCancelDraftNode(): void {
     mediator.activeHandler.value?.onCancel?.()
 }
 
-// ==================== 编辑模式（已有节点/边） ====================
+// --- 编辑模式（已有节点/边） ---
 
 function handleFloatingLabelInput(event: Event): void {
     const target = event.target as HTMLInputElement
@@ -258,9 +290,9 @@ function handleFloatingSummaryInput(event: Event): void {
     }
 }
 
-function handleFloatingConfirm(): void {
+async function handleFloatingConfirm(): Promise<void> {
     if (!editingData.value) {
-        // 无任何编辑时点确认：视为完成，关闭浮空窗（不产生无变更的操作记录）
+        // 无任何编辑则关闭浮空窗，不产生无变更的操作记录，也不提示已保存
         floatingWindow.close()
         return
     }
@@ -268,14 +300,153 @@ function handleFloatingConfirm(): void {
     const label = editingData.value.label ?? ''
     const summary = isKnowledgeNode.value ? ((editingData.value as KnowledgeNodeData).summary ?? '') : ''
 
-    mediator.activeHandler.value?.onConfirm?.(label, summary)
+    const saved = await mediator.activeHandler.value?.onConfirm?.(label, summary)
 
-    editingData.value = null
+    // 失败时保留 editingData，输入不弹回旧值。成功时 close 已置空 floatingData，watch 会清草稿。
+    if (saved) {
+        emit('saved')
+    }
 }
 
 function closeFloatingWindow(): void {
     floatingWindow.close()
 }
+
+// --- 确认 / 取消 ---
+
+/** 提交进行中时忽略重复确认与取消，避免一次手势写两次。 */
+let confirming = false
+
+async function confirm(): Promise<void> {
+    if (confirming || !formModel.value) return
+
+    confirming = true
+    try {
+        if (draftNode.value) {
+            await handleConfirmDraftNode()
+            return
+        }
+
+        await handleFloatingConfirm()
+    } finally {
+        confirming = false
+    }
+}
+
+function cancel(): void {
+    if (confirming) return
+
+    if (draftNode.value) {
+        handleCancelDraftNode()
+        return
+    }
+
+    closeFloatingWindow()
+}
+
+function onScrimPointerDown(event: PointerEvent): void {
+    // 右键走 contextmenu 取消，不能当成保存
+    if (event.button !== 0) return
+
+    // 停住冒泡：同一次点击否则会进错误面板的「点外面清校验」，把这次提交刚写上的失败结果清掉
+    event.preventDefault()
+    event.stopPropagation()
+    void confirm()
+}
+
+// --- 键盘 ---
+
+const labelInputEl = ref<HTMLInputElement | null>(null)
+
+/**
+ * 窗开着时的确认/取消键。捕获阶段拦截，避免导航卡片的文档级 Esc 再关侧栏。
+ */
+function onWindowKeydown(event: KeyboardEvent): void {
+    // 输入法选字中的 Enter 是选定候选，不是确认
+    if (event.isComposing) return
+
+    if (event.key === 'Escape') {
+        event.preventDefault()
+        event.stopPropagation()
+        cancel()
+        return
+    }
+
+    if (event.key !== 'Enter' || event.repeat) return
+
+    const target = event.target
+    if (target instanceof HTMLTextAreaElement && windowRootEl.value?.contains(target)) {
+        if (event.ctrlKey) {
+            event.preventDefault()
+            event.stopPropagation()
+            insertNewline(target)
+        } else {
+            event.preventDefault()
+            event.stopPropagation()
+            void confirm()
+        }
+        return
+    }
+
+    // 搜索框、改名框等窗外汇入不抢 Enter
+    if (isForeignField(target)) return
+
+    event.preventDefault()
+    event.stopPropagation()
+    void confirm()
+}
+
+function insertNewline(textarea: HTMLTextAreaElement): void {
+    const start = textarea.selectionStart
+    const end = textarea.selectionEnd
+    const next = textarea.value.slice(0, start) + '\n' + textarea.value.slice(end)
+    if (next.length > 80) return
+
+    if (draftNode.value) {
+        mediator.activeHandler.value?.updateDraftNode?.({ summary: next })
+    } else if (isKnowledgeNode.value && floatingData.value) {
+        if (!editingData.value) {
+            editingData.value = { ...floatingData.value }
+        }
+
+        editingData.value = {
+            ...(editingData.value as KnowledgeNodeData),
+            summary: next,
+        }
+    }
+
+    void nextTick(() => {
+        textarea.setSelectionRange(start + 1, start + 1)
+    })
+}
+
+function isForeignField(target: EventTarget | null): boolean {
+    if (
+        !(target instanceof HTMLInputElement) &&
+        !(target instanceof HTMLTextAreaElement) &&
+        !(target instanceof HTMLSelectElement)
+    ) {
+        return false
+    }
+
+    return !windowRootEl.value?.contains(target)
+}
+
+const windowOpen = computed(() => formModel.value !== null)
+
+// immediate：单例里的窗在组件重挂载时已经开着，不能等下一次开关才绑键
+watch(
+    windowOpen,
+    (open) => {
+        if (open) {
+            document.addEventListener('keydown', onWindowKeydown, true)
+            return
+        }
+
+        document.removeEventListener('keydown', onWindowKeydown, true)
+    },
+    { immediate: true },
+)
 
 // ── 浮空窗 锚定（popper） ──
 
@@ -308,6 +479,17 @@ const anchorTargetId = computed<string | null>(() => {
     return null
 })
 
+// 打开或切换锚定目标时聚焦标签框，Enter 立刻可用
+watch(
+    anchorTargetId,
+    (targetId) => {
+        if (!targetId) return
+
+        labelInputEl.value?.focus()
+    },
+    { flush: 'post', immediate: true },
+)
+
 // 目标 id 或根元素变化 → 重建锚定。flush: 'post' 保证根元素 ref 已就位（v-if 窗口渲染完成后）。
 // 同时依赖 windowRootEl：组件重挂载时浮空窗状态（模块级单例）存活而根元素 ref 重建，
 // 若只 watch 目标 id，immediate 触发时根元素未就位会漏建锚定。
@@ -327,17 +509,13 @@ watch(
 )
 
 onBeforeUnmount(() => {
+    document.removeEventListener('keydown', onWindowKeydown, true)
     popperHandle?.destroy()
     popperHandle = null
 })
 
 /**
- * 浮空窗根元素注册回调：兼作锚定根捕获与外部点击容器注册。
- *
- * @remarks
- * 组件挂载/卸载（含 v-if 切换）时经 ref 回调调用。草稿窗与编辑窗互斥，
- * 同一回调对二者均安全——floatingData 为 null 时外部点击监听提前返回，
- * 草稿窗注册为容器无副作用。
+ * 浮空窗根元素注册回调：捕获锚定根。
  *
  * @param el - ref 回调参数（本窗口根元素是原生 div，卸载时为 null）
  */
@@ -345,13 +523,12 @@ function registerWindowRoot(el: Element | ComponentPublicInstance | null): void 
     // Vue 的 ref 回调参数类型较宽；本窗口根元素是原生 div，卸载时为 null
     const htmlEl = el instanceof HTMLElement ? el : null
     windowRootEl.value = htmlEl
-    floatingWindow.registerContainer(htmlEl)
 }
 </script>
 
 <style scoped>
-/* 产品色占位（#FFB578）：托盘背景 / 标题卡背景 / 锚点圆点共用一处定义 */
+/* 托盘背景 / 标题卡背景 / 锚点圆点共用一处定义 */
 .floating-window {
-    --product-color: #ffb578;
+    --card-color: #ffb578;
 }
 </style>

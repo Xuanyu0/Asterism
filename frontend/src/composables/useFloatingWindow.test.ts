@@ -3,10 +3,10 @@
  *
  * 功能：
  *     浮空窗状态单例（useFloatingWindow）的单元测试。
- *     覆盖单例性、open/close 状态流转、clearValidationResult 联动、外部点击关闭规则。
+ *     覆盖单例性、open/close 状态流转、clearValidationResult 联动。
  *
  * 规则：
- *     1. 单例在文件级共享（模块级单例），各测试通过 close + registerContainer(null) 复位。
+ *     1. 单例在文件级共享（模块级单例），各测试通过 close 复位。
  *     2. graphStore 使用真实单例，clearValidationResult 经操作用例层 spy 断言。
  */
 
@@ -32,7 +32,6 @@ describe('useFloatingWindow', () => {
         resetGraphStoreForTests()
         floatingWindow = useFloatingWindow()
         floatingWindow.close()
-        floatingWindow.registerContainer(null)
     })
 
     afterEach(() => {
@@ -62,47 +61,5 @@ describe('useFloatingWindow', () => {
 
         expect(spy).toHaveBeenCalledTimes(1)
         expect(floatingWindow.floatingData.value).toBeNull()
-    })
-
-    test('容器内 pointerdown 不关闭浮空窗', () => {
-        floatingWindow.open(fixtureNode)
-
-        const container = document.createElement('div')
-        floatingWindow.registerContainer(container)
-
-        // jsdom 无 PointerEvent，用 MouseEvent 代替（监听器只读 event.target）
-        container.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true }))
-
-        expect(floatingWindow.floatingData.value).toEqual(fixtureNode)
-    })
-
-    test('容器外 pointerdown 关闭浮空窗', () => {
-        floatingWindow.open(fixtureNode)
-
-        const container = document.createElement('div')
-        floatingWindow.registerContainer(container)
-
-        window.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true }))
-
-        expect(floatingWindow.floatingData.value).toBeNull()
-    })
-
-    test('容器未注册时任意 pointerdown 关闭浮空窗', () => {
-        floatingWindow.open(fixtureNode)
-
-        floatingWindow.registerContainer(null)
-        window.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true }))
-
-        expect(floatingWindow.floatingData.value).toBeNull()
-    })
-
-    test('浮空窗未打开时 pointerdown 不触发 clearValidationResult', () => {
-        const operations = useGraphOperation()
-        const spy = vi.spyOn(operations, 'clearValidationResult')
-
-        // 未 open（floatingData 为 null），任意外部点击应被守卫拦截，不产生副作用
-        window.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true }))
-
-        expect(spy).not.toHaveBeenCalled()
     })
 })
