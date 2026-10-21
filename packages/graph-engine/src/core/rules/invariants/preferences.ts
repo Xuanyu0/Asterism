@@ -2,13 +2,9 @@
  * 图不变量偏好规则声明（体验类，7 条）。
  *
  * @remarks
- * 偏好规则违反后数据仍合法，仅体验 / 性能差异（标签 / 摘要过长、图规模过大、
- * 虚节点邻居过多），属可配置项：默认全开，经偏好开关表选择性关闭。
+ * 偏好规则违反后数据仍合法，仅体验 / 性能差异，属可配置项：默认全开，经偏好开关表选择性关闭。
  * 本文件顶部就近内联各规则使用的阈值常量，各规则直接读取，不经集中阈值模块间接引用。
- * 偏好开关表（PreferenceRulesTable / DEFAULT_PREFERENCE_RULES_TABLE）已提取至同目录
- * preference_rules_table.ts——无 UI 阶段手动启停偏好规则的入口；check_invariants.ts 以其为
- * 执行侧唯一开关数据源（硬性不变量恒跑，缺席配置面，见 structural.ts）。
- * 本文件只声明规则（check 函数 + PREFERENCE_RULES 列表），不实现执行循环——
+ * 本文件只声明规则（check 函数 + PREFERENCE_RULES 列表），不实现执行循环
  * 遍历执行统一由 check_invariants.ts 单一入口负责。
  */
 
@@ -23,7 +19,7 @@ import { indexNodesById } from '../../utils/graph_index'
 // 标签/摘要长度、节点规模限制各归其规则直接读取。
 
 /** 节点标签最大长度（NODE_LABEL_TOO_LONG 使用）。 */
-const NODE_LABEL_MAX_LENGTH = 20
+const NODE_LABEL_MAX_LENGTH = 50
 
 /** 边标签最大长度（EDGE_LABEL_TOO_LONG 使用）。 */
 const EDGE_LABEL_MAX_LENGTH = 20
@@ -37,7 +33,7 @@ const NODE_SOFT_LIMIT = 50
 /** 节点数警告限制（NODE_COUNT_WARNING_LIMIT_EXCEEDED 使用）。 */
 const NODE_WARNING_LIMIT = 100
 
-/** 节点数硬限制（NODE_COUNT_HARD_LIMIT_EXCEEDED 使用；Phase 1 预判已移除，本值仅存于 Phase 3 不变量）。 */
+/** 节点数硬限制（NODE_COUNT_HARD_LIMIT_EXCEEDED 使用）。 */
 const NODE_HARD_LIMIT = 150
 
 // ═══════════ 节点字段规则 ═══════════
