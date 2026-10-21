@@ -174,6 +174,7 @@ Asterism
     ≝ 以"当前学习状态"为核心对象、以图论图为载体可视化学习状态的系统
     s.t. GraphData 唯一事实源 ∧ Cytoscape 仅 Renderer ∧ ¬内部代码标识符别名的使用
     s.t. ¬watch(deep:true)  ← GraphData 变更走引用替换，浅层 watch 足够；deep 有未知非预期行为；替代：去掉 deep 或窄化到叶子属性
+    ← 未入图：*.test.ts、AGENTS.md、frontend/src/assets/、frontend/src/dev/、frontend/src/router/、frontend/src/App.vue、frontend/src/main.ts
 
     共享组合式函数
         ≝  收纳跨模块复用的 Vue 组合式逻辑、供各层横切共享的工具库  ← 设计意图见文末附
@@ -185,7 +186,10 @@ Asterism
             └── useAutoFade.ts           ≝ 依指针位置的通用自动淡化工厂
 
     浏览器本地存储（localStorage）【外部存储】  ← 外部设施，非目录层
-        ≝ 存取 GraphData 与视图状态的存储
+        ≝ 存取视图状态的存储
+
+    IndexedDB【外部存储】  ← 外部设施，非目录层
+        ≝ 存取 GraphData 的存储，并提供单事务原子批写
 
     组件与装配层
         ≝  承载视图单元与页面装配的装配层
@@ -228,8 +232,9 @@ Asterism
         ⊃  frontend/src/feature-tools/
             ├── types.ts         ≝ 工具系统类型契约接口
             ├── mediator.ts      ≝ 工具生命周期管理的中介者，并且是工具层的【协调者】
-            │                    = { register, activate, deactivate, onCanvasClick, onNodeClick, onEdgeClick, onRightClick }
+            │                    = { activeToolId, activeHandler, defaultHandler, register, activate, deactivate, onCanvasClick, onNodeClick, onEdgeClick, onNodeDoubleClick, onNodeHover, onNodeHoverOut, onRightClick }
             │                    s.t. 同一时刻一个活跃工具 ∧ (deactivate ⇒ 恢复 default 工具) ∧ ¬存在"无工具"状态
+            │                    s.t. handler 异步拒绝 ⇒ 经 reportToolHandlerRejection 上报  ← 不静默丢弃
             ├── default_tool.ts  ≝ 无其他工具激活时承接画布点击的默认工具  ← 交互流程：点节点/边 → 浮空窗 → 确认后写入
             ├── toolbar/         ≝ 常驻（操作）工具栏的按钮配置与各工具处理器
             ├── cognition/       ≝ 认知工具的处理器  ← 设计意图见文末附
@@ -238,28 +243,33 @@ Asterism
                                  s.t. ¬写持久化 GraphData
         s.t. ¬直接写 GraphData ∧ (写 GraphData ⇒ 经 commitToCurrentGraph ∨ commitBatches) ∧ ¬(存储 GraphData ∨ UI 模式切换)
     
-                                                                                                                          §组件与装配层  ← 数据源的临时入口，未来计划移除
-    ↓                                                                      ↓                                              ↓
-    operations / batches                                                   graph ID (switch request)                      `Graph.vue` shortcuts
-    ↓ single-graph `commitToCurrentGraph` / cross-graph `commitBatches`    ↓ `goToGraph` / `default_tool` double-click    ↓ `useGraphOperation.undo` / `redo`
+                                                                                                                          §组件与装配层                  §组件与装配层                               §组件与装配层  ← 数据源的临时入口，未来计划移除
+    ↓                                                                      ↓                                              ↓                             ↓                                          ↓
+    operations / batches                                                   graph ID (switch request)                      navigation mutations          graph data file envelope                   `Graph.vue` shortcuts
+    ↓ single-graph `commitToCurrentGraph` / cross-graph `commitBatches`    ↓ `goToGraph` / `default_tool` double-click    ↓ create / rename / delete    ↓ `importGraphTree` / `exportGraphTree`    ↓ `useGraphOperation.undo` / `redo`
 
     Runtime 状态与图业务层
-        ≝  持有 GraphData 状态、作为其唯一事实源与唯一写入口、编排引擎操作、封装业务用例、实现持久化的状态层
+        ≝  持有 GraphData 状态、作为其唯一事实源与用户图操作的唯一写入口、编排引擎操作、封装业务用例、经持久化层读写的状态层
         ⊂  frontend/src/graph/ + frontend/src/ui/
-            ├── graph_store.ts                 ≝ GraphData 的唯一事实源与所有修改的唯一合法入口，并且是前端修改图数据的【枢纽】
+            ├── graph_store.ts                 ≝ GraphData 的唯一事实源与用户图操作的唯一合法入口，并且是前端修改图数据的【枢纽】
             │                                  = { loadGraphToView, commitBatchToGraphs, undo, redo }
             │                                  s.t. (store 公开合法入口 ⟺ loadGraphToView ∨ commitBatchToGraphs ∨ undo ∨ redo)
             │                                  s.t. ¬(Draft ∈ store) ∧ ¬(Cytoscape ∈ store)
+            │                                  s.t. baseValidationResult ≠ null ⇒ 拒绝一切写入（含 undo / redo 重放批）
+            │                                  s.t. 持久化写失败 ⇒ (storageError ≠ null ∧ lastValidationResult 不承载存储失败)
+            ├── serial_queue.ts                ≝ store 四入口与信封导入共享的 in-flight 串行执行队列  ← 异步化后恢复四入口的同任务内原子语义
             ├── use-case/useGraphOperation.ts  ≝ 承接工具层写入、把操作批次提交给 store 的图操作用例  ← 本层设计意图见文末附
             ├── use-case/useNavigation.ts      ≝ 负责根图谱树的创建、重命名、删除与切图的导航用例，并且是图数据修改与持久化的【协调者】
             ├── use-case/useLifecycle.ts       ≝ 负责启动装配与上次视图恢复的生命周期用例
             ├── use-case/export_graphs.ts      ≝ 按根图树组装导出信封的导出用例
+            ├── use-case/import_graphs.ts      ≝ 预检与信封导入的导入用例  ← 例外：经持久化层整段原子写入后重注册，不走 store 四入口（也许需要进一步界定安放位置）
+            ├── use-case/semantic_gate.ts      ≝ 前端写路径的语义校验统一入口  ← 组装假想态 + 调引擎语义规则 + 命中 error 上报
             ├── utils/                         ≝ graph/ 域下无状态的辅助
             └── ui/operation_controller.ts     ≝ 认知与布局操作的编排控制器  ← 历史遗留，待迁 feature-tools/
         s.t. 内部单向依赖：业务 → 用例 → store
-        ← frontend/src/persistence/ 本图暂未收录（待补）
+        s.t. (store 四入口 ∨ 信封导入) ⇒ 经 serial_queue.ts 串行化
         
-                         §工具交互逻辑层 / ui 编排层
+                         §Runtime 状态与图业务层: ui/operation_controller.ts
     ↓                    ↓
     registry + batch     operation params
     ↓ `apply_batches`    ↓ `compose`
@@ -271,8 +281,9 @@ Asterism
             ├── compose/         ≝ 承载"有实际语义与用户价值的一次编排操作"的编排函数集
             │                    s.t. 只产出 operations / batches ∧ ¬执行 ∧ 返回值由原子操作构成
             ├── core/            ≝ 执行原子操作、维护事务边界与日志回放的核心函数集
-            │                    = {apply_batch、apply_batches、reversal、replay、derive、rules/、utils/}
-            │                    s.t. 时间戳 = 调用方经 executedAt 传入 ∧ (replay 外 ¬new Date()) ∧ 对象级 createdAt/updatedAt = 操作携带值 ?? executedAt
+            │                    = {apply_batch、apply_batches、create_graph_reversal、create_reversal_in_graph、derive、execute_graph_operation、execute_operation_in_graph、layout_parameters、replay、rules/、utils/}
+            │                    s.t. (时间戳 = 调用方经 executedAt 传入) ∧ (replay 外 ¬new Date()) ∧ (对象级 createdAt/updatedAt = 操作携带值 ?? executedAt)
+            │                    s.t. (硬性不变量 ⇒ 永远校验) ∧ (语义规则 ⇒ 调用方按需调用) ∧ (偏好规则 ⇒ 按偏好开关表)
             ├── infrastructure/  ≝ 纯查询与几何计算的算法集
             └── index.ts         ≝ 包的公开入口
         s.t. ¬副作用 ∧ ¬I/O ∧ ¬框架依赖 ∧ ¬持久化 ∧ ¬持有状态
@@ -285,8 +296,37 @@ Asterism
 
     §Runtime 状态与图业务层
 
-    ↓                       ↓                         ↓ `commitGraphs`
-    new `graphView`         `lastValidationResult`    §浏览器本地存储（localStorage）【外部存储】
+                                       §组件与装配层: GraphNavigationCard.vue
+    ↓                                  ↓
+    graph reads / upserts / deletes    nav card position
+    ↓ `loadGraph` / `commitGraphs`     ↓ `saveNavCardPosition` / `loadNavCardPosition`
+    ↓                                  ↓
+
+    持久化层
+        ≝  持有浏览器存储访问能力、按数据类别存取 GraphData 与视图状态、并为跨类别一致性提供原子提交与信封导入导出的持久化层
+        =   frontend/src/persistence/
+            ├── index.ts       ≝ 本层唯一公开入口（纯 re-export 桶）
+            ├── coordination/  ≝ 跨数据类别协调层
+            │                  ⊃ {commit_graphs.ts、import_export_graphs.ts}
+            ├── categories/    ≝ 单一数据类别层
+            │                  ⊃ {graph_data.ts、view_state.ts}
+            └── medium/        ≝ 存储介质：local_storage.ts 与 indexed_db.ts
+        s.t. 调用方读写持久化数据 ⇒ 经 index.ts
+        s.t. (跨类别写入 ∨ 信封导入导出 ∨ 图数据批写入 ⇒ 经 coordination/) ∧ (其余单类别读写 ⇒ 经 categories/)
+        s.t. 底层介质访问 ⇒ 仅 medium/
+        s.t. (localStorage 字面量 ⇒ 仅 medium/local_storage.ts) ∧ (IndexedDB 字面量 ⇒ 仅 medium/indexed_db.ts)
+        s.t. 图数据批写入 ⇒ 全成或全败
+        s.t. ¬(本层依赖组件与装配层 ∨ 工具交互逻辑层 ∨ Runtime 状态与图业务层)
+
+    ↓ graph data (`graph:<id>`)    ↓ view state (`view-state`)
+    §IndexedDB【外部存储】         §浏览器本地存储（localStorage）【外部存储】
+
+    §持久化层
+    ↓ loaded `GraphData` / graph ids / last active root id
+    §Runtime 状态与图业务层
+
+    ↓                       ↓
+    new `graphView`         `lastValidationResult`
     ↓ `watch(GraphView)`    ↓
 
     §组件与装配层
@@ -306,6 +346,8 @@ Asterism
 ```
 
 > 契约：本文件各层 `s.t.` 行与代码头「调用契约」。层间依赖**单向向下**：上层可 import 下层，反向禁止；`Runtime` 不得 import 上层，`cytoscape` 不得写 `graph_store`，`graph-engine` 不得 import `frontend`。
+
+**Architecture Graph Last Update At** `2026-10-21`
 
 ### 附：设计意图与约定
 
