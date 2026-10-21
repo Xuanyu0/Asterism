@@ -24,7 +24,12 @@
  *    原「已知缺陷暴露」describe 的两条测试现为回归保护，不再预期失败。
  */
 
-import { useGraphStore, resetGraphStoreForTests } from '@/graph/graph_store'
+import {
+    useGraphStore,
+    resetGraphStoreForTests,
+    getGraphViewIdForTests,
+    setGraphViewIdForTests,
+} from '@/graph/graph_store'
 import { lookupGraph, registerGraph } from '@/graph/utils/graph_registry'
 import { commitGraphs, loadGraph } from '@/persistence'
 import * as medium from '@/persistence/medium/indexed_db'
@@ -858,6 +863,7 @@ describe('图级操作（add_graph / delete_graph）与视图一致性', () => {
 
         await commitGraphs({ upserts: [root], deletes: [] })
         await store.loadGraphToView(ROOT)
+        expect(getGraphViewIdForTests()).toBe(ROOT)
         // loadGraphToView 不注册——父根图显式入 registry，避免 add_graph 的 parentGraphId 悬空
         registerGraphs(store, root)
         await store.commitBatchToGraphs([
@@ -867,8 +873,8 @@ describe('图级操作（add_graph / delete_graph）与视图一致性', () => {
             },
         ])
 
-        // 无公开卸载入口，直接置空 graphViewId 模拟视图清空
-        store.graphViewId = null
+        // 无公开卸载入口，经测试接缝置空 graphViewId 模拟视图清空
+        setGraphViewIdForTests(null)
 
         // undo 不崩溃且成功回溯（子图注销）；若内部抛异常则测试直接失败
         const ok = await store.undo()

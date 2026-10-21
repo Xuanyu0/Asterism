@@ -7,7 +7,7 @@
  * 唯一切换（loadGraphToView）∨ 唯一图操作（commitBatchToGraphs）∨ 唯一回溯（undo / redo）。
  * 生命周期管理（恢复 / 创建根图）与校验清理已下沉至用例层（useLifecycle / 操作用例层）。
  *
- * 响应式策略：graphViewId / graphPath / lastValidationResult / baseValidationResult / graphRegistry 为 shallowReactive
+ * 响应式策略：graphViewId（内部）/ graphPath / lastValidationResult / baseValidationResult / graphRegistry 为 shallowReactive
  * 顶层属性（引用替换触发更新）；graphView 为派生 accessor（按 graphViewId 从 graphRegistry 查询）；
  * operationLog / redoStack 为普通字段（raw 无代理），引擎 structuredClone 可直接克隆，
  * 无需 toRaw / markRaw 解包。
@@ -53,14 +53,11 @@ export interface StorageError {
  *
  * @remarks
  * 状态按职责分组：
- * - 视图态（响应式）：graphViewId / graphPath / lastValidationResult / baseValidationResult / storageError（graphView 为派生 accessor）
+ * - 视图态（响应式）：graphPath / lastValidationResult / baseValidationResult / storageError（graphView 为派生 accessor）
  * - 多图注册表（响应式，引用替换）：graphRegistry
  * - 撤销日志（普通字段）：operationLog / redoStack
  */
 export interface GraphStoreAPI {
-    // 视图态（响应式，引用替换触发更新）
-    graphViewId: GraphId | null
-
     // 只读，不可赋值
     readonly graphView: GraphData | null
     graphPath: GraphId[]
@@ -106,7 +103,10 @@ export interface GraphStoreAPI {
     redo(): Promise<boolean>
 }
 
-let singleton: GraphStoreAPI | null = null
+/** GraphStore 内部字段：只在 store 自身与测试接缝中使用。 */
+type InternalGraphStoreAPI = GraphStoreAPI & { graphViewId: GraphId | null }
+
+let singleton: InternalGraphStoreAPI | null = null
 
 /**
  * 获取 GraphStore 模块级单例（懒创建）。
@@ -131,12 +131,24 @@ export function resetGraphStoreForTests(): void {
     resetSerialQueueForTests()
 }
 
-function createGraphStore(): GraphStoreAPI {
+/** 仅测试：读取内部 graphViewId。 */
+export function getGraphViewIdForTests(): GraphId | null {
+    if (!singleton) throw new Error('GraphStore 尚未创建')
+    return singleton.graphViewId
+}
+
+/** 仅测试：设置内部 graphViewId（null = 无视图）。 */
+export function setGraphViewIdForTests(graphViewId: GraphId | null): void {
+    if (!singleton) throw new Error('GraphStore 尚未创建')
+    singleton.graphViewId = graphViewId
+}
+
+function createGraphStore(): InternalGraphStoreAPI {
     // 本 store 四个入口共享的串行队列（模块级单例，与 store 自身同构）
     const serialQueue = useSerialQueue()
 
     // 嵌套对象（GraphData / 数组 / Map）保持 raw——引擎 structuredClone 可安全克隆
-    const store: GraphStoreAPI = shallowReactive({
+    const store: InternalGraphStoreAPI = shallowReactive({
         // ── 响应式状态：顶层属性替换触发更新（Graph.vue watch / 导航 computed 消费）──
         graphViewId: null as GraphId | null,
         graphPath: [] as GraphId[],

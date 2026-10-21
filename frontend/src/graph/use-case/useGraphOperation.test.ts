@@ -12,7 +12,7 @@
  *        各测试通过重新写入并加载金牌图复位状态。
  */
 
-import { useGraphStore, resetGraphStoreForTests } from '@/graph/graph_store'
+import { useGraphStore, resetGraphStoreForTests, setGraphViewIdForTests } from '@/graph/graph_store'
 import { useLifecycle } from '@/graph/use-case/useLifecycle'
 import { commitGraphs } from '@/persistence'
 import * as medium from '@/persistence/medium/indexed_db'
@@ -120,8 +120,8 @@ describe('useGraphOperation', () => {
     })
 
     test('无当前图时 commitToCurrentGraph 抛错（编程错误通道）', async () => {
-        // store 无公开卸载入口，直接置空 graphViewId 模拟无图状态
-        store.graphViewId = null
+        // store 无公开卸载入口，经测试接缝置空 graphViewId 模拟无图状态
+        setGraphViewIdForTests(null)
 
         await expect(operations.commitToCurrentGraph([])).rejects.toThrow()
     })
