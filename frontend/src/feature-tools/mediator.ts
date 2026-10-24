@@ -88,13 +88,22 @@ export interface ToolMediatorAPI {
     onEdgeClick(edgeId: EdgeId): void
 
     /** 将节点双击事件转发给当前激活工具。 */
-    onNodeDoubleClick(nodeId: NodeId): void
+    onNodeDoubleClick(nodeId: NodeId, modifiers: { altKey: boolean }): void
 
     /** 将节点悬停事件转发给当前激活工具。 */
     onNodeHover(nodeId: NodeId): void
 
     /** 将节点悬停离开事件转发给当前激活工具。 */
     onNodeHoverOut(nodeId: NodeId): void
+
+    /** 将框选结束事件转发给当前激活工具。 */
+    onBoxSelectionEnded(nodeIds: NodeId[], modifiers: { altKey: boolean }): void
+
+    /** 请求当前激活工具确认选中。 */
+    onConfirmSelection(): void
+
+    /** 请求当前激活工具清空选中。 */
+    onClearSelection(): void
 
     /** 画布右键：取消当前工具（最终会恢复为 default）。 */
     onRightClick(): void
@@ -187,8 +196,8 @@ function createMediator(): ToolMediatorAPI {
         catchHandlerRejection(activeToolId.value, activeHandler.value?.onEdgeClick?.(edgeId))
     }
 
-    function onNodeDoubleClick(nodeId: NodeId): void {
-        catchHandlerRejection(activeToolId.value, activeHandler.value?.onNodeDoubleClick?.(nodeId))
+    function onNodeDoubleClick(nodeId: NodeId, modifiers: { altKey: boolean }): void {
+        catchHandlerRejection(activeToolId.value, activeHandler.value?.onNodeDoubleClick?.(nodeId, modifiers))
     }
 
     function onNodeHover(nodeId: NodeId): void {
@@ -197,6 +206,18 @@ function createMediator(): ToolMediatorAPI {
 
     function onNodeHoverOut(nodeId: NodeId): void {
         activeHandler.value?.onNodeHoverOut?.(nodeId)
+    }
+
+    function onBoxSelectionEnded(nodeIds: NodeId[], modifiers: { altKey: boolean }): void {
+        catchHandlerRejection(activeToolId.value, activeHandler.value?.multiSelection?.onBoxSelectionEnded(nodeIds, modifiers))
+    }
+
+    function onConfirmSelection(): void {
+        catchHandlerRejection(activeToolId.value, activeHandler.value?.multiSelection?.onConfirm())
+    }
+
+    function onClearSelection(): void {
+        catchHandlerRejection(activeToolId.value, activeHandler.value?.multiSelection?.onClear())
     }
 
     function onRightClick(): void {
@@ -216,6 +237,9 @@ function createMediator(): ToolMediatorAPI {
         onNodeDoubleClick,
         onNodeHover,
         onNodeHoverOut,
+        onBoxSelectionEnded,
+        onConfirmSelection,
+        onClearSelection,
         onRightClick,
     }
     return api
