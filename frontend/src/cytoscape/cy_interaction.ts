@@ -1,13 +1,8 @@
 /**
- * 功能：
- *
- *     将 Cytoscape 原始事件翻译为项目语义事件。
- *
- * 总体结构：
- *
- *     1. CyCanvasPosition
- *     2. CyInteractionHandlers（tap / cxttap / dblclick / mouseover / mouseout）
- *     3. bindCyEvents()
+ * 将 Cytoscape 原始事件翻译为项目语义事件。
+ * 
+ * @remarks
+ * 边界：框选不是 Cytoscape 事件，其回调不经本模块。
  */
 
 import type { Core, EventObject } from 'cytoscape'
@@ -39,13 +34,41 @@ export interface CyCanvasPosition {
  *     2. 不表达业务操作结果。
  */
 export interface CyInteractionHandlers {
+    /** 画布空白处单击；`position` 为 Cytoscape 渲染坐标。 */
     onCanvasClicked?: (position: CyCanvasPosition) => void
+    /** 节点单击。 */
     onNodeClicked?: (nodeId: NodeId) => void
+    /** 边单击。 */
     onEdgeClicked?: (edgeId: EdgeId) => void
+    /**
+     * 右键点击。
+     *
+     * @remarks
+     * 不区分目标：画布、节点、边上的右键都触发，且不携带命中对象。
+     */
     onRightClick?: () => void
-    onNodeDoubleClicked?: (nodeId: NodeId) => void
+    /**
+     * 节点双击。
+     *
+     * @remarks
+     * 只有节点上的双击会回调；画布与边上的双击被忽略。
+     * `modifiers` 只做透传，本层不据此分支。
+     */
+    onNodeDoubleClicked?: (nodeId: NodeId, modifiers: { altKey: boolean }) => void
+    /** 指针进入节点。 */
     onNodeHovered?: (nodeId: NodeId) => void
+    /** 指针离开节点。 */
     onNodeHoverOut?: (nodeId: NodeId) => void
+}
+
+/**
+ * Cy 事件绑定的句柄。
+ *
+ * @remarks
+ * `destroy` 只解绑本句柄注册的监听，精确到事件名 + 选择器 + handler。
+ */
+export interface CyEventBinding {
+    destroy(): void
 }
 
 /**
@@ -61,8 +84,8 @@ export interface CyInteractionHandlers {
  *     4. 禁止创建 AtomicOperation。
  *     5. 借用 vue 组合式函数的功能，但非真正的组合式函数
  */
-export function bindCyEvents(cy: Core, handlers: CyInteractionHandlers): { destroy(): void } {
-    cy.on('tap', (event: EventObject) => {
+export function bindCyEvents(cy: Core, handlers: CyInteractionHandlers): CyEventBinding {
+    function handleTap(event: EventObject): void {
         if (event.target === cy) {
             handlers.onCanvasClicked?.({
                 x: event.position.x,
@@ -73,36 +96,53 @@ export function bindCyEvents(cy: Core, handlers: CyInteractionHandlers): { destr
         } else if (event.target.isEdge()) {
             handlers.onEdgeClicked?.(event.target.id() as EdgeId)
         }
-    })
+    }
 
-    cy.on('cxttap', () => {
+    function handleContextTap(): void {
         handlers.onRightClick?.()
-    })
+    }
 
-    cy.on('dblclick', (event: EventObject) => {
+    function handleDoubleClick(event: EventObject): void {
         if (event.target.isNode()) {
-            handlers.onNodeDoubleClicked?.(event.target.id() as NodeId)
+            handlers.onNodeDoubleClicked?.(event.target.id() as NodeId, readModifiers(event))
         }
 
         // 画布双击和边双击：不处理（不调用任何 handler）
-    })
+    }
 
-    // hover 事件目标可能是画布/边/节点，只对节点产生语义事件
-    cy.on('mouseover', 'node', (event: EventObject) => {
+    function handleNodeMouseOver(event: EventObject): void {
         handlers.onNodeHovered?.(event.target.id() as NodeId)
-    })
+    }
 
-    cy.on('mouseout', 'node', (event: EventObject) => {
+    function handleNodeMouseOut(event: EventObject): void {
         handlers.onNodeHoverOut?.(event.target.id() as NodeId)
-    })
+    }
+
+    cy.on('tap', handleTap)
+    cy.on('cxttap', handleContextTap)
+    cy.on('dblclick', handleDoubleClick)
+    cy.on('mouseover', 'node', handleNodeMouseOver)
+    cy.on('mouseout', 'node', handleNodeMouseOut)
 
     return {
         destroy(): void {
-            cy.off('tap')
-            cy.off('cxttap')
-            cy.off('dblclick')
-            cy.off('mouseover', 'node')
-            cy.off('mouseout', 'node')
+            cy.off('tap', handleTap)
+            cy.off('cxttap', handleContextTap)
+            cy.off('dblclick', handleDoubleClick)
+            cy.off('mouseover', 'node', handleNodeMouseOver)
+            cy.off('mouseout', 'node', handleNodeMouseOut)
         },
     }
+}
+
+/**
+ * 从 Cy 原始事件读取本次双击的修饰键。
+ *
+ * @remarks
+ * 双击不派发 pointer 事件，修饰键只能从 `originalEvent` 取；取不到时按未按下处理。
+ */
+function readModifiers(event: EventObject): { altKey: boolean } {
+    const originalEvent = event.originalEvent
+
+    return { altKey: originalEvent instanceof MouseEvent ? originalEvent.altKey : false }
 }

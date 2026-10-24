@@ -30,8 +30,7 @@ import type { ToolHandler, ToolId } from './types'
 vi.mock('@/cytoscape/useRenderer', () => ({
     useRenderer: () => ({
         syncFromGraphData: vi.fn(),
-        addNodeClass: vi.fn(),
-        removeNodeClass: vi.fn(),
+        setOwnerClasses: vi.fn(),
         clearAllPreviews: vi.fn(),
         trackCursor: () => ({ stop: vi.fn() }),
     }),

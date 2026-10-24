@@ -15,13 +15,14 @@ import cytoscape from 'cytoscape'
 import cytoscapeCanvas from 'cytoscape-canvas'
 import type { Core } from 'cytoscape'
 import type { Ref } from 'vue'
-import { watch } from 'vue'
 
-import type { GraphData, NodePosition } from '@my-project/graph-engine'
+import type { GraphData, NodeId, NodePosition } from '@my-project/graph-engine'
 import { DEFAULT_LAYOUT_PARAMETERS } from '@my-project/graph-engine'
 
-import type { CyInteractionHandlers } from './cy_interaction'
+import type { CanvasGestureHandle } from './cy_canvas_gestures'
+import type { CyEventBinding, CyInteractionHandlers } from './cy_interaction'
 
+import { attachCanvasGestures } from './cy_canvas_gestures'
 import { mapGraphDataToCyElements } from './cy_element_mapper'
 import { bindCyEvents } from './cy_interaction'
 import { createCytoscapeStyle } from './cy_style'
@@ -50,45 +51,33 @@ let singleton: RendererAPI | null = null
  */
 interface RendererAPI {
     /**
-     * 说明：
+     * 创建 Cytoscape 实例并挂载到 DOM 容器，绑定交互事件、格点层与画布手势状态机。
+     * 初始 elements 为空，真实图元素由 {@link syncFromGraphData} 注入。
      *
-     *     创建 Cytoscape 实例并挂载到 DOM 容器，同时绑定交互事件。
-     *     初始 elements 为空，真实图元素由 syncFromGraphData() 注入。
+     * @remarks
+     * 只能在 `containerRef.value` 存在后调用；容器缺失时静默返回。
+     * 相机只保留中键平移：Cytoscape 的左键平移在初始化即关闭。
      *
-     * 调用契约：
-     *
-     *     1. 只能在 containerRef.value 存在后调用；容器缺失时静默返回。
-     *
-     * 参数：
-     *
-     *     handlers — 调用方提供的语义交互处理器，经 bindCyEvents 绑定到实例。
+     * @param handlers - 调用方提供的语义交互处理器，经 `bindCyEvents` 绑定到实例
      */
     mount(handlers: CyInteractionHandlers): void
 
     /**
-     * 说明：
+     * 销毁当前 Cytoscape 实例并释放全部资源：交互事件、手势监听与遮罩、格点层、定时器与元素 class 表。
      *
-     *     销毁当前 Cytoscape 实例并释放全部资源：交互事件、格点层、定时器与 class 记录。
-     *
-     * 调用契约：
-     *
-     *     1. 组件卸载前必须调用。
+     * @remarks
+     * 组件卸载前必须调用。销毁后框选谓词需重新登记才能再次生效。
      */
     destroy(): void
 
     /**
-     * 说明：
+     * 将 GraphData 重新映射为 CyElements 并整体注入。
      *
-     *     将 GraphData 重新映射为 CyElements 并整体注入。
+     * @remarks
+     * 未挂载时静默返回。整图重建会清空元素上的全部 class，故末尾按元素 class 表重放一遍；
+     * 元素 class 表中已不在新图里的元素 ID 同时被修剪掉。
      *
-     * 调用契约：
-     *
-     *     1. 未挂载时静默返回。
-     *     2. 同步会清空全部 owner 的 class 预览（classOwners）——持有预览的调用方需知晓。
-     *
-     * 参数：
-     *
-     *     graphData — 当前 GraphData（来自 graphStore.graphView）。
+     * @param graphData - 当前 GraphData（来自 `graphStore.graphView`）
      */
     syncFromGraphData(graphData: GraphData): void
 
@@ -136,40 +125,18 @@ interface RendererAPI {
     getNodePosition(nodeId: string): NodePosition | null
 
     /**
-     * 说明：
+     * 把「该 owner 的这一类视觉当前就该是这些元素」写入元素 class 表，与元素 class 表现状 diff 后增删 class。
      *
-     *     为节点添加一个由指定 owner 管理的 class。
+     * @remarks
+     * 1. 只管理 class，不操作 position。
+     * 2. 同一 owner + className 的旧集合被整体替换（未出现在 `elementIds` 中的旧元素被移除 class）。
+     * 3. 传空数组即清除该类视觉。
      *
-     * 调用契约：
-     *
-     *     1. 仅管理 class，不操作 position。
-     *     2. 同一 owner + nodeId + className 组合可重复调用（幂等）。
-     *
-     * 参数：
-     *
-     *     nodeId — 目标节点 ID
-     *     className — 要添加的 class 名
-     *     owner — 施加该 class 的拥有者标识（如 'move'），用于 clearAllPreviews
+     * @param owner — 施加该 class 的工具
+     * @param elementIds — 当前应携带该 class 的节点/边 ID
+     * @param className — 要施加的 class 名（需要存在于`cy_style.ts`）
      */
-    addNodeClass(nodeId: string, className: string, owner: string): void
-
-    /**
-     * 说明：
-     *
-     *     为节点移除一个由指定 owner 管理的 class。
-     *
-     * 调用契约：
-     *
-     *     1. 仅管理 class，不操作 position。
-     *     2. 组合不存在时静默返回。
-     *
-     * 参数：
-     *
-     *     nodeId — 目标节点 ID
-     *     className — 要移除的 class 名
-     *     owner — 最初施加该 class 的拥有者标识
-     */
-    removeNodeClass(nodeId: string, className: string, owner: string): void
+    setOwnerClasses(owner: string, elementIds: readonly string[], className: string): void
 
     /**
      * 说明：
@@ -209,22 +176,19 @@ interface RendererAPI {
     trackCursor(callback: (modelPos: NodePosition) => void): { stop(): void }
 
     /**
-     * 说明：
+     * 注册左键框选：启用谓词为真时左键拖拽画框，松开后以「与矩形相交的节点 ID」回调 `onEnded`。
      *
-     *     反应式外部高亮。监听 getter 返回的 ID，自动为对应元素施加/移除 className。
+     * @remarks
+     * 渲染层只消费谓词与回调，不读取工具 id。可在 {@link mount} 之前调用——谓词与回调按手势发生时刻读取。
+     * 谓词为假时左键完全不介入（也不平移）；谓词转假会经下一次指针事件丢弃进行中的框选。
      *
-     * 调用契约：
-     *
-     *     1. 函数内部调 watch()，只能在 composable / setup 上下文中调用。
-     *     2. getter 变化时：旧 ID 移除 class，新 ID 施加 class。
-     *     3. getter 返回 null / undefined 时清除旧 ID 的 class。
-     *
-     * 参数：
-     *
-     *     getter — 返回需要高亮的元素 ID
-     *     className — 要施加/移除的 class 名
+     * @param isEnabled - 是否接管左键拖拽的 getter
+     * @param onEnded - 框选结束回调；`modifiers.altKey` 原样透传
      */
-    bindHighlight(getter: () => string | null | undefined, className: string): void
+    bindBoxSelection(
+        isEnabled: () => boolean,
+        onEnded: (nodeIds: NodeId[], modifiers: { altKey: boolean }) => void,
+    ): void
 
     /**
      * 将 DOM 元素锚定到指定 Cytoscape 元素（节点/边），跟随目标位移与画布平移缩放。
@@ -252,7 +216,8 @@ interface RendererAPI {
  *
  *     1. 首次调用必须传入 containerRef，后续调用可不传。
  *     2. mount() 必须在 onMounted 内显式调用，不在创建时自动挂载。
- *     3. bindHighlight 只能在 composable / setup 上下文中调用（内部调 watch）。
+ *     3. class 只有元素 class 表一套机制：调用方声明「当前该带这个 class 的元素集合」，
+ *        syncFromGraphData 末尾按元素 class 表重放。
  *
  * 参数：
  *
@@ -279,14 +244,22 @@ export function useRenderer(containerRef?: Ref<HTMLElement | null>): RendererAPI
     /** 移除 search-focus 高亮的定时器。新调用先清旧定时器，保证同时最多一个高亮。 */
     let highlightClearTimer: ReturnType<typeof setTimeout> | null = null
 
-    let unbindEvents: (() => void) | null = null
+    let cyEventBinding: CyEventBinding | null = null
+
+    /** 画布手势状态机（中键平移 / 左键框选）句柄。mount() 创建，destroy() 置 null。 */
+    let canvasGestureHandle: CanvasGestureHandle | null = null
+
+    /** 框选启用谓词：按手势发生时刻求值，故 bindBoxSelection 可晚于 mount。 */
+    let isBoxSelectionEnabled: (() => boolean) | null = null
+
+    /** 框选结束回调：同上，按发生时刻读取。 */
+    let boxSelectionEndedHandler: ((nodeIds: NodeId[], modifiers: { altKey: boolean }) => void) | null = null
 
     /** cyCanvas 格点背景层。destroy() 时置 null。 */
     let gridBackgroundLayer: ReturnType<Core['cyCanvas']> | null = null
 
-    /** owner（如 'move'）施加的 class 记录。仅管理 class，不操作 position。 */
-    type OwnerClassMap = Map<string, Map<string, Set<string>>>
-    const classOwners: OwnerClassMap = new Map()
+    /** 各个工具独立拥有的元素 class 表：工具 → class 名 → 携带该 class 的元素 ID。 */
+    const elementClassesByOwner = new Map<string, Map<string, Set<string>>>()
 
     function mount(handlers: CyInteractionHandlers): void {
         const container = containerRef?.value
@@ -301,14 +274,16 @@ export function useRenderer(containerRef?: Ref<HTMLElement | null>): RendererAPI
             layout: {
                 name: 'preset', // 必须用 preset，避免自动布局覆盖 GraphData.position
             },
-            userPanningEnabled: true,
+            userPanningEnabled: false,
             userZoomingEnabled: true,
             autoungrabify: true,
+            /** 关掉 Cy 原生选中与原生框选：选中态由 class 表达，避免出现第二套选中真相。 */
+            autounselectify: true,
+            boxSelectionEnabled: false,
         })
 
         // 绑定 cy 交互事件
-        const events = bindCyEvents(cy, handlers)
-        unbindEvents = events.destroy
+        cyEventBinding = bindCyEvents(cy, handlers)
 
         // 格点背景：cyCanvas 插件提供一张独立 canvas 层（canvas 默认全透明，本层只画圆点）。
         // zIndex 0 使其垫在 Cytoscape 主画布之下——格点从主画布透明像素中透出，不遮节点/边。
@@ -316,6 +291,11 @@ export function useRenderer(containerRef?: Ref<HTMLElement | null>): RendererAPI
         gridBackgroundLayer.getCanvas().style.pointerEvents = 'none' // 鼠标穿透到主画布，否则平移/点击会被本层挡住
         cy.on('render cyCanvas.resize', drawDotGrid) // 视口重绘或画布尺寸变化时重画，保证格点跟随视口对齐
         drawDotGrid() // 首次调用时，主动绘制一次格点背景
+
+        canvasGestureHandle = attachCanvasGestures(cy, container, {
+            isBoxSelectionEnabled: () => isBoxSelectionEnabled?.() ?? false,
+            onBoxSelectionEnded: (nodeIds, modifiers) => boxSelectionEndedHandler?.(nodeIds, modifiers),
+        })
     }
 
     function destroy(): void {
@@ -324,9 +304,14 @@ export function useRenderer(containerRef?: Ref<HTMLElement | null>): RendererAPI
             highlightClearTimer = null
         }
 
-        if (unbindEvents !== null) {
-            unbindEvents()
-            unbindEvents = null
+        if (canvasGestureHandle !== null) {
+            canvasGestureHandle.destroy()
+            canvasGestureHandle = null
+        }
+
+        if (cyEventBinding !== null) {
+            cyEventBinding.destroy()
+            cyEventBinding = null
         }
 
         if (gridBackgroundLayer && cy) {
@@ -339,7 +324,9 @@ export function useRenderer(containerRef?: Ref<HTMLElement | null>): RendererAPI
             cy = null
         }
 
-        classOwners.clear()
+        isBoxSelectionEnabled = null
+        boxSelectionEndedHandler = null
+        elementClassesByOwner.clear()
     }
 
     function syncFromGraphData(graphData: GraphData): void {
@@ -351,8 +338,8 @@ export function useRenderer(containerRef?: Ref<HTMLElement | null>): RendererAPI
         cy.json({ elements: cyElements })
         cy.resize()
 
-        // 清除全部过程中的视觉状态
-        classOwners.clear()
+        pruneOwnerClasses()
+        replayOwnerClasses()
     }
 
     // ── 视口定位 ──
@@ -415,62 +402,36 @@ export function useRenderer(containerRef?: Ref<HTMLElement | null>): RendererAPI
         )
     }
 
-    function addNodeClass(nodeId: string, className: string, owner: string): void {
+    function setOwnerClasses(owner: string, elementIds: readonly string[], className: string): void {
         if (!cy) {
             return
         }
 
-        const el = cy.getElementById(nodeId)
-        if (el.length === 0) {
+        const byClass = elementClassesByOwner.get(owner) ?? new Map<string, Set<string>>()  // Map.get() 无 get or create
+        const previousIds = byClass.get(className) ?? new Set<string>()
+        const nextIds = new Set(elementIds)
+
+        for (const id of previousIds) {
+            if (!nextIds.has(id)) {
+                cy.getElementById(id).removeClass(className)
+            }
+        }
+        for (const id of nextIds) {
+            if (!previousIds.has(id)) {
+                cy.getElementById(id).addClass(className)
+            }
+        }
+
+        if (nextIds.size === 0) {
+            byClass.delete(className)
+            if (byClass.size === 0) {
+                elementClassesByOwner.delete(owner)
+            }
             return
         }
 
-        el.addClass(className)
-
-        // 记账：把 (owner, nodeId, className) 记入 classOwners，供 clearAllPreviews(owner) 翻账本批量移除。
-        // 注意：Map.get() 返回账本内对象的引用（本项目少见的用法）——classSet.add() 直接修改账本中的 Set 本体。
-        // 函数结束后局部变量销毁，账本数据不受影响。
-        let byNode = classOwners.get(owner)
-        if (!byNode) {
-            byNode = new Map()
-            classOwners.set(owner, byNode)
-        }
-        let classSet = byNode.get(nodeId)
-        if (!classSet) {
-            classSet = new Set()
-            byNode.set(nodeId, classSet)
-        }
-
-        classSet.add(className)
-    }
-
-    function removeNodeClass(nodeId: string, className: string, owner: string): void {
-        if (!cy) {
-            return
-        }
-
-        const el = cy.getElementById(nodeId)
-        if (el.length === 0) {
-            return
-        }
-
-        el.removeClass(className)
-
-        const byNode = classOwners.get(owner)
-        if (!byNode) {
-            return
-        }
-        const classSet = byNode.get(nodeId)
-        if (!classSet) {
-            return
-        }
-        classSet.delete(className)
-        if (classSet.size === 0) {
-            byNode.delete(nodeId)
-        }
-        if (byNode.size === 0) {
-            classOwners.delete(owner)
-        }
+        byClass.set(className, nextIds)
+        elementClassesByOwner.set(owner, byClass)
     }
 
     function clearAllPreviews(owner: string): void {
@@ -478,19 +439,18 @@ export function useRenderer(containerRef?: Ref<HTMLElement | null>): RendererAPI
             return
         }
 
-        const byNode = classOwners.get(owner)
-        if (!byNode) {
+        const byClass = elementClassesByOwner.get(owner)
+        if (!byClass) {
             return
         }
 
-        for (const [nodeId, classSet] of byNode) {
-            const el = cy.getElementById(nodeId)
-            if (el.length > 0) {
-                el.removeClass(Array.from(classSet))
+        for (const [className, ids] of byClass) {
+            for (const id of ids) {
+                cy.getElementById(id).removeClass(className)
             }
         }
 
-        classOwners.delete(owner)
+        elementClassesByOwner.delete(owner)
     }
 
     function trackCursor(callback: (modelPos: NodePosition) => void): {
@@ -524,25 +484,12 @@ export function useRenderer(containerRef?: Ref<HTMLElement | null>): RendererAPI
         }
     }
 
-    function bindHighlight(getter: () => string | null | undefined, className: string): void {
-        watch(getter, (id, prevId) => {
-            if (!cy) {
-                return
-            }
-
-            if (prevId) {
-                const prev = cy.getElementById(prevId)
-                if (prev.length > 0) {
-                    prev.removeClass(className)
-                }
-            }
-            if (id) {
-                const target = cy.getElementById(id)
-                if (target.length > 0) {
-                    target.addClass(className)
-                }
-            }
-        })
+    function bindBoxSelection(
+        isEnabled: () => boolean,
+        onEnded: (nodeIds: NodeId[], modifiers: { altKey: boolean }) => void,
+    ): void {
+        isBoxSelectionEnabled = isEnabled
+        boxSelectionEndedHandler = onEnded
     }
 
     function attachPopper(
@@ -557,6 +504,54 @@ export function useRenderer(containerRef?: Ref<HTMLElement | null>): RendererAPI
         return attachElementPopper(cy, elementId, contentEl, options)
     }
 
+    // ── 私有辅助：元素 class 表 ──
+
+    /**
+     * 修剪元素 class 表中已不在当前图的元素 ID。
+     *
+     * @remarks
+     * 整图重建后旧元素被丢弃，其 ID 留在元素 class 表里会让重放与 diff 反复指向不存在的元素。
+     */
+    function pruneOwnerClasses(): void {
+        if (!cy) {
+            return
+        }
+
+        for (const [owner, byClass] of elementClassesByOwner) {
+            for (const [className, ids] of byClass) {
+                for (const id of ids) {
+                    if (cy.getElementById(id).length === 0) {
+                        ids.delete(id)
+                    }
+                }
+
+                if (ids.size === 0) {
+                    byClass.delete(className)
+                }
+            }
+
+            if (byClass.size === 0) {
+                elementClassesByOwner.delete(owner)
+            }
+        }
+    }
+
+    /** 按元素 class 表重新施加全部 class：整图重建会抹掉元素上的全部 class。 */
+    function replayOwnerClasses(): void {
+        if (!cy) {
+            return
+        }
+
+        for (const byClass of elementClassesByOwner.values()) {
+            for (const [className, ids] of byClass) {
+                for (const id of ids) {
+                    cy.getElementById(id).addClass(className)
+                }
+            }
+        }
+    }
+
+    /** 取（必要时创建）某 owner 的「class 名 → 元素 ID」表；空表在清空后不驻留。 */
     // ── 私有辅助：格点背景 ──
 
     /**
@@ -611,11 +606,10 @@ export function useRenderer(containerRef?: Ref<HTMLElement | null>): RendererAPI
         centerOnElement,
         resetView,
         getNodePosition,
-        addNodeClass,
-        removeNodeClass,
+        setOwnerClasses,
         clearAllPreviews,
         trackCursor,
-        bindHighlight,
+        bindBoxSelection,
         attachPopper,
     }
 

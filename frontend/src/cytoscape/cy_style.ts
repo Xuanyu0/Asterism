@@ -147,7 +147,7 @@ export function createCytoscapeStyle() {
                 events: 'no' as const,
             },
         },
-        // 移动工具：已拾取节点半透明
+        // 移动工具：已拾取节点半透明（「拾取」≠「多选选中」，不与 multi-selected 共用视觉）
         {
             selector: '.move-picked',
             style: {
@@ -169,6 +169,27 @@ export function createCytoscapeStyle() {
                 'line-color': '#3b82f6',
                 width: 4,
                 'target-arrow-color': '#3b82f6',
+            },
+        },
+        /**
+         * 多选态：class 由持有选中集的工具经元素 class 表施加（`renderer.setOwnerClasses`）。
+         * 不用 Cy 原生 `:selected`——原生选中是 Cy 内部状态，整图重建时会随 elements 一并抹掉。
+         */
+        {
+            selector: 'node.multi-selected',
+            style: {
+                'outline-color': '#10b981',
+                'outline-width': 3,
+                'outline-style': 'solid',
+                'outline-offset': 0,
+            },
+        },
+        {
+            selector: 'edge.multi-selected',
+            style: {
+                'line-color': '#10b981',
+                width: 4,
+                'target-arrow-color': '#10b981',
             },
         },
     ]
