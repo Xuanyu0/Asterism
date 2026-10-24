@@ -1,15 +1,15 @@
 <script lang="ts" setup>
 /**
- * 功能：
- *     Graph 页面组合层。
+ * Graph 页面的装配层：把渲染层、工具层、Runtime 用例层与视图组件接线成一个可用的图页面。
  *
- * 总体结构：
- *     1. 挂载 Cytoscape 容器
- *     2. 初始化 Cytoscape Renderer
- *     3. 监听 GraphData 变化并同步渲染
- *     4. 绑定 Cytoscape 语义交互事件（tap / cxttap / dblclick / mouseover / mouseout）
- *     5. 双击节点导航（引用节点→源图、抽象节点→子图）
- *     6. 挂载 GraphNodeWindow、GraphPermanentToolbar 与 GraphModeSelector
+ * @remarks
+ * 1. 启动时序：注册全量图 → 启动校验 → 恢复上次视图根图（无则兜底创建）→ 载入视图 → 挂载 renderer
+ * 2. 渲染同步：订阅 `graphStore.graphView`，引用替换即经 `syncFromGraphData` 重绘
+ * 3. 事件路由：`renderer.mount` 注入的 CyInteractionHandlers 全量转发给 mediator
+ * 4. 手势与视觉：左键框选的开关取决于工具能力；工具的视觉 class 由工具自己经 renderer 的元素 class 表推送，装配层不持有 class 名
+ * 5. 视口请求：消费 useCanvasFocus 的定位 / 复位请求（消费即清除，保证可重复触发）
+ * 6. 全局快捷键：撤销 / 重做 / Space·Enter 确认选中 / Esc 清空选中；window 级监听，控件（输入框、按钮）内的按键不上抛
+ * 7. 提示与错误：业务校验错误与存储错误合并到同一面板，点击面板外关闭
  */
 
 import { ref, computed, onMounted, onBeforeUnmount, watch } from 'vue'
@@ -53,23 +53,86 @@ const cursorClasses = computed(() => {
 })
 
 /**
- * 临时快捷键接线：Ctrl+Z 撤销 / Ctrl+Shift+Z 或 Ctrl+Y 重做，
+ * 画布级快捷键分派：控件（输入框、按钮）内的按键归控件所有，不上抛到画布。
+ *
+ * @remarks
+ * 一个键位一个 handler，命中返回 true 即终止后续分派。
  */
-async function handleUndoRedoKeydown(event: KeyboardEvent): Promise<void> {
-    if (event.ctrlKey && event.key.toLowerCase() === 'z') {
-        event.preventDefault()
-        if (event.shiftKey) {
-            await useGraphOperation().redo()
-        } else {
-            await useGraphOperation().undo()
-        }
-        return
-    }
+async function handleCanvasKeydown(event: KeyboardEvent): Promise<void> {
+    if (isControlTarget(event.target)) return
 
-    if (event.ctrlKey && event.key.toLowerCase() === 'y') {
-        event.preventDefault()
-        await useGraphOperation().redo()
-    }
+    if (await handleUndoRedoKeydown(event)) return
+    if (await handleRedoKeydown(event)) return
+    if (handleConfirmKeydown(event)) return
+    if (handleAltKeydown(event)) return
+    if (handleEscapeKeydown(event)) return
+}
+
+/** Ctrl+Z 按下后调用撤销方法 */
+async function handleUndoRedoKeydown(event: KeyboardEvent): Promise<boolean> {
+    if (!event.ctrlKey || event.key.toLowerCase() !== 'z') return false
+
+    event.preventDefault()
+    await useGraphOperation().undo()
+    return true
+}
+
+/** Ctrl+Y 按下后调用重做方法 */
+async function handleRedoKeydown(event: KeyboardEvent): Promise<boolean> {
+    if (!event.ctrlKey || event.key.toLowerCase() !== 'y') return false
+
+    event.preventDefault()
+    await useGraphOperation().redo()
+    return true
+}
+
+/**
+ * Space / Enter 提交当前多选下的选中集。
+ *
+ * @remarks
+ * 忽略长按产生的重复按键：一次按下只确认一轮。
+ */
+function handleConfirmKeydown(event: KeyboardEvent): boolean {
+    if (event.repeat) return false
+    if (event.key !== ' ' && event.key !== 'Enter') return false
+
+    event.preventDefault()
+    mediator.onConfirmSelection()
+    return true
+}
+
+/**
+ * Alt 按下后阻止原生浏览器把 Alt 解释为菜单聚焦。
+ *
+ * @remarks
+ * Alt 只是修饰键（与左键同用），按下本身不产生任何语义。
+ */
+function handleAltKeydown(event: KeyboardEvent): boolean {
+    if (event.key !== 'Alt' || event.repeat) return false
+
+    event.preventDefault()
+    return true
+}
+
+/** Esc 按下后清空多选功能中的画布选中。 */
+function handleEscapeKeydown(event: KeyboardEvent): boolean {
+    if (event.key !== 'Escape') return false
+
+    mediator.onClearSelection()
+    return true
+}
+
+/**
+ * 键盘事件目标是否归 DOM 控件所有。
+ *
+ * @remarks
+ * 输入框接管文本编辑键；`button` / `[role="button"]` 接管 Space 与 Enter 的激活语义。
+ * 判祖先而非仅判目标本身：button 内的 span 等子元素同样归该按钮所有。
+ */
+function isControlTarget(target: EventTarget | null): boolean {
+    if (!(target instanceof Element)) return false
+
+    return target.closest('input, textarea, button, [role="button"]') !== null
 }
 
 /**
@@ -77,7 +140,7 @@ async function handleUndoRedoKeydown(event: KeyboardEvent): Promise<void> {
  * @remarks
  * 1. 只显示 severity === 'error' 的 issues。
  * 2. 画布操作（Cognition / Arrangement）的错误在此显示。
- * @todo 
+ * @todo
  * 这里的错误消息需要被统一
  */
 const canvasErrorIssues = computed(() => {
@@ -96,7 +159,7 @@ const canvasErrorIssues = computed(() => {
  */
 const storageErrorMessage = computed(() => graphStore.storageError?.message ?? null)
 
-/** 
+/**
  * 错误面板显隐
  * @todo
  * 这里可以考虑统一其他类型面板的消息并改名
@@ -138,7 +201,7 @@ function handleErrorPanelPointerdown(event: PointerEvent): void {
 
 onMounted(async () => {
     // 临时快捷键接线：注册后随组件卸载移除
-    window.addEventListener('keydown', handleUndoRedoKeydown)
+    window.addEventListener('keydown', handleCanvasKeydown)
 
     // 错误通知外部交互关闭：点击面板外任意处清错，随组件卸载移除
     window.addEventListener('pointerdown', handleErrorPanelPointerdown)
@@ -167,12 +230,12 @@ onMounted(async () => {
         onRightClick() {
             mediator.onRightClick()
         },
-        onNodeDoubleClicked(nodeId: NodeId) {
+        onNodeDoubleClicked(nodeId: NodeId, modifiers) {
             // 先工具激活检查
             if (mediator.activeToolId.value !== 'default') return
             // 再清理 + 导航
             mediator.deactivate()
-            mediator.onNodeDoubleClick(nodeId)
+            mediator.onNodeDoubleClick(nodeId, modifiers)
         },
         onNodeHovered(nodeId: NodeId) {
             mediator.onNodeHover(nodeId)
@@ -202,13 +265,40 @@ watch(
         renderer.syncFromGraphData(newGraph)
     },
 )
+
 /**
- * 删除目标高亮：通过 ToolHandler 接口的可选 highlightNode / highlightEdge 统一消费
+ * 监听当前 GraphData 的切换，切图后清空工具选中集。
+ *
+ * @remarks
+ * 这段代码由多选功能开发引入
  * @todo
- * 工具视觉效果需要统一定义与使用
+ * 考虑后续寻找更好的架构承接点
  */
-renderer.bindHighlight(() => mediator.activeHandler.value?.highlightNode ?? null, 'delete-target')
-renderer.bindHighlight(() => mediator.activeHandler.value?.highlightEdge ?? null, 'delete-target')
+watch(
+    () => graphStore.graphView?.id ?? null,
+    (newGraphId) => {
+        if (newGraphId === null) {
+            return
+        }
+
+        /** 旧工具持有上一张图的节点 ID，切图后其选中集不再指向当前图。 */
+        mediator.deactivate()
+    },
+)
+
+// --- 画布手势绑定 ---
+
+/**
+ * 左键框选：是否接管左键由激活工具自报，框选结果直接转发给 mediator。
+ * @remarks
+ * 中键平移不在此登记——它是常驻的相机通道。
+ */
+renderer.bindBoxSelection(
+    () => mediator.activeHandler.value?.multiSelection?.isBoxSelectionEnabled === true,
+    (nodeIds, modifiers) => mediator.onBoxSelectionEnded(nodeIds, modifiers),
+)
+
+// --- 视口请求 ---
 
 /**
  * 消费画布定位请求
@@ -243,7 +333,7 @@ watch(
 )
 
 onBeforeUnmount(() => {
-    window.removeEventListener('keydown', handleUndoRedoKeydown)
+    window.removeEventListener('keydown', handleCanvasKeydown)
     window.removeEventListener('pointerdown', handleErrorPanelPointerdown)
     renderer.destroy()
 })
@@ -318,13 +408,28 @@ onBeforeUnmount(() => {
         </NotificationPanel>
 
         <!--
-            功能：
-                工具通知面板。由活跃 handler 的 notification 字段驱动，
-                渲染 handler 自包含的完整消息文本。
+            工具通知面板。
+            由活跃 handler 的 notification 字段驱动，
+            渲染 handler 自包含的完整消息文本。
         -->
         <NotificationPanel v-bind:visible="activeNotification?.visible ?? false" accent="red">
             <span v-if="activeNotification">{{ activeNotification.message }}</span>
+            <span v-if="activeNotification?.hint" class="ml-2 text-[10px] leading-none text-stone-400">
+                <kbd
+                    class="rounded border border-stone-200 bg-stone-50 px-0.5 py-0.5 font-mono text-[10px] text-stone-500"
+                >
+                    {{ activeNotification.hint }}
+                </kbd>
+            </span>
             <template #actions>
+                <button
+                    v-if="activeNotification?.confirmable"
+                    type="button"
+                    class="btn-secondary delete-cancel-btn"
+                    v-on:click.stop="mediator.onConfirmSelection()"
+                >
+                    确认
+                </button>
                 <button
                     type="button"
                     class="btn-secondary delete-cancel-btn"
