@@ -30,7 +30,7 @@ import type { NodeId } from '@my-project/graph-engine'
 const {
     mockPreviewAddNode,
     mockSyncFromGraphData,
-    mockAddNodeClass,
+    mockSetOwnerClasses,
     mockClearAllPreviews,
     mockTrackCursor,
     stopFn,
@@ -43,7 +43,7 @@ const {
     return {
         mockPreviewAddNode: vi.fn(),
         mockSyncFromGraphData: vi.fn(),
-        mockAddNodeClass: vi.fn(),
+        mockSetOwnerClasses: vi.fn(),
         mockClearAllPreviews: vi.fn(),
         mockTrackCursor: vi.fn((cb: (pos: { x: number; y: number }) => void) => {
             capturedCallback.current = cb
@@ -60,7 +60,7 @@ const {
 vi.mock('@/cytoscape/useRenderer', () => ({
     useRenderer: () => ({
         syncFromGraphData: mockSyncFromGraphData,
-        addNodeClass: mockAddNodeClass,
+        setOwnerClasses: mockSetOwnerClasses,
         clearAllPreviews: mockClearAllPreviews,
         trackCursor: mockTrackCursor,
     }),
@@ -164,15 +164,15 @@ describe('useAddNodeTool 实时预览', () => {
         expect(mockTrackCursor).toHaveBeenCalledTimes(1)
     })
 
-    test('光标移动 → syncFromGraphData 收到预览图并施加 add-node-preview class', async () => {
+    test('光标移动 → syncFromGraphData 收到预览图并声明 add-node-preview 集合', async () => {
         capturedCallback.current!({ x: 100, y: 200 })
 
         expect(mockSyncFromGraphData).toHaveBeenCalledTimes(1)
-        expect(mockAddNodeClass).toHaveBeenCalledWith('preview-node-1', 'add-node-preview', 'add-node')
-        expect(mockAddNodeClass).not.toHaveBeenCalledWith('preview-node-1', 'preview-collision', 'add-node')
+        expect(mockSetOwnerClasses).toHaveBeenCalledWith('add-node', ['preview-node-1'], 'add-node-preview')
+        expect(mockSetOwnerClasses).toHaveBeenLastCalledWith('add-node', [], 'preview-collision')
     })
 
-    test('碰撞 → 叠加 preview-collision class', async () => {
+    test('碰撞 → preview-collision 集合含预览节点', async () => {
         mockPreviewAddNode.mockImplementation(() => ({
             previewGraph: useGraphStore().graphView,
             valid: true,
@@ -182,17 +182,17 @@ describe('useAddNodeTool 实时预览', () => {
 
         capturedCallback.current!({ x: 50, y: 200 })
 
-        expect(mockAddNodeClass).toHaveBeenCalledWith('preview-node-1', 'add-node-preview', 'add-node')
-        expect(mockAddNodeClass).toHaveBeenCalledWith('preview-node-1', 'preview-collision', 'add-node')
+        expect(mockSetOwnerClasses).toHaveBeenCalledWith('add-node', ['preview-node-1'], 'add-node-preview')
+        expect(mockSetOwnerClasses).toHaveBeenLastCalledWith('add-node', ['preview-node-1'], 'preview-collision')
     })
 
     test('onCanvasClick 定格预览节点在点击位置并创建草稿，不清理预览', async () => {
         capturedCallback.current!({ x: 100, y: 200 })
         await handler.onCanvasClick!({ x: 100, y: 200 })
 
-        // 预览节点定格：重新施加 preview class，不清理（confirm 前画布保留预览节点）
+        // 预览节点定格：重新声明 preview class，不清理（confirm 前画布保留预览节点）
         expect(mockPreviewAddNode).toHaveBeenCalled()
-        expect(mockAddNodeClass).toHaveBeenCalledWith('preview-node-1', 'add-node-preview', 'add-node')
+        expect(mockSetOwnerClasses).toHaveBeenCalledWith('add-node', ['preview-node-1'], 'add-node-preview')
         expect(mockClearAllPreviews).not.toHaveBeenCalled()
         expect(handler.draftNode).not.toBeNull()
     })

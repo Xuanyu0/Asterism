@@ -79,8 +79,7 @@ vi.mock('@/cytoscape/useRenderer', () => {
     const mockGetNodePosition = vi.fn((nodeId: string): { x: number; y: number } | null => {
         return nodePositionsMap.get(nodeId) ?? null
     })
-    const mockAddNodeClass = vi.fn()
-    const mockRemoveNodeClass = vi.fn()
+    const mockSetOwnerClasses = vi.fn()
     const mockClearAllPreviews = vi.fn()
     const mockTrackCursor = vi.fn((cb: (pos: { x: number; y: number }) => void) => {
         capturedCallback.current = cb
@@ -90,8 +89,7 @@ vi.mock('@/cytoscape/useRenderer', () => {
         useRenderer: () => ({
             syncFromGraphData: mockSyncFromGraphData,
             getNodePosition: mockGetNodePosition,
-            addNodeClass: mockAddNodeClass,
-            removeNodeClass: mockRemoveNodeClass,
+            setOwnerClasses: mockSetOwnerClasses,
             clearAllPreviews: mockClearAllPreviews,
             trackCursor: mockTrackCursor,
         }),
@@ -206,11 +204,11 @@ describe('idle → picked', () => {
         handler.activate()
     })
 
-    test('onNodeClick 拾取后 addNodeClass move-picked 被调用', async () => {
+    test('onNodeClick 拾取后声明 move-picked 集合', async () => {
         const renderer = useRenderer()
         await handler.onNodeClick!('node-g1')
 
-        expect(renderer.addNodeClass).toHaveBeenCalledWith('node-g1', 'move-picked', 'move')
+        expect(renderer.setOwnerClasses).toHaveBeenCalledWith('move', ['node-g1'], 'move-picked')
     })
 
     test('onNodeClick 拾取吸附：syncFromGraphData 收到含 node-g1 @ (300,400) 的预览图', async () => {
@@ -225,8 +223,8 @@ describe('idle → picked', () => {
         const previewGraph = syncMock.mock.calls[0]![0]
         const moved = previewGraph.nodes.find((node: { id: string }) => node.id === 'node-g1')!
         expect(moved.position).toEqual({ x: 300, y: 400 })
-        // sync 后重施 move-picked（applyPreviewMove 内部）
-        expect(renderer.addNodeClass).toHaveBeenCalledWith('node-g1', 'move-picked', 'move')
+        // sync 后声明 move-picked（applyPreviewMove 内部）
+        expect(renderer.setOwnerClasses).toHaveBeenCalledWith('move', ['node-g1'], 'move-picked')
     })
 
     test('拾取后拖动：syncFromGraphData 被调用且 move-picked 保持', async () => {
@@ -242,10 +240,10 @@ describe('idle → picked', () => {
         const lastGraph = syncMock.mock.calls.at(-1)![0]
         const moved = lastGraph.nodes.find((node: { id: string }) => node.id === 'node-g1')!
         expect(moved.position).toEqual({ x: 600, y: 350 })
-        expect(renderer.addNodeClass).toHaveBeenCalledWith('node-g1', 'move-picked', 'move')
+        expect(renderer.setOwnerClasses).toHaveBeenCalledWith('move', ['node-g1'], 'move-picked')
     })
 
-    test('拖动到碰撞位置 → preview-collision 被施加', async () => {
+    test('拖动到碰撞位置 → preview-collision 集合含该节点', async () => {
         const renderer = useRenderer()
         await handler.onNodeClick!('node-g1')
 
@@ -253,16 +251,30 @@ describe('idle → picked', () => {
         capturedCallback.current!({ x: 350, y: 200 })
 
         expect(renderer.syncFromGraphData).toHaveBeenCalledTimes(1)
-        expect(renderer.addNodeClass).toHaveBeenCalledWith('node-g1', 'preview-collision', 'move')
+        expect(renderer.setOwnerClasses).toHaveBeenCalledWith('move', ['node-g1'], 'preview-collision')
     })
 
-    test('拖动到空位 → preview-collision 不被施加', async () => {
+    test('拖动到空位 → preview-collision 集合为空', async () => {
         const renderer = useRenderer()
         await handler.onNodeClick!('node-g1')
 
         capturedCallback.current!({ x: 1000, y: 400 })
 
-        expect(renderer.addNodeClass).not.toHaveBeenCalledWith('node-g1', 'preview-collision', 'move')
+        expect(renderer.setOwnerClasses).toHaveBeenCalledWith('move', [], 'preview-collision')
+    })
+
+    test('碰撞后移动到不碰撞位置 → preview-collision 最后一次声明为空（红框被摘掉）', async () => {
+        const renderer = useRenderer()
+        await handler.onNodeClick!('node-g1')
+
+        capturedCallback.current!({ x: 350, y: 200 }) // 与 node-g2 碰撞
+        capturedCallback.current!({ x: 1000, y: 400 }) // 空位
+
+        const collisionDeclarations = vi
+            .mocked(renderer.setOwnerClasses)
+            .mock.calls.filter(([, , className]) => className === 'preview-collision')
+
+        expect(collisionDeclarations.at(-1)![1]).toEqual([])
     })
 
     test('idle 时 mousemove → syncFromGraphData 不被调用', async () => {
@@ -308,11 +320,12 @@ describe('picked → idle 无碰撞放置', () => {
         expect(nodeAfter.position).toEqual({ x: 2000, y: 2000 })
     })
 
-    test('无碰撞放置后 removeNodeClass move-picked 被调用', async () => {
+    test('无碰撞放置后 move-picked 集合声明为空', async () => {
         const renderer = useRenderer()
         await handler.onCanvasClick!({ x: 2000, y: 2000 })
 
-        expect(renderer.removeNodeClass).toHaveBeenCalledWith('node-g1', 'move-picked', 'move')
+        expect(renderer.setOwnerClasses).toHaveBeenCalledWith('move', [], 'move-picked')
+        expect(renderer.setOwnerClasses).toHaveBeenCalledWith('move', [], 'preview-collision')
     })
 
     test('无碰撞放置后 isActive 仍为 true（工具未停用）', async () => {
@@ -371,11 +384,12 @@ describe('cancelPick', () => {
         expect(g1.position).toEqual({ x: 50, y: 200 })
     })
 
-    test('cancelPick 调用 clearAllPreviews move', async () => {
+    test('cancelPick 把两个视觉集合声明为空', async () => {
         const renderer = useRenderer()
         handler.notification!.onCancel()
 
-        expect(renderer.clearAllPreviews).toHaveBeenCalledWith('move')
+        expect(renderer.setOwnerClasses).toHaveBeenCalledWith('move', [], 'move-picked')
+        expect(renderer.setOwnerClasses).toHaveBeenCalledWith('move', [], 'preview-collision')
     })
 
     test('cancelPick 后 cursorClass 回到 cursor-crosshair', async () => {
@@ -393,9 +407,10 @@ describe('cancelPick', () => {
         handler.deactivate()
 
         // deactivate 内部先调 tracking.stop()，再调 cancelPick()
-        // cancelPick 调 clearAllPreviews + syncFromGraphData(真实图)
+        // cancelPick 声明空集合 + syncFromGraphData(真实图)
         // sync 次数 = 拾取吸附预览 1 次 + 弹回真实图 1 次
-        expect(renderer.clearAllPreviews).toHaveBeenCalledWith('move')
+        expect(renderer.setOwnerClasses).toHaveBeenCalledWith('move', [], 'move-picked')
+        expect(renderer.setOwnerClasses).toHaveBeenCalledWith('move', [], 'preview-collision')
         expect(renderer.syncFromGraphData).toHaveBeenCalledTimes(2)
         expect(stopFn).toHaveBeenCalledTimes(1)
     })

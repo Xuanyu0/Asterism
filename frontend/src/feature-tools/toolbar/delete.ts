@@ -17,12 +17,15 @@
  *     4. 内部管理 pendingDeleteNodeId / pendingDeleteEdgeId 状态。
  *     5. 按 deriveNodeForm 分发：抽象节点 → deleteAbstractNode 递归删除整棵
  *        子图树；非抽象节点（含引用节点）→ 普通 delete_node。
+ *     6. 待定目标的红色高亮由本工具经 renderer.setOwnerClasses 推送
+ *        （owner `delete` / class `delete-target`），无待定目标时推空数组。
  */
 
 import { ref, computed } from 'vue'
 
 import { useGraphStore } from '@/graph/graph_store'
 import { useGraphOperation } from '@/graph/use-case/useGraphOperation'
+import { useRenderer } from '@/cytoscape/useRenderer'
 
 import { deleteAbstractNode, deriveNodeForm } from '@my-project/graph-engine'
 
@@ -33,6 +36,7 @@ import type { ToolId, ToolHandler, ToolNotification } from '../types'
 export function useDeleteTool(): ToolHandler {
     const graphStore = useGraphStore()
     const operations = useGraphOperation()
+    const { setOwnerClasses } = useRenderer()
     const id: ToolId = 'delete'
 
     const isActive = ref(false)
@@ -93,6 +97,7 @@ export function useDeleteTool(): ToolHandler {
 
         pendingDeleteNodeId.value = nodeId
         pendingDeleteEdgeId.value = null
+        pushTargetClasses()
     }
 
     async function onEdgeClick(edgeId: EdgeId): Promise<void> {
@@ -107,6 +112,7 @@ export function useDeleteTool(): ToolHandler {
 
         pendingDeleteEdgeId.value = edgeId
         pendingDeleteNodeId.value = null
+        pushTargetClasses()
     }
 
     // ── 内部辅助 ──
@@ -114,6 +120,15 @@ export function useDeleteTool(): ToolHandler {
     function clearPending(): void {
         pendingDeleteNodeId.value = null
         pendingDeleteEdgeId.value = null
+        pushTargetClasses()
+    }
+
+    /** 把待定目标（节点或边，至多一个）推送到渲染层的元素 class 表；无待定目标时推空数组即清除。 */
+    function pushTargetClasses(): void {
+        const ids: string[] = []
+        if (pendingDeleteNodeId.value !== null) ids.push(pendingDeleteNodeId.value)
+        if (pendingDeleteEdgeId.value !== null) ids.push(pendingDeleteEdgeId.value)
+        setOwnerClasses('delete', ids, 'delete-target')
     }
 
     async function executeDeleteNode(nodeId: NodeId): Promise<void> {
@@ -175,12 +190,6 @@ export function useDeleteTool(): ToolHandler {
         },
         get notification() {
             return notification.value
-        },
-        get highlightNode() {
-            return pendingDeleteNodeId.value
-        },
-        get highlightEdge() {
-            return pendingDeleteEdgeId.value
         },
     }
 }

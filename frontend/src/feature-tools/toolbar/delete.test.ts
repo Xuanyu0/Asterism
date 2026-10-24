@@ -3,11 +3,14 @@
  *
  * 功能：
  *     删除工具（useDeleteTool）的集成测试。
- *     覆盖激活、两步确认删除、级联删除、切换目标、停用、通知状态。
+ *     覆盖激活、两步确认删除、级联删除、切换目标、停用、通知状态，
+ *     以及待定目标的 delete-target 视觉推送。
  *
  * 规则：
  *     1. 使用金牌图作为测试数据。
  *     2. 每个测试独立环境（beforeEach 重置 store 单例和持久化介质）。
+ *     3. useRenderer 被 vi.mock 拦截（jsdom 下无 Cytoscape），
+ *        视觉推送断言落在 mock 的 setOwnerClasses 调用参数上。
  */
 
 import { useGraphStore, resetGraphStoreForTests } from '@/graph/graph_store'
@@ -19,6 +22,16 @@ import { useDeleteTool } from './delete'
 
 import type { GraphId } from '@my-project/graph-engine'
 
+const { mockSetOwnerClasses } = vi.hoisted(() => ({
+    mockSetOwnerClasses: vi.fn(),
+}))
+
+vi.mock('@/cytoscape/useRenderer', () => ({
+    useRenderer: () => ({
+        setOwnerClasses: mockSetOwnerClasses,
+    }),
+}))
+
 beforeEach(async () => {
     resetGraphStoreForTests()
     await medium.resetMediumForTests()
@@ -28,6 +41,8 @@ beforeEach(async () => {
     await useLifecycle().registerAllGraphs()
     const store = useGraphStore()
     await store.loadGraphToView(golden.id)
+
+    vi.clearAllMocks()
 })
 
 describe('useDeleteTool', () => {
@@ -44,14 +59,14 @@ describe('useDeleteTool', () => {
 
     test('首次 onNodeClick 标记待定', async () => {
         await handler.onNodeClick!('node-g1')
-        expect(handler.highlightNode).toBe('node-g1')
+        expect(mockSetOwnerClasses).toHaveBeenLastCalledWith('delete', ['node-g1'], 'delete-target')
     })
 
     test('两次点击同一节点确认删除', async () => {
         // 目标选 node-g2（无同树其他子图的引用节点指向它）——引用节点 sv-node-4（银图）指向
         // node-g1，删除 node-g1 会使其引用悬空被树级不变量整批拒绝
         await handler.onNodeClick!('node-g2')
-        expect(handler.highlightNode).toBe('node-g2')
+        expect(mockSetOwnerClasses).toHaveBeenLastCalledWith('delete', ['node-g2'], 'delete-target')
         await handler.onNodeClick!('node-g2')
 
         const store = useGraphStore()
@@ -98,15 +113,27 @@ describe('useDeleteTool', () => {
 
     test('两次点击不同节点切换目标', async () => {
         await handler.onNodeClick!('node-g1')
-        expect(handler.highlightNode).toBe('node-g1')
         await handler.onNodeClick!('node-g2')
-        expect(handler.highlightNode).toBe('node-g2')
+        expect(mockSetOwnerClasses).toHaveBeenLastCalledWith('delete', ['node-g2'], 'delete-target')
     })
 
-    test('deactivate 清空 pending 状态', async () => {
+    test('点击边时推送边 id，并清掉先前的节点高亮', async () => {
+        await handler.onNodeClick!('node-g1')
+        await handler.onEdgeClick!('edge-g12')
+        expect(mockSetOwnerClasses).toHaveBeenLastCalledWith('delete', ['edge-g12'], 'delete-target')
+    })
+
+    test('确认删除成功后清空 delete-target 视觉', async () => {
+        await handler.onNodeClick!('node-g2')
+        await handler.onNodeClick!('node-g2')
+        expect(mockSetOwnerClasses).toHaveBeenLastCalledWith('delete', [], 'delete-target')
+    })
+
+    test('deactivate 清空 pending 状态与 delete-target 视觉', async () => {
         await handler.onNodeClick!('node-g1')
         handler.deactivate()
-        expect(handler.highlightNode).toBeNull()
+        expect(mockSetOwnerClasses).toHaveBeenLastCalledWith('delete', [], 'delete-target')
+        expect(handler.notification).toBeNull()
         expect(handler.isActive).toBe(false)
     })
 

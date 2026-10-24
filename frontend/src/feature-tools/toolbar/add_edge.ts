@@ -24,7 +24,7 @@ import type { ToolId, ToolHandler, ToolNotification } from '../types'
 export function useAddEdgeTool(kind: 'real' | 'virtual', direction: 'directed' | 'undirected'): ToolHandler {
     const graphStore = useGraphStore()
     const operations = useGraphOperation()
-    const { syncFromGraphData, addNodeClass, clearAllPreviews } = useRenderer()
+    const { syncFromGraphData, setOwnerClasses, clearAllPreviews } = useRenderer()
     const id: ToolId = `add-${kind}-${direction}`
 
     const isActive = ref(false)
@@ -121,16 +121,12 @@ export function useAddEdgeTool(kind: 'real' | 'virtual', direction: 'directed' |
         // 没有选中起始节点时跳过渲染同步
         if (hoverTargetId.value === null) return
 
-        clearAllPreviews('add-edge')
-
         if (graphStore.graphView) {
             syncFromGraphData(graphStore.graphView)
         }
 
-        // source 仍选中——切回真实图后需重施 source 高亮
-        if (sourceNodeId.value !== null) {
-            addNodeClass(sourceNodeId.value, 'edge-source-target', 'add-edge')
-        }
+        // source 仍选中——预览碰撞集合清空，source 高亮保留
+        declareAddEdgeVisuals([])
 
         hoverTargetId.value = null
     }
@@ -147,10 +143,10 @@ export function useAddEdgeTool(kind: 'real' | 'virtual', direction: 'directed' |
      *     3. Graph.vue 内的 watch(graphView) 会自动触发 syncFromGraphData 同步真实图，无需手动 sync。
      */
     async function onNodeClick(nodeId: NodeId): Promise<void> {
-        // 第一次点击：记录 source 并施加起点高亮
+        // 第一次点击：记录 source 并声明起点高亮
         if (sourceNodeId.value === null) {
             sourceNodeId.value = nodeId
-            addNodeClass(nodeId, 'edge-source-target', 'add-edge')
+            declareAddEdgeVisuals([])
             return
         }
 
@@ -219,17 +215,31 @@ export function useAddEdgeTool(kind: 'real' | 'virtual', direction: 'directed' |
     ): void {
         if (sourceNodeId.value === null) return
 
-        // 整图切换到预览图——sync 清空 class，以下 class 必须在 sync 后重施
         syncFromGraphData(previewGraph)
-        addNodeClass(sourceNodeId.value, 'edge-source-target', 'add-edge')
+
+        const collidingNodeIds: NodeId[] = []
         if (sourceCollides) {
-            addNodeClass(sourceNodeId.value, 'preview-collision', 'add-edge')
+            collidingNodeIds.push(sourceNodeId.value)
         }
         if (targetCollides) {
-            addNodeClass(targetId, 'preview-collision', 'add-edge')
+            collidingNodeIds.push(targetId)
         }
 
+        declareAddEdgeVisuals(collidingNodeIds)
+
         hoverTargetId.value = targetId
+    }
+
+    /**
+     * 声明加边工具当前的视觉集合：source 高亮与碰撞标记各为一个整体集合。
+     *
+     * @param collidingNodeIds - 本次预览中碰撞的节点；无碰撞时传空数组以摘掉上一次的红框
+     */
+    function declareAddEdgeVisuals(collidingNodeIds: readonly NodeId[]): void {
+        const sourceId = sourceNodeId.value
+
+        setOwnerClasses('add-edge', sourceId === null ? [] : [sourceId], 'edge-source-target')
+        setOwnerClasses('add-edge', collidingNodeIds, 'preview-collision')
     }
 
     const handler: ToolHandler = {

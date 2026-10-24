@@ -33,17 +33,17 @@ import { useAddEdgeTool } from './add_edge'
 // ── vi.hoisted：共享 mock 函数 ──
 // vi.mock 是文件级，vi.hoisted 保证 mock 函数在 factory 闭包与测试代码间共享同一实例。
 
-const { mockPreviewAddEdge, mockSyncFromGraphData, mockAddNodeClass, mockClearAllPreviews } = vi.hoisted(() => ({
+const { mockPreviewAddEdge, mockSyncFromGraphData, mockSetOwnerClasses, mockClearAllPreviews } = vi.hoisted(() => ({
     mockPreviewAddEdge: vi.fn(),
     mockSyncFromGraphData: vi.fn(),
-    mockAddNodeClass: vi.fn(),
+    mockSetOwnerClasses: vi.fn(),
     mockClearAllPreviews: vi.fn(),
 }))
 
 vi.mock('@/cytoscape/useRenderer', () => ({
     useRenderer: () => ({
         syncFromGraphData: mockSyncFromGraphData,
-        addNodeClass: mockAddNodeClass,
+        setOwnerClasses: mockSetOwnerClasses,
         clearAllPreviews: mockClearAllPreviews,
     }),
 }))
@@ -89,9 +89,9 @@ describe('useAddEdgeTool', () => {
         expect(handler.isActive).toBe(true)
     })
 
-    test('首次 onNodeClick 记录 source 并施加起点高亮', async () => {
+    test('首次 onNodeClick 记录 source 并声明起点高亮', async () => {
         await handler.onNodeClick!('node-g1')
-        expect(mockAddNodeClass).toHaveBeenCalledWith('node-g1', 'edge-source-target', 'add-edge')
+        expect(mockSetOwnerClasses).toHaveBeenCalledWith('add-edge', ['node-g1'], 'edge-source-target')
     })
 
     test('cursorClass 变化', async () => {
@@ -164,7 +164,7 @@ describe('两次点击添加边', () => {
         expect(mockClearAllPreviews).toHaveBeenCalledWith('add-edge')
         // source 复位后，下一次点击应重新记录 source
         await handler.onNodeClick!('node-g2')
-        expect(mockAddNodeClass).toHaveBeenLastCalledWith('node-g2', 'edge-source-target', 'add-edge')
+        expect(mockSetOwnerClasses).toHaveBeenCalledWith('add-edge', ['node-g2'], 'edge-source-target')
     })
 
     test('第二次可继续加边', async () => {
@@ -263,7 +263,7 @@ describe('hover 预览', () => {
         handler.onNodeHover!('node-g6')
 
         expect(mockSyncFromGraphData).toHaveBeenCalledWith(useGraphStore().graphView)
-        expect(mockAddNodeClass).toHaveBeenCalledWith('node-g1', 'edge-source-target', 'add-edge')
+        expect(mockSetOwnerClasses).toHaveBeenCalledWith('add-edge', ['node-g1'], 'edge-source-target')
     })
 
     test('hover 后 previewAddEdge 以正确 kind/direction 调用', async () => {
@@ -278,7 +278,7 @@ describe('hover 预览', () => {
         })
     })
 
-    test('source 碰撞时施加 preview-collision', async () => {
+    test('source 碰撞时 preview-collision 集合含 source', async () => {
         await handler.onNodeClick!('node-g1')
         mockPreviewAddEdge.mockReturnValue({
             previewGraph: useGraphStore().graphView,
@@ -288,11 +288,10 @@ describe('hover 预览', () => {
         })
         handler.onNodeHover!('node-g6')
 
-        expect(mockAddNodeClass).toHaveBeenCalledWith('node-g1', 'preview-collision', 'add-edge')
-        expect(mockAddNodeClass).not.toHaveBeenCalledWith('node-g6', 'preview-collision', 'add-edge')
+        expect(mockSetOwnerClasses).toHaveBeenLastCalledWith('add-edge', ['node-g1'], 'preview-collision')
     })
 
-    test('target 碰撞时施加 preview-collision', async () => {
+    test('target 碰撞时 preview-collision 集合含 target', async () => {
         await handler.onNodeClick!('node-g1')
         mockPreviewAddEdge.mockReturnValue({
             previewGraph: useGraphStore().graphView,
@@ -302,8 +301,7 @@ describe('hover 预览', () => {
         })
         handler.onNodeHover!('node-g6')
 
-        expect(mockAddNodeClass).toHaveBeenCalledWith('node-g6', 'preview-collision', 'add-edge')
-        expect(mockAddNodeClass).not.toHaveBeenCalledWith('node-g1', 'preview-collision', 'add-edge')
+        expect(mockSetOwnerClasses).toHaveBeenLastCalledWith('add-edge', ['node-g6'], 'preview-collision')
     })
 
     test('valid=false 时不切换预览图', async () => {
@@ -324,9 +322,9 @@ describe('hover 预览', () => {
         handler.onNodeHover!('node-g6')
         handler.onNodeHoverOut!('node-g6')
 
-        expect(mockClearAllPreviews).toHaveBeenCalledWith('add-edge')
         expect(mockSyncFromGraphData).toHaveBeenLastCalledWith(useGraphStore().graphView)
-        expect(mockAddNodeClass).toHaveBeenLastCalledWith('node-g1', 'edge-source-target', 'add-edge')
+        expect(mockSetOwnerClasses).toHaveBeenCalledWith('add-edge', ['node-g1'], 'edge-source-target')
+        expect(mockSetOwnerClasses).toHaveBeenLastCalledWith('add-edge', [], 'preview-collision')
     })
 })
 

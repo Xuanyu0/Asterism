@@ -47,8 +47,7 @@ import type { ToolId, ToolHandler, ToolNotification } from '../types'
 export function useMoveNodeTool(): ToolHandler {
     const graphStore = useGraphStore()
     const operations = useGraphOperation()
-    const { syncFromGraphData, getNodePosition, addNodeClass, removeNodeClass, clearAllPreviews, trackCursor } =
-        useRenderer()
+    const { syncFromGraphData, getNodePosition, setOwnerClasses, trackCursor } = useRenderer()
     const id: ToolId = 'move'
 
     // ── 命令式变量 ──
@@ -122,7 +121,7 @@ export function useMoveNodeTool(): ToolHandler {
      *
      *     1. 停止光标追踪。
      *     2. 已拾取状态下弹回节点到原位。
-     *     3. 清理本工具施加的全部 class。
+     *     3. 清空本工具的视觉集合。
      *     4. 重置全部状态。
      */
     function deactivate(): void {
@@ -131,7 +130,7 @@ export function useMoveNodeTool(): ToolHandler {
             stopCursorTracking = null
         }
 
-        // cancelPick 内部调 clearAllPreviews('move') + syncFromGraphData(真实GraphData)，
+        // cancelPick 内部清空视觉集合 + syncFromGraphData(真实GraphData)，
         // 同时覆盖已拾取回退和 class 清理
         if (isPicked.value) {
             cancelPick()
@@ -168,11 +167,10 @@ export function useMoveNodeTool(): ToolHandler {
 
             // 立即将节点吸附至当前光标位置并渲染预览（利用 trackCursor 持续追踪的最后模型坐标）
             if (lastModelPos) {
-                // applyPreviewMove 内部 sync 后重施 move-picked，无需单独加 class
                 applyPreviewMove(lastModelPos)
             } else {
-                // 无最后坐标（罕见）：仅施加半透明 class，位置不动
-                addNodeClass(nodeId, 'move-picked', 'move')
+                // 无最后坐标（罕见）：只声明拾取态，位置不动
+                declareMoveVisuals(pickedNodeId, false)
             }
         } else {
             // ── 已拾取 → 放置尝试 ──
@@ -196,12 +194,8 @@ export function useMoveNodeTool(): ToolHandler {
 
         const { previewGraph, collides } = previewMoveNode(graphStore.graphView, pickedNodeId, pos)
 
-        // 整图切换到预览图——sync 清空 class，以下 class 必须在 sync 后重施
         syncFromGraphData(previewGraph)
-        addNodeClass(pickedNodeId, 'move-picked', 'move')
-        if (collides) {
-            addNodeClass(pickedNodeId, 'preview-collision', 'move')
-        }
+        declareMoveVisuals(pickedNodeId, collides)
     }
 
     // ── 取消拾取 ──
@@ -216,14 +210,14 @@ export function useMoveNodeTool(): ToolHandler {
      *     1. 整图切回真实图（syncFromGraphData）——位置 / 边宽 / class 一次全部恢复。
      *        不再用 resetNodePosition：sync 已同时刷新 renderer 位置记录，
      *        resetNodePosition 只会恢复到最近一次 sync 的预览位置。
-     *     2. 清除本工具施加的全部 class（碰撞红、半透明）。
+     *     2. 清空本工具的视觉集合（半透明与碰撞红）。
      *     3. 不停止 trackCursor（继续追踪，下次 idle → picked 无需重新绑定）。
      */
     function cancelPick(): void {
         if (pickedNodeId === null) return
 
-        // 弹回：整图切回真实图——位置 / 边宽 / class 由 sync 一次全部恢复
-        clearAllPreviews('move')
+        // 弹回：整图切回真实图——位置 / 边宽由 sync 恢复，class 由声明集合清空后重放
+        declareMoveVisuals(null, false)
         if (graphStore.graphView) {
             syncFromGraphData(graphStore.graphView)
         }
@@ -263,8 +257,7 @@ export function useMoveNodeTool(): ToolHandler {
 
         // 有碰撞 → 拒绝放置
         if (hasErrors(result.issues)) {
-            // 红色高亮（后续 preview sync 时若无碰撞会自动清除）
-            addNodeClass(pickedNodeId, 'preview-collision', 'move')
+            declareMoveVisuals(pickedNodeId, true)
             // 显示碰撞通知
             collisionMessage.value = '节点在目标位置与已有节点碰撞，无法放置。'
             return
@@ -276,8 +269,7 @@ export function useMoveNodeTool(): ToolHandler {
         })
 
         if (validation.valid) {
-            // 清除透明度 preview
-            removeNodeClass(pickedNodeId, 'move-picked', 'move')
+            declareMoveVisuals(null, false)
 
             // 重置状态
             pickedNodeId = null
@@ -286,6 +278,25 @@ export function useMoveNodeTool(): ToolHandler {
         }
         // validation.valid === false 理论上不可达
         // （compose 已通过的操作 execute 阶段不会失败）——防御性保留
+    }
+
+    // ── 私有辅助：视觉声明 ──
+
+    /**
+     * 声明移动工具当前的视觉集合。
+     *
+     * @remarks
+     * 两个 class 各自声明为一个整体集合：未拾取 / 未碰撞时该集合为空，
+     * 空集合声明会摘掉上一次预览留下的 class（碰撞红框不会粘在节点上）。
+     *
+     * @param pickedId - 当前拾取节点；null 表示未拾取
+     * @param collides - 当前预览位置是否碰撞
+     */
+    function declareMoveVisuals(pickedId: NodeId | null, collides: boolean): void {
+        const pickedIds = pickedId === null ? [] : [pickedId]
+
+        setOwnerClasses('move', pickedIds, 'move-picked')
+        setOwnerClasses('move', collides ? pickedIds : [], 'preview-collision')
     }
 
     // ── 公开 API ──

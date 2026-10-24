@@ -31,7 +31,7 @@ import { generateNodeId } from '@my-project/graph-engine'
 import { useRenderer } from '@/cytoscape/useRenderer'
 import { previewAddNode } from '@/feature-tools/preview/preview_engine'
 
-import type { KnowledgeNodeData, KnowledgeNodeKind, NodePosition } from '@my-project/graph-engine'
+import type { KnowledgeNodeData, KnowledgeNodeKind, NodeId, NodePosition } from '@my-project/graph-engine'
 
 import type { ToolId, ToolHandler, ToolNotification } from '../types'
 
@@ -57,7 +57,7 @@ export interface DraftNode {
 export function useAddNodeTool(kind: 'real' | 'virtual'): ToolHandler {
     const graphStore = useGraphStore()
     const operations = useGraphOperation()
-    const { syncFromGraphData, addNodeClass, clearAllPreviews, trackCursor } = useRenderer()
+    const { syncFromGraphData, setOwnerClasses, clearAllPreviews, trackCursor } = useRenderer()
 
     const id: ToolId = kind === 'real' ? 'add-real-node' : 'add-virtual-node'
 
@@ -217,9 +217,6 @@ export function useAddNodeTool(kind: 'real' | 'virtual'): ToolHandler {
     /**
      * 在当前光标位置应用添加节点预览：整图切到预览图（含占位节点），碰撞时叠加红色高亮。
      *
-     * @remarks
-     * sync 会清空全部 class，因此占位 / 碰撞 class 必须在 sync 后重施。
-     *
      * @param pos - 当前光标模型坐标
      * @returns collides 为该位置是否与已有节点碰撞（调用方据此决定是否允许落定）；
      *          nodeId 为预览生成的占位节点 ID（graphView 缺失时为 null，
@@ -234,12 +231,20 @@ export function useAddNodeTool(kind: 'real' | 'virtual'): ToolHandler {
         const { previewGraph, collides, nodeId } = previewAddNode(graphStore.graphView, pos, kind)
 
         syncFromGraphData(previewGraph)
-        addNodeClass(nodeId, 'add-node-preview', 'add-node')
-        if (collides) {
-            addNodeClass(nodeId, 'preview-collision', 'add-node')
-        }
+        declareAddNodeVisuals(nodeId, collides)
 
         return { collides, nodeId }
+    }
+
+    /**
+     * 声明添加节点工具当前的视觉集合：占位节点与碰撞标记各为一个整体集合。
+     *
+     * @param nodeId - 预览占位节点 ID
+     * @param collides - 该位置是否碰撞；无碰撞时碰撞集合为空，摘掉上一次的红框
+     */
+    function declareAddNodeVisuals(nodeId: NodeId, collides: boolean): void {
+        setOwnerClasses('add-node', [nodeId], 'add-node-preview')
+        setOwnerClasses('add-node', collides ? [nodeId] : [], 'preview-collision')
     }
 
     return {
