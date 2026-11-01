@@ -9,7 +9,7 @@
                 class="cursor-pointer rounded-full border border-slate-300 bg-white px-2 py-2 text-xs whitespace-nowrap transition-all duration-150 hover:-translate-y-px hover:bg-blue-50 hover:shadow-sm data-active:border-blue-500 data-active:bg-blue-200"
                 v-bind:data-active="activeToolId === btn.id ? '' : undefined"
                 v-bind:title="btn.label"
-                v-on:click="activateTool(btn)"
+                v-on:click="activateTool(btn, $event)"
             >
                 <component v-bind:is="btn.icon" class="pointer-events-none size-4" v-bind:class="btn.iconClass" />
             </button>
@@ -51,13 +51,24 @@ onMounted(() => {
 
 // ── 工具激活/取消 ──
 
-function activateTool(btn: (typeof permanentToolbar)[number]): void {
+/**
+ * 功能：
+ *
+ *     激活或取消该按钮对应的工具。
+ *
+ * 规则：
+ *
+ *     点完把焦点还给页面：焦点留在按钮上时，Space / Enter 会被浏览器解释成「再点一次」，
+ *     Alt 的默认行为也会绕过键盘守卫。
+ */
+function activateTool(btn: (typeof permanentToolbar)[number], event: MouseEvent): void {
     if (activeToolId.value === btn.id) {
         mediator.deactivate()
-        return
+    } else {
+        mediator.activate(btn.id)
     }
 
-    mediator.activate(btn.id)
+    ;(event.currentTarget as HTMLElement | null)?.blur()
 }
 
 // ── 组边界判定（私有辅助）──
