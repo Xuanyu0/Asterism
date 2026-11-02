@@ -1,0 +1,156 @@
+/**
+ * 输入层的词汇表：五维事件、绑定、子工具分组与工具。
+ *
+ * @remarks
+ * 本目录是零外部依赖的叶子，只认识 DOM 事件与自己定义的词汇；术语含义见开发术语表。
+ * 真实事件永远取具体值，模式可以取通配；通配只出现在模式一侧。
+ */
+
+/** 容器局部像素坐标。 */
+export interface Point {
+    x: number
+    y: number
+}
+
+/** 指针下方的命中种类。 */
+export type Hit = 'none' | 'node' | 'edge'
+
+/**
+ * 一次命中查询的结果。
+ *
+ * @remarks
+ * `targetId` 只在命中节点或边时给出；空白命中没有 id。
+ */
+export interface HitProbe {
+    hit: Hit
+    targetId?: string
+}
+
+/** 指针状态快照：位置 + 命中。 */
+export interface PointerSnapshot extends HitProbe {
+    position: Point
+}
+
+/**
+ * 修饰键的规范组合，顺序固定 `ctrl → alt → shift`，共八种取值（含空串）。
+ *
+ * @remarks
+ * 顺序固定使同一组修饰键只有一个字符串表示，`ctrl+alt` 与 `alt+ctrl` 不会同时存在。
+ */
+export type Modifiers = '' | 'ctrl' | 'alt' | 'shift' | 'ctrl+alt' | 'ctrl+shift' | 'alt+shift' | 'ctrl+alt+shift'
+
+/** 指针按键。 */
+export type PointerKey = 'left' | 'middle' | 'right'
+
+/**
+ * 指针按键事件的形态：一次按键交互的完整生命周期。
+ *
+ * @remarks
+ * 每次按下恰好有一个终结——松开或中止（指针被系统中止、捕获丢失、窗口失焦）。
+ */
+export type PointerKeyForm = 'press' | 'release' | 'click' | 'double-click' | 'abort'
+
+/** 键盘的一次按下或松开：没有单击与双击，也没有「第几键」。 */
+export interface KeyInputEvent {
+    device: 'key'
+    key: string
+    form: 'press' | 'release'
+    hit: Hit | '*'
+    modifiers: Modifiers | '*'
+}
+
+/**
+ * 指针按键的一次交互。
+ *
+ * @remarks
+ * 形态覆盖整个生命周期：按下 / 松开 / 单击 / 双击 / 中止。
+ * 每次按下恰好有一个终结——松开或中止（指针被系统中止、捕获丢失、窗口失焦）。
+ */
+export interface PointerButtonInputEvent {
+    device: 'pointer'
+    key: PointerKey
+    form: PointerKeyForm
+    hit: Hit | '*'
+    modifiers: Modifiers | '*'
+}
+
+/** 指针移动：没有按键参与。 */
+export interface PointerMoveInputEvent {
+    device: 'pointer'
+    form: 'move'
+    hit: Hit | '*'
+    modifiers: Modifiers | '*'
+}
+
+/** 指针滚轮：没有按键，`delta` 由捕获者归一后随真实事件携带。 */
+export interface PointerWheelInputEvent {
+    device: 'pointer'
+    form: 'wheel'
+    hit: Hit | '*'
+    modifiers: Modifiers | '*'
+    /**
+     * 归一后的滚动量，正数向下 / 向后。
+     *
+     * @remarks
+     * 可选是为了让模式能省略它——绑定只关心「滚了」，不关心滚多少；真实事件总是携带。
+     */
+    delta?: number
+}
+
+/**
+ * 一次输入。
+ *
+ * @remarks
+ * 四个变体按「有没有按键 / 有没有载荷」划分，非法组合写不出来。
+ */
+export type InputEvent = KeyInputEvent | PointerButtonInputEvent | PointerMoveInputEvent | PointerWheelInputEvent
+
+/**
+ * 事件骨架：四个变体各自去掉“命中”与“修饰键”后剩下的部分。
+ *
+ * @remarks
+ * 合成事件时据此补上当前命中与修饰键；声明糖也在此之上补默认值。
+ * 逐成员 `Omit`：`keyof` 对联合取交集，写 `Omit<InputEvent, …>` 会把四个变体塌成一个只剩公共字段的对象。
+ */
+export type EventSkeleton =
+    | Omit<KeyInputEvent, 'hit' | 'modifiers'>
+    | Omit<PointerButtonInputEvent, 'hit' | 'modifiers'>
+    | Omit<PointerMoveInputEvent, 'hit' | 'modifiers'>
+    | Omit<PointerWheelInputEvent, 'hit' | 'modifiers'>
+
+/** 指针右侧徽标画什么；`tone` 只区分常规与非法。 */
+export interface BindingHint {
+    glyph: string
+    tone?: 'invalid'
+}
+
+/** 一条绑定：事件模式 + 可选提示 + 处理函数。 */
+export interface Binding {
+    /** 事件模式；真实事件须落在其中。 */
+    when: InputEvent
+    /** 徽标提示；不给就不画 */
+    hint?: BindingHint
+    /**
+     * 命中时执行。
+     *
+     * @returns 无返回值，或一个 Promise；拒绝由分派器交给注入的上报函数。
+     */
+    run(event: InputEvent): void | Promise<void>
+}
+
+/**
+ * 一个工具的绑定，按子工具分组。
+ *
+ * @remarks
+ * 键就是子工具名，`null` 表示工具顶层。绑定上没有子工具字段——它是查表的键。
+ */
+export type SubToolBindings = ReadonlyMap<string | null, readonly Binding[]>
+
+/** 一个工具：绑定表 + 子工具（派生值）+ 生命周期。 */
+export interface Tool {
+    bindings: SubToolBindings
+    /** 当前子工具名；必须是派生值，不能是存储的副本。 */
+    subTool(): string | null
+    activate?(): void
+    deactivate?(): void
+}
