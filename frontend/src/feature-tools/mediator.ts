@@ -14,6 +14,8 @@ import { ref, shallowRef, type ShallowRef, type Ref } from 'vue'
 
 import type { NodeId, EdgeId } from '@my-project/graph-engine'
 
+import type { Binding } from '@/input/types'
+
 import type { ToolId, ToolHandler } from './types'
 import { useDefaultTool } from './default_tool'
 import { useFloatingWindow } from '@/composables/useFloatingWindow'
@@ -107,6 +109,32 @@ export interface ToolMediatorAPI {
 
     /** 画布右键：取消当前工具（最终会恢复为 default）。 */
     onRightClick(): void
+
+    /**
+     * 写入全局绑定表。
+     *
+     * @remarks
+     * 首次调用即定稿：重复调用抛错，避免后到者悄悄替换已生效的相机绑定。
+     * 不经 `useToolMediator()` 的构造参数注入——该函数有无参调用点，构造参数会退化成“谁先调用谁定表”。
+     *
+     * @param bindings - 与激活工具无关、始终生效的绑定
+     * @throws 全局绑定表已注入过时抛错
+     */
+    setGlobalBindings(bindings: readonly Binding[]): void
+
+    /**
+     * 是否已注入全局绑定表。
+     *
+     * @returns 已注入为 true；装配层据此守卫重挂载（HMR / 路由重建），避免二次注入中断挂载流程
+     */
+    hasGlobalBindings(): boolean
+
+    /**
+     * 当前激活的绑定。
+     *
+     * @returns 全局绑定表；工具侧绑定尚未接入，未注入时为空数组
+     */
+    activeBindings(): readonly Binding[]
 }
 
 let singleton: ToolMediatorAPI | null = null
@@ -129,10 +157,18 @@ export function useToolMediator(): ToolMediatorAPI {
     return singleton
 }
 
-function createMediator(): ToolMediatorAPI {
+/**
+ * 造一份独立的中介者实例；不注册为单例。
+ *
+ * @returns 独立的工具中介者，内部自带 default 工具并已激活
+ */
+export function createMediator(): ToolMediatorAPI {
     // ── 状态 ──
 
     const handlerRegistry: Map<ToolId, ToolHandler> = new Map()
+
+    /** 全局绑定表；null 表示尚未注入，注入一次即定稿。 */
+    let globalBindings: readonly Binding[] | null = null
 
     // 自动注册 default 兜底 handler 并初始激活——不存在"无工具"状态
     const defaultHandler = useDefaultTool()
@@ -144,6 +180,22 @@ function createMediator(): ToolMediatorAPI {
 
     function register(id: ToolId, handler: ToolHandler): void {
         handlerRegistry.set(id, handler)
+    }
+
+    function setGlobalBindings(bindings: readonly Binding[]): void {
+        if (globalBindings !== null) {
+            throw new Error('[useToolMediator] 全局绑定表只能注入一次：首次注入即定稿')
+        }
+
+        globalBindings = bindings
+    }
+
+    function activeBindings(): readonly Binding[] {
+        return globalBindings ?? []
+    }
+
+    function hasGlobalBindings(): boolean {
+        return globalBindings !== null
     }
 
     function activate(id: ToolId): void {
@@ -209,7 +261,10 @@ function createMediator(): ToolMediatorAPI {
     }
 
     function onBoxSelectionEnded(nodeIds: NodeId[], modifiers: { altKey: boolean }): void {
-        catchHandlerRejection(activeToolId.value, activeHandler.value?.multiSelection?.onBoxSelectionEnded(nodeIds, modifiers))
+        catchHandlerRejection(
+            activeToolId.value,
+            activeHandler.value?.multiSelection?.onBoxSelectionEnded(nodeIds, modifiers),
+        )
     }
 
     function onConfirmSelection(): void {
@@ -241,6 +296,9 @@ function createMediator(): ToolMediatorAPI {
         onConfirmSelection,
         onClearSelection,
         onRightClick,
+        setGlobalBindings,
+        hasGlobalBindings,
+        activeBindings,
     }
     return api
 }
