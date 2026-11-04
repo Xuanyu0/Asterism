@@ -141,9 +141,9 @@ export interface ToolHandler {
      * 3. 由 mediator 按活跃工具转发，装配层不直接读取工具内部状态。
      */
     readonly multiSelection?: {
-        /** 
+        /**
          * 当前是否接受左键框选。按手势发生时刻求值，工具可在 picked 等状态下临时关闭。
-         * 
+         *
          * @remarks
          * 实现方请用 getter 实现
          */
@@ -153,7 +153,7 @@ export interface ToolHandler {
          * 框选结束。
          *
          * @param nodeIds - 与框选矩形相交的节点（已去重；边不参与框选）
-         * @param modifiers - `altKey` 为真表示「只加不减」（union），否则翻转（flip，见 `selection.applyBox`）
+         * @param modifiers - `altKey` 为真表示“只加不减”（union），否则翻转（flip，见 `capabilities/selection.ts` 的 `applyBox`）
          */
         onBoxSelectionEnded(nodeIds: NodeId[], modifiers: { altKey: boolean }): void | Promise<void>
 
