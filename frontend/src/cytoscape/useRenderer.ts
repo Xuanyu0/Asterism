@@ -19,10 +19,13 @@ import type { Ref } from 'vue'
 import type { GraphData, NodeId, NodePosition } from '@my-project/graph-engine'
 import { DEFAULT_LAYOUT_PARAMETERS } from '@my-project/graph-engine'
 
+import type { HitProbe, Point } from '@/input/types'
+
 import type { CanvasGestureHandle } from './cy_canvas_gestures'
 import type { CyEventBinding, CyInteractionHandlers } from './cy_interaction'
 
 import { attachCanvasGestures } from './cy_canvas_gestures'
+import { toModelPosition } from './cy_coords'
 import { mapGraphDataToCyElements } from './cy_element_mapper'
 import { bindCyEvents } from './cy_interaction'
 import { createCytoscapeStyle } from './cy_style'
@@ -56,7 +59,7 @@ interface RendererAPI {
      *
      * @remarks
      * 只能在 `containerRef.value` 存在后调用；容器缺失时静默返回。
-     * 相机只保留中键平移：Cytoscape 的左键平移在初始化即关闭。
+     * 相机不接受 Cytoscape 的原生平移与缩放：二者在初始化即关闭，中键平移走手势层，缩放经 {@link zoomTo}。
      *
      * @param handlers - 调用方提供的语义交互处理器，经 `bindCyEvents` 绑定到实例
      */
@@ -205,6 +208,40 @@ interface RendererAPI {
      * @returns 可重算的锚定句柄 { update, destroy }
      */
     attachPopper(elementId: string, contentEl: HTMLElement, options?: PopperAnchorOptions): PopperAnchorHandle
+
+    /**
+     * 查询容器局部坐标下方的最近元素。
+     *
+     * @remarks
+     * 坐标先经 {@link toModelPosition} 逆变换再交给 Cytoscape 的命中算法——它按元素模型位置比较距离。
+     * 渲染器或其命中方法不可用时按空白处理，不抛错。
+     *
+     * @param position - 容器局部像素坐标
+     * @returns 命中的节点 / 边与其 ID；无命中时为 `{ hit: 'none' }`
+     */
+    resolveHit(position: Point): HitProbe
+
+    /**
+     * 读取当前缩放级别。
+     *
+     * @returns 未挂载时为 `1`
+     */
+    getZoom(): number
+
+    /**
+     * 按容器局部位移平移视口。
+     *
+     * @param delta - 容器局部像素位移；未挂载时静默忽略
+     */
+    panBy(delta: Point): void
+
+    /**
+     * 缩放到指定级别。
+     *
+     * @param level - 目标级别，超出 Cytoscape 构造配置的范围时被截断
+     * @param anchor - 缩放锚点（容器局部坐标）；未挂载时静默忽略
+     */
+    zoomTo(level: number, anchor: Point): void
 }
 
 /**
@@ -275,7 +312,10 @@ export function useRenderer(containerRef?: Ref<HTMLElement | null>): RendererAPI
                 name: 'preset', // 必须用 preset，避免自动布局覆盖 GraphData.position
             },
             userPanningEnabled: false,
-            userZoomingEnabled: true,
+            // 缩放同样关：滚轮经输入层调 zoomTo，Cy 原生处理器不再参与
+            userZoomingEnabled: false,
+            minZoom: 0.2,
+            maxZoom: 3,
             autoungrabify: true,
             /** 关掉 Cy 原生选中与原生框选：选中态由 class 表达，避免出现第二套选中真相。 */
             autounselectify: true,
@@ -407,7 +447,7 @@ export function useRenderer(containerRef?: Ref<HTMLElement | null>): RendererAPI
             return
         }
 
-        const byClass = elementClassesByOwner.get(owner) ?? new Map<string, Set<string>>()  // Map.get() 无 get or create
+        const byClass = elementClassesByOwner.get(owner) ?? new Map<string, Set<string>>() // Map.get() 无 get or create
         const previousIds = byClass.get(className) ?? new Set<string>()
         const nextIds = new Set(elementIds)
 
@@ -468,11 +508,8 @@ export function useRenderer(containerRef?: Ref<HTMLElement | null>): RendererAPI
 
         const handler = (event: MouseEvent) => {
             const rect = container.getBoundingClientRect()
-            const modelPos = {
-                x: (event.clientX - rect.left - currentCy.pan().x) / currentCy.zoom(),
-                y: (event.clientY - rect.top - currentCy.pan().y) / currentCy.zoom(),
-            }
-            callback(modelPos)
+            const position = { x: event.clientX - rect.left, y: event.clientY - rect.top }
+            callback(toModelPosition(position, currentCy.pan(), currentCy.zoom()))
         }
 
         container.addEventListener('mousemove', handler)
@@ -502,6 +539,40 @@ export function useRenderer(containerRef?: Ref<HTMLElement | null>): RendererAPI
         }
 
         return attachElementPopper(cy, elementId, contentEl, options)
+    }
+
+    // ── 相机原语 ──
+
+    function resolveHit(position: Point): HitProbe {
+        const currentCy = cy
+        if (!currentCy) {
+            return { hit: 'none' }
+        }
+
+        const renderer = (currentCy as Core & { renderer?(): CyRendererHitTest | undefined }).renderer?.()
+        if (!renderer || typeof renderer.findNearestElement !== 'function') {
+            return { hit: 'none' }
+        }
+
+        const model = toModelPosition(position, currentCy.pan(), currentCy.zoom())
+        const element = renderer.findNearestElement(model.x, model.y, true, false)
+        if (!element) {
+            return { hit: 'none' }
+        }
+
+        return element.isNode() ? { hit: 'node', targetId: element.id() } : { hit: 'edge', targetId: element.id() }
+    }
+
+    function getZoom(): number {
+        return cy ? cy.zoom() : 1
+    }
+
+    function panBy(delta: Point): void {
+        cy?.panBy(delta)
+    }
+
+    function zoomTo(level: number, anchor: Point): void {
+        cy?.zoom({ level, renderedPosition: anchor })
     }
 
     // ── 私有辅助：元素 class 表 ──
@@ -611,8 +682,27 @@ export function useRenderer(containerRef?: Ref<HTMLElement | null>): RendererAPI
         trackCursor,
         bindBoxSelection,
         attachPopper,
+        resolveHit,
+        getZoom,
+        panBy,
+        zoomTo,
     }
 
     singleton = api
     return api
+}
+
+/** `cy.renderer()` 与 `findNearestElement` 不在 Cytoscape 的公开类型里，只声明本文件用到的形状。 */
+interface CyRendererHitTest {
+    findNearestElement(
+        x: number,
+        y: number,
+        interactiveElementsOnly: boolean,
+        isTouch: boolean,
+    ): CyHitElement | undefined
+}
+
+interface CyHitElement {
+    isNode(): boolean
+    id(): string
 }
