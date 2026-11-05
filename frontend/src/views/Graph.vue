@@ -11,6 +11,7 @@
  * 6. 全局快捷键：撤销 / 重做 / Space·Enter 确认选中 / Esc 清空选中；window 级监听，控件（输入框、按钮）内的按键不上抛
  * 7. 提示与错误：业务校验错误与存储错误合并到同一面板，点击面板外关闭
  * 8. 输入层：捕获者挂载在画布容器上，滚轮经全局绑定表调到相机能力；卸载时先解绑捕获者再销毁渲染器
+ * 9. 绑定反馈：分派器执行后给出的瞬时反馈落在单槽，指针旁显示约 1 秒后淡出
  */
 
 import { ref, computed, onMounted, onBeforeUnmount, watch } from 'vue'
@@ -30,6 +31,7 @@ import { useToolMediator } from '@/feature-tools/mediator'
 import { useDeconstructTool } from '@/feature-tools/cognition/deconstruct'
 import { createViewport } from '@/feature-tools/capabilities/viewport'
 import { createGlobalBindingsOfCanvas } from '@/feature-tools/global_bindings_of_canvas'
+import { attachFlashFeedback, detachFlashFeedback } from '@/feature-tools/ui-feedback/flash_feedback'
 
 import { attachEventCapturer } from '@/input/event_capturer'
 import { createDispatcher } from '@/input/binding_dispatcher'
@@ -49,7 +51,7 @@ const renderer = useRenderer(cyContainer)
 const canvasFocus = useCanvasFocus()
 const mediator = useToolMediator()
 
-/** 输入分派器：激活绑定由 mediator 给出，拒绝统一走开发者通道 */
+/** 输入分派器：激活绑定由 mediator 给出，拒绝走开发者通道 */
 const dispatcher = createDispatcher({
     activeBindings: () => mediator.activeBindings(),
     reportRejection: reportInputRejection,
@@ -282,6 +284,8 @@ onMounted(async () => {
     }
 
     // 挂载事件捕获
+    attachFlashFeedback()
+
     const container = cyContainer.value
     if (container === null) {
         reportInputRejection(new Error('画布容器缺失：输入捕获者未挂载'))
@@ -383,6 +387,7 @@ watch(
 onBeforeUnmount(() => {
     window.removeEventListener('keydown', handleCanvasKeydown)
     window.removeEventListener('pointerdown', handleErrorPanelPointerdown)
+    detachFlashFeedback()
     capturer?.detach()
     capturer = null
     renderer.destroy()

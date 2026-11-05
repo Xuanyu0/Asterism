@@ -1,5 +1,6 @@
 /**
- * 相机能力（`createViewport`）的单元测试：滚轮倍率与锚点、零滚动短路、平移增量与会话边界。
+ * 相机能力（`createViewport`）的单元测试：滚轮倍率与锚点、零滚动短路、平移增量与会话边界、
+ * 当前级别转出。
  *
  * @remarks
  * 渲染层以假原语替换，只验证能力自己算出的数值。
@@ -20,6 +21,12 @@ function fakePrimitives(zoom = 1): {
 
     return { primitives: { getZoom: () => zoom, panBy, zoomTo }, panBy, zoomTo }
 }
+
+test('getZoom：转出注入原语的当前级别', () => {
+    const { primitives } = fakePrimitives(1.75)
+
+    expect(createViewport(primitives).getZoom()).toBe(1.75)
+})
 
 test('zoomByDelta(100)：放大到原级别 × exp(-0.03)，锚点原样透传', () => {
     const { primitives, zoomTo } = fakePrimitives()

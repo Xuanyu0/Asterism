@@ -1,5 +1,5 @@
 /**
- * 相机能力：平移会话的状态与滚轮缩放的换算公式。
+ * 相机能力：平移会话、滚轮缩放与当前级别的读取。
  *
  * @remarks
  * 只算视口“该变成什么样”，平移与缩放经注入的原语落到渲染层：
@@ -24,6 +24,8 @@ export interface ViewportPrimitives {
 
 /** 相机能力：平移会话与滚轮缩放。 */
 export interface Viewport {
+    /** 级别由原语直接给出，能力不缓存 */
+    getZoom(): number
     /** 开始平移，记录起点 */
     beginPan(position: Point): void
     /** 跟随平移；没有进行中的会话时忽略 */
@@ -43,6 +45,10 @@ export interface Viewport {
 export function createViewport(primitives: ViewportPrimitives): Viewport {
     /** 上一次跟随的位置；null 表示没有进行中的平移会话。 */
     let lastPan: Point | null = null
+
+    function getZoom(): number {
+        return primitives.getZoom()
+    }
 
     function beginPan(position: Point): void {
         lastPan = position
@@ -65,5 +71,5 @@ export function createViewport(primitives: ViewportPrimitives): Viewport {
         primitives.zoomTo(primitives.getZoom() * Math.exp(-delta * ZOOM_PER_DELTA), anchor)
     }
 
-    return { beginPan, followPan, endPan, zoomByDelta }
+    return { getZoom, beginPan, followPan, endPan, zoomByDelta }
 }
