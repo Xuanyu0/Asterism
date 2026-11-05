@@ -6,6 +6,8 @@
  * 不产生歧义——顺序不参与决策。
  *
  * 子工具查不到绑定组不在本模块：那属于提供 `activeBindings` 的一方。
+ *
+ * 反馈只在执行成功后触发：`run` 完成才调用 `ui.flash`，拒绝与只查都不触碰它。
  */
 
 import type { Binding, InputEvent } from './types'
@@ -40,7 +42,7 @@ export interface Dispatcher {
 /**
  * 创建分派器。
  *
- * @param dependencies - 激活绑定的提供者与异步拒绝上报出口
+ * @param dependencies - 激活绑定的提供者、拒绝与反馈两个上报出口
  * @returns 两个出口：`dispatch` 执行，`findBinding` 只查
  */
 export function createDispatcher(dependencies: DispatcherDependencies): Dispatcher {
@@ -51,8 +53,12 @@ export function createDispatcher(dependencies: DispatcherDependencies): Dispatch
         if (binding === undefined) return false
 
         try {
-            // 统一成 Promise 再挂 catch：异步拒绝只上报一次
-            void Promise.resolve(binding.run(event)).catch((reason: unknown) => dependencies.reportRejection(reason))
+            // 统一成 Promise 再挂 then / catch：执行成功后触发反馈，拒绝只上报一次
+            void Promise.resolve(binding.run(event))
+                .then(() => {
+                    binding.ui?.flash?.()
+                })
+                .catch((reason: unknown) => dependencies.reportRejection(reason))
         } catch (reason) {
             // 同步抛出与异步拒绝走同一个出口
             dependencies.reportRejection(reason)

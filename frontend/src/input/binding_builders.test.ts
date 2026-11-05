@@ -1,8 +1,10 @@
 /**
- * binding_builders 的单元测试：四类事件的缺省值与提示透传。
+ * binding_builders 的单元测试：四类事件的缺省值与反馈透传。
  */
 
 import { onKey, onMove, onPointer, onWheel } from './binding_builders'
+
+import type { BindingUi } from './types'
 
 const run = (): void => {}
 
@@ -45,11 +47,18 @@ describe('binding_builders', () => {
         expect(onWheel({ run }).when).not.toHaveProperty('delta')
     })
 
-    test('提示与回调原样透传', () => {
-        const hint = { glyph: '⌫', tone: 'invalid' as const }
-        const binding = onKey('delete', 'press', { run, hint })
+    test('反馈与回调原样透传', () => {
+        const ui: BindingUi = { badge: { glyph: '⌫', tone: 'invalid' } }
+        const binding = onKey('delete', 'press', { run, ui })
 
-        expect(binding.hint).toBe(hint)
+        expect(binding.ui).toBe(ui)
         expect(binding.run).toBe(run)
+    })
+
+    test('不给反馈时 ui 为 undefined', () => {
+        expect(onKey('a', 'press', { run }).ui).toBeUndefined()
+        expect(onPointer('left', 'click', { run }).ui).toBeUndefined()
+        expect(onMove({ run }).ui).toBeUndefined()
+        expect(onWheel({ run }).ui).toBeUndefined()
     })
 })

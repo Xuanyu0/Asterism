@@ -120,24 +120,30 @@ export type EventSkeleton =
     | Omit<PointerMoveInputEvent, 'hit' | 'modifiers'>
     | Omit<PointerWheelInputEvent, 'hit' | 'modifiers'>
 
-/** 指针右侧徽标画什么；`tone` 只区分常规与非法。 */
-export interface BindingHint {
-    glyph: string
-    tone?: 'invalid'
+/**
+ * 一条绑定的 UI 反馈。
+ *
+ * @remarks
+ * 1. `badge`：查表即读，不执行也能画
+ * 2. `flash`：执行成功后调用，内部直接呈现，不返回数据
+ */
+export interface BindingUi {
+    badge?: { glyph: string; tone?: 'invalid' }
+    flash?(): void
 }
 
-/** 一条绑定：事件模式 + 可选提示 + 处理函数。 */
+/** 一条绑定：事件模式 + 处理函数 + UI 反馈。 */
 export interface Binding {
     /** 事件模式；真实事件须落在其中。 */
     when: InputEvent
-    /** 徽标提示；不给就不画 */
-    hint?: BindingHint
     /**
      * 命中时执行。
      *
      * @returns 无返回值，或一个 Promise；拒绝由分派器交给注入的上报函数。
      */
     run(event: InputEvent): void | Promise<void>
+    /** UI 反馈；不给就既不画徽标也不弹瞬时反馈。 */
+    ui?: BindingUi
 }
 
 /**

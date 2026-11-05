@@ -7,7 +7,7 @@
  * 糖覆盖不到的形态直接给 {@link Binding} 字面量，糖不是唯一入口；中止不单独造糖，用 `onPointer`。
  */
 
-import type { Binding, BindingHint, Hit, InputEvent, Modifiers, PointerKey, PointerKeyForm } from './types'
+import type { Binding, BindingUi, Hit, InputEvent, Modifiers, PointerKey, PointerKeyForm } from './types'
 
 /** 四种声明糖共享的选项。 */
 export interface BindingOptions {
@@ -21,8 +21,8 @@ export interface BindingOptions {
     modifiers?: Modifiers | '*'
     /** 只在指针命中该种类时生效；缺省 `'*'`（任意）。 */
     hit?: Hit | '*'
-    /** 徽标提示；缺省不画。 */
-    hint?: BindingHint
+    /** UI 反馈；缺省不产出徽标与瞬时反馈。 */
+    ui?: BindingUi
     /** 命中时执行；允许返回 Promise。 */
     run(event: InputEvent): void | Promise<void>
 }
@@ -32,7 +32,7 @@ export interface BindingOptions {
  *
  * @param key - 归一后的键名，如 `space` / `escape` / `ctrl`
  * @param form - 键盘只有按下与松开
- * @param options - 修饰键、命中、提示与回调
+ * @param options - 修饰键、命中、反馈与回调
  * @returns 绑定：命中缺省「任意」，修饰键缺省「不按」
  */
 export function onKey(key: string, form: 'press' | 'release', options: BindingOptions): Binding {
@@ -44,7 +44,7 @@ export function onKey(key: string, form: 'press' | 'release', options: BindingOp
  *
  * @param key - 指针按键
  * @param form - 按下 / 松开 / 单击 / 双击 / 中止
- * @param options - 修饰键、命中、提示与回调
+ * @param options - 修饰键、命中、反馈与回调
  * @returns 绑定：命中缺省「任意」，修饰键缺省「不按」
  */
 export function onPointer(key: PointerKey, form: PointerKeyForm, options: BindingOptions): Binding {
@@ -57,7 +57,7 @@ export function onPointer(key: PointerKey, form: PointerKeyForm, options: Bindin
  * @remarks
  * 移动没有按键参与，所以没有 `key` 参数；修饰键缺省「任意」。
  *
- * @param options - 修饰键、命中、提示与回调
+ * @param options - 修饰键、命中、反馈与回调
  * @returns 绑定：命中缺省「任意」
  */
 export function onMove(options: BindingOptions): Binding {
@@ -73,7 +73,7 @@ export function onMove(options: BindingOptions): Binding {
  * @remarks
  * 模式不写 `delta`——绑定只关心「滚了」，不关心滚多少。
  *
- * @param options - 修饰键、命中、提示与回调
+ * @param options - 修饰键、命中、反馈与回调
  * @returns 绑定：命中缺省「任意」，修饰键缺省「任意」
  */
 export function onWheel(options: BindingOptions): Binding {
@@ -84,5 +84,5 @@ export function onWheel(options: BindingOptions): Binding {
 }
 
 function build(when: InputEvent, options: BindingOptions): Binding {
-    return { when, hint: options.hint, run: options.run }
+    return { when, run: options.run, ui: options.ui }
 }

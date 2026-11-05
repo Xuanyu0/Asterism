@@ -1,5 +1,5 @@
 /**
- * binding_dispatcher 的单元测试：首命中即返回、只查不执行、异步拒绝上报一次、执行后失效一次。
+ * binding_dispatcher 的单元测试：首命中即返回、只查不执行、异步拒绝上报一次、执行后失效一次、
  */
 
 import { onKey } from './binding_builders'
@@ -110,5 +110,68 @@ describe('binding_dispatcher', () => {
 
         expect(reportRejection).toHaveBeenCalledTimes(1)
         expect(reportRejection).toHaveBeenCalledWith(failure)
+    })
+
+    test('同步 run 完成后调用 flash，且不传参数', async () => {
+        const flash = vi.fn()
+        const dispatcher = makeDispatcher([onKey('a', 'press', { run: vi.fn(), ui: { flash } })])
+
+        dispatcher.dispatch(pressA)
+        await new Promise((resolve) => setTimeout(resolve, 0))
+
+        expect(flash).toHaveBeenCalledTimes(1)
+        expect(flash).toHaveBeenCalledWith()
+    })
+
+    test('异步 run 完成后才调用 flash：顺序为 run → flash', async () => {
+        const order: string[] = []
+        const dispatcher = makeDispatcher([
+            onKey('a', 'press', {
+                run: async () => {
+                    await new Promise((resolve) => setTimeout(resolve, 5))
+                    order.push('run')
+                },
+                ui: {
+                    flash: () => {
+                        order.push('flash')
+                    },
+                },
+            }),
+        ])
+
+        dispatcher.dispatch(pressA)
+        await new Promise((resolve) => setTimeout(resolve, 20))
+
+        expect(order).toEqual(['run', 'flash'])
+    })
+
+    test('run 同步抛出：不调用 flash', async () => {
+        const flash = vi.fn()
+        const dispatcher = makeDispatcher(
+            [
+                onKey('a', 'press', {
+                    run: () => {
+                        throw new Error('boom')
+                    },
+                    ui: { flash },
+                }),
+            ],
+            vi.fn(),
+        )
+
+        dispatcher.dispatch(pressA)
+        await new Promise((resolve) => setTimeout(resolve, 0))
+
+        expect(flash).not.toHaveBeenCalled()
+    })
+
+    test('只查不执行：findBinding 不调用 flash', async () => {
+        const flash = vi.fn()
+        const dispatcher = makeDispatcher([onKey('a', 'press', { run: vi.fn(), ui: { flash } })])
+
+        dispatcher.findBinding(pressA)
+        await new Promise((resolve) => setTimeout(resolve, 0))
+
+        expect(flash).not.toHaveBeenCalled()
     })
 })
