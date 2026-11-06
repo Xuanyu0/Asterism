@@ -36,7 +36,6 @@ import { useInputWiring } from './input_wiring'
 import GraphNodeWindow from '@/components/GraphFloatingWindow.vue'
 import NotificationPanel from '@/components/NotificationPanel.vue'
 import GraphPermanentToolbar from '@/components/GraphPermanentToolbar.vue'
-import GraphModeSelector from '@/components/GraphModeSelector.vue'
 import GraphNavigationCard from '@/components/GraphNavigationCard.vue'
 
 const cyContainer = ref<HTMLDivElement | null>(null)
@@ -402,7 +401,6 @@ onBeforeUnmount(() => {
                 3. 不直接操作 Cytoscape。
         -->
         <GraphPermanentToolbar />
-        <GraphModeSelector />
 
         <!--
             功能：
