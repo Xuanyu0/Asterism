@@ -1,115 +1,102 @@
 # 15-Graph.vue 重新组织
 
-> 目标：让 `views/Graph.vue` 只承担「视图装配」，把启动编排、交互接线、相机、图同步、键盘与卸载清理收进 `views/` 下的可整体调用函数，消除同一文件里的抽象级别混杂。
+> 目标：消除 `views/Graph.vue` 中与 `input/` 相关的抽象不一致——同一份输入通路里，有的对象由视图创建并持有，有的藏在模块单例里，有的在 `onMounted` 里临时接线。
 >
-> 本文档只规划「视图装配」这一主题；当前确定要做的只是其中一个子集（交互运行时抽离），其余子集待后续讨论。
+> 本文档只规划「输入通路的组织」这一主题；视图的其他职责（启动编排、渲染挂载、图同步、视口请求、键盘、UI 状态）不在范围内。
 
 ---
 
-## 1. 交互运行时抽离 ⏳
+## 1. 输入通路组合 ⏳
 
 ### 目标
 
 完成后 `Graph.vue` 满足：
 
-- **只留视图**：模板、UI 状态（通知 / 错误面板 / 保存提示）与它们的交互留在组件内。
-- **运行时整体可调用**：启动编排、输入接线、相机、图同步、键盘监听、卸载清理由一个函数创建与释放。
-- **抽象级别统一**：组件脚本里不再同时出现「注册图谱」「挂载 Cytoscape」「创建分派器」这三层动作。
-- **生命周期显式**：创建、重置、释放三件事各自有明确落点，不再靠 `onMounted` 里的顺序隐式保证。
+- **视图不再出现 `input/` 的创建与清理**：没有 `createDispatcher`、`attachEventCapturer`、`attachFlashFeedback`、`useInputState` 这些调用。
+- **四个对象由同一个组合式对象管理**：输入状态（只清零）、捕获者、分派器、反馈。
+- **视图只调用两个动作**：挂载时 `mount()`，卸载时 `dispose()`；不持有其内部对象。
+- **其余职责保持原样**：启动编排、`renderer.mount`、viewport 与全局表注入、图同步、视口请求、键盘监听、UI 状态都不动。
 
-不改动的内容：交互语义（谁来响应事件）、工具行为、渲染层实现、路由与页面结构。
+### 1.1 边界
 
-### 1.1 装配边界
-
-**进入运行时**：
+**进入组合对象**：
 
 ```text
-启动编排     注册全部图谱 → 启动校验 → 恢复根图 → 注册工具 handler
-渲染挂载     renderer.mount（含语义事件转发）
-输入通路     dispatcher、capturer、键盘监听
-相机         viewport 实例、全局绑定表注入
-反馈         flash 的注册与注销
-数据同步     graphView → syncFromGraphData
-视口请求     canvasFocus 的定位 / 复位
-清理         上述全部的反向释放
+输入状态    单例，只在挂载时清零（修饰键、命中）
+捕获者      attach / detach
+分派器      创建；依赖 activeBindings 与拒绝上报
+反馈        attach / detach
 ```
 
-**留在视图**：
+**留在 `Graph.vue`**：
 
 ```text
-模板与布局
-光标 class（活跃 handler 的派生）
-错误面板：数据来源、显隐、点击外部关闭
-保存提示与工具通知的展示
+启动编排            注册图谱 → 校验 → 加载根图 → 注册工具
+渲染挂载            renderer.mount
+相机与全局绑定表    viewport 创建、setGlobalBindings
+图同步              graphView → syncFromGraphData
+视口请求            canvasFocus 的定位 / 复位
+键盘监听            现有 window keydown 处理
+UI 状态             通知 / 错误面板 / 保存提示
 ```
 
-判据：**组件脚本里只应出现「读状态、渲染、把动作交给运行时」三类语句**；出现「创建对象并持有它」就说明该动作仍应下沉。
+判据：**`Graph.vue` 的脚本里不再出现 `input/` 的任何导入与对象创建**；只保留一个组合对象的调用。
 
-### 1.2 生命周期
+### 1.2 形态
 
-运行时以 composable 形态提供，分两段：
-
-- **创建段**（setup 同步执行）：创建分派器与相机能力、注册 watch 与键盘监听、返回 `mount` / `dispose`。
-- **挂载段**（`mount`）：启动编排 → 渲染挂载 → 注入全局绑定 → 注册反馈 → 挂载捕获者。
-- **释放段**（`dispose`）：按挂载的反序释放；卸载后到达的异步步骤必须被拦住。
-
-`input_state` 不参与释放：它是应用级事实，只需在挂载段清零（修饰键、命中）。`viewport` 与输入通路共用装配时机，但它是相机能力，不并入输入层。
-
-### 1.3 依赖传递
-
-运行时只接收三个依赖：
+组合对象接收三个依赖，暴露两个动作：
 
 ```text
-container  画布容器（挂载后才可用）
-renderer   渲染层 API：mount / destroy / sync / resolveHit / 相机原语 / 框选绑定
-mediator   工具中介者：activeBindings / 语义事件转发 / 全局表注入
+useInputWiring({ container, resolveHit, activeBindings })
+    → { mount(), dispose() }
 ```
 
-其余对象（分派器、相机能力、反馈、捕获者）由运行时自己创建与释放，不向外暴露。运行时不得直接调用工具 handler，也不得直接操作 Cytoscape 实例。
+- `container`：画布容器的取值函数，挂载后才可用。
+- `resolveHit`：渲染层的命中查询，由视图从 `renderer` 取出。
+- `activeBindings`：工具中介者的激活绑定查询，由视图从 `mediator` 取出。
 
-### 1.4 视图保留
+分派器、捕获者、反馈都在组合对象内部创建；`dispatch` 不对外暴露，只有捕获者使用。
 
-`Graph.vue` 的脚本最终应只剩：
+### 1.3 生命周期
 
-- 单例获取（store / renderer / mediator / canvasFocus）；
-- 运行时的调用（创建、`mount`、`dispose`）；
-- UI 派生态与它们的交互函数；
-- 模板。
+- **创建**：setup 期调用，不依赖 `watch`，因此不要求 composable 形态。
+- **挂载**：清零输入状态 → 注册反馈 → 挂载捕获者。顺序固定在这里，视图不需要知道。
+- **释放**：捕获者解绑 → 反馈注销。幂等，重复调用安全。
+
+`input_state` 不销毁，只清零；它是应用级事实。
+
+### 1.4 拒绝上报
+
+分派器需要拒绝出口。它由组合对象内部提供（开发者通道），不再像现在这样由 `Graph.vue` 定义函数再传回去。
 
 难度：
-- 不确定度：中（启动编排含异步与页面级副作用，迁移时要保持顺序）
-- 算法实现复杂度：低
-- 工作量：中
+- 不确定度：低（只做对象搬家与顺序固定）
+- 算法实现复杂度：无
+- 工作量：小
 
 ### 影响范围
 
 ```text
 新增
-  frontend/src/views/graph_view_runtime.ts     交互运行时的创建 / 挂载 / 释放
+  frontend/src/views/input_wiring.ts     输入通路的创建 / 挂载 / 释放
 
 修改
-  frontend/src/views/Graph.vue                 删除已下沉的创建与清理，改为调用运行时
+  frontend/src/views/Graph.vue            删除 input/ 的导入与对象创建，改为调用组合对象
 
 不动
-  frontend/src/input/**                        输入层本身不拆分
-  frontend/src/feature-tools/**                工具层不参与本次重组
-  frontend/src/cytoscape/**                    渲染层只被调用
-  frontend/src/graph/**                        用例层只被调用
+  frontend/src/input/**                   输入层本身不拆分
+  frontend/src/feature-tools/**           全局绑定表与相机能力仍由视图注入
+  frontend/src/cytoscape/**               只被调用
+  frontend/src/graph/**                   启动编排仍留在视图
 ```
 
 ### 决策项
 
 **已确定决策**：
 
-- 运行时放 `views/`，不放 `composables/`：它只服务这一个视图，且需要知道启动编排与画布挂载的顺序，不属于跨模块复用的横切逻辑。
-- 运行时是 composable 形态而不是普通工厂：`watch` 与生命周期钩子必须在 setup 同步执行期注册，工厂会在 `onMounted` 之后调用，拿不到 effect scope。
-- `renderer` 与 `mediator` 作为参数传入，不由运行时创建：它们是渲染层与工具层的中心，生命周期不归视图。
-- `input_state` 只清零、不销毁；`viewport` 与输入通路共用装配时机，但归属相机能力。
-- `dispose` 必须幂等，且拦住卸载后到达的异步挂载步骤（现状是 `onMounted` 的 `await` 期间卸载会继续执行）。
-- 本次只做「交互运行时抽离」，不顺手改 UI 状态、键盘归属或错误面板。
-
-**待确定决策**（本主题的其他子集，尚未排期）：
-
-- 键盘处理是否继续留在视图，还是并入运行时（目前与 Ctrl+Z/Y、Space/Enter、Esc 混在一起）。
-- 错误面板与工具通知是否收成独立的视图子组件。
-- 启动编排是否应上移到应用入口，而不是随画布挂载执行。
+- 只收 `input/` 通路，不收启动编排、渲染挂载、图同步、视口请求与键盘监听。
+- `viewport` 与全局绑定表**不进入**组合对象：它们是相机能力与工具层的产物，只借用同一挂载时机。
+- 组合对象放 `views/`，不放 `composables/`：它只服务这一个视图，且需要知道画布容器的挂载时机。
+- `input_state` 由组合对象内部获取，不向外暴露；挂载时清零，不销毁。
+- 拒绝上报由组合对象内部提供，视图不再定义后回传。
+- 组合对象只暴露 `mount` / `dispose`，不暴露分派器或捕获者。
