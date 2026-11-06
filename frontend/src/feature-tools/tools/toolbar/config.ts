@@ -8,14 +8,7 @@
  *     1. toolbarConfig — 按钮注册表数组（节点组 / 边组 / 工具组）
  */
 
-import {
-    PlusCircleIcon,
-    ArrowRightIcon,
-    MinusIcon,
-    TrashIcon,
-    ChevronDownIcon,
-    ArrowsPointingOutIcon,
-} from '@heroicons/vue/24/outline'
+import { PlusCircleIcon, ArrowRightIcon, MinusIcon, TrashIcon, ArrowsPointingOutIcon } from '@heroicons/vue/24/outline'
 
 import VirtualNodeIcon from '@/assets/icon-virtual-node.svg?component'
 import VirtualDirectedIcon from '@/assets/icon-virtual-directed.svg?component'
@@ -24,7 +17,6 @@ import VirtualUndirectedIcon from '@/assets/icon-virtual-undirected.svg?componen
 import { useAddNodeTool } from './add_node'
 import { useAddEdgeTool } from './add_edge'
 import { useDeleteTool } from './delete'
-import { useFoldTool } from './fold'
 import { useMoveNodeTool } from './move_node'
 
 import type { ToolConfig } from '../../types'
@@ -91,13 +83,6 @@ export const toolbarConfig: ToolConfig[] = [
         icon: TrashIcon,
         label: '删除',
         useTool: () => useDeleteTool(),
-    },
-    {
-        id: 'fold',
-        group: 'otherTool',
-        icon: ChevronDownIcon,
-        label: '折叠',
-        useTool: () => useFoldTool(),
     },
     {
         id: 'move',
