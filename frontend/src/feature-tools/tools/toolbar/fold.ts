@@ -25,7 +25,7 @@ import { gateDependencyCollapse } from '@/graph/use-case/semantic_gate'
 
 import type { NodeId } from '@my-project/graph-engine'
 
-import type { ToolId, ToolHandler, ToolNotification } from '../types'
+import type { ToolId, ToolHandler, ToolNotification } from '../../types'
 
 export function useFoldTool(): ToolHandler {
     const graphStore = useGraphStore()

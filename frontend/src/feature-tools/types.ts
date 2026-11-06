@@ -15,7 +15,7 @@ import type { Component } from 'vue'
 import type { NodeData, EdgeData, NodeId, EdgeId } from '@my-project/graph-engine'
 
 // 服务特定实现的类型
-import type { DraftNode } from './toolbar/add_node'
+import type { DraftNode } from './tools/toolbar/add_node'
 
 /**
  * 功能：

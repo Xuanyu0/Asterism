@@ -1,5 +1,5 @@
 /**
- * tests/toolbar/add-node.test.ts
+ * tools/toolbar/add-node.test.ts
  *
  * 功能：
  *     添加节点工具（useAddNodeTool）的集成测试。

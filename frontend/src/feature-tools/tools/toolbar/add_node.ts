@@ -33,7 +33,7 @@ import { previewAddNode } from '@/feature-tools/preview/preview_engine'
 
 import type { KnowledgeNodeData, KnowledgeNodeKind, NodeId, NodePosition } from '@my-project/graph-engine'
 
-import type { ToolId, ToolHandler, ToolNotification } from '../types'
+import type { ToolId, ToolHandler, ToolNotification } from '../../types'
 
 /**
  * 尚未提交到 GraphData 的节点草稿。

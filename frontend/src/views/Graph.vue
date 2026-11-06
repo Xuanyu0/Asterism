@@ -27,7 +27,7 @@ import { useRenderer } from '@/cytoscape/useRenderer.ts'
 import { useCanvasFocus } from '@/composables/useCanvasFocus'
 
 import { useToolMediator } from '@/feature-tools/mediator'
-import { useDeconstructTool } from '@/feature-tools/cognition/deconstruct'
+import { useDeconstructTool } from '@/feature-tools/tools/cognition/deconstruct'
 import { createViewport } from '@/feature-tools/capabilities/viewport'
 import { createGlobalBindingsOfCanvas } from '@/feature-tools/global_bindings_of_canvas'
 

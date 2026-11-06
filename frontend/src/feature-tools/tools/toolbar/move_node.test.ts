@@ -1,5 +1,5 @@
 /**
- * feature-tools/toolbar/move-node.test.ts
+ * tools/toolbar/move-node.test.ts
  *
  * 功能：
  *

@@ -25,13 +25,13 @@
  *
  * 总体结构：
  *
- *     按钮定义从 tools/toolbar/registry 读取。
+ *     按钮定义从 tools/toolbar/config 读取。
  *     激活/取消通过 tools/tool_mediator 转发。
  */
 
 import { computed, onMounted } from 'vue'
 
-import { toolbarConfig } from '@/feature-tools/toolbar/config'
+import { toolbarConfig } from '@/feature-tools/tools/toolbar/config'
 import { useToolMediator } from '@/feature-tools/mediator'
 
 const mediator = useToolMediator()

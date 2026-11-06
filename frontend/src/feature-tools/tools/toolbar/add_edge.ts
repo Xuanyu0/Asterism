@@ -19,7 +19,7 @@ import { generateEdgeId } from '@my-project/graph-engine'
 
 import type { EdgeData, GraphData, NodeId } from '@my-project/graph-engine'
 
-import type { ToolId, ToolHandler, ToolNotification } from '../types'
+import type { ToolId, ToolHandler, ToolNotification } from '../../types'
 
 export function useAddEdgeTool(kind: 'real' | 'virtual', direction: 'directed' | 'undirected'): ToolHandler {
     const graphStore = useGraphStore()

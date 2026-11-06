@@ -1,5 +1,5 @@
 /**
- * tests/toolbar/fold.test.ts
+ * tools/toolbar/fold.test.ts
  *
  * 功能：
  *     折叠/展开工具（useFoldTool）的集成测试。

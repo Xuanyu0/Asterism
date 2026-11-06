@@ -1,5 +1,5 @@
 /**
- * feature-tools/toolbar/add_edge.test.ts
+ * tools/toolbar/add_edge.test.ts
  *
  * 功能：
  *

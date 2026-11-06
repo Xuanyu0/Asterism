@@ -1,5 +1,5 @@
 /**
- * tests/toolbar/delete.test.ts
+ * tools/toolbar/delete.test.ts
  *
  * 功能：
  *     删除工具（useDeleteTool）的集成测试。

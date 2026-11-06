@@ -27,7 +27,7 @@ import { useDeleteTool } from './delete'
 import { useFoldTool } from './fold'
 import { useMoveNodeTool } from './move_node'
 
-import type { ToolConfig } from '../types'
+import type { ToolConfig } from '../../types'
 
 /**
  * 功能：

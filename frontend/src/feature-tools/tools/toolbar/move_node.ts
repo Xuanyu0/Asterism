@@ -26,7 +26,7 @@ import { previewMoveNode } from '@/feature-tools/preview/preview_engine'
 
 import type { NodeId, NodePosition } from '@my-project/graph-engine'
 
-import type { ToolId, ToolHandler, ToolNotification } from '../types'
+import type { ToolId, ToolHandler, ToolNotification } from '../../types'
 
 // ── useMoveNodeTool ──
 

@@ -124,7 +124,7 @@ python3 scripts/format_architecture_blocks.py --check
 #### 时间戳
 
 **设计术语表**：`Last updated: 2026-09-23`
-**开发术语表**：`Last updated: 2026-11-02`
+**开发术语表**：`Last updated: 2026-11-06`
 **项目术语表**：`Last updated: 2026-09-20`
 
 ## 项目架构（分层森林图 · 顶层视图）
@@ -230,17 +230,17 @@ Asterism
     工具交互逻辑层
         ≝  负责操作、认知、布局与默认工具的管理与定义、把语义事件路由到活跃工具、工具自包含地完成选择/预览/确认的工具层
         ⊃  frontend/src/feature-tools/
-            ├── types.ts         ≝ 工具系统类型契约接口
-            ├── mediator.ts      ≝ 工具生命周期管理的中介者，并且是工具层的【协调者】
-            │                    = { activeToolId, activeHandler, defaultHandler, register, activate, deactivate, onCanvasClick, onNodeClick, onEdgeClick, onNodeDoubleClick, onNodeHover, onNodeHoverOut, onRightClick }
-            │                    s.t. 同一时刻一个活跃工具 ∧ (deactivate ⇒ 恢复 default 工具) ∧ ¬存在"无工具"状态
-            │                    s.t. handler 异步拒绝 ⇒ 经 reportToolHandlerRejection 上报  ← 不静默丢弃
-            ├── default_tool.ts  ≝ 无其他工具激活时承接画布点击的默认工具  ← 交互流程：点节点/边 → 浮空窗 → 确认后写入
-            ├── toolbar/         ≝ 常驻（操作）工具栏的按钮配置与各工具处理器
-            ├── cognition/       ≝ 认知工具的处理器  ← 设计意图见文末附
-            │                    ⊃ {deconstruct}
-            └── preview/         ≝ 预览模拟管道
-                                 s.t. ¬写持久化 GraphData
+            ├── types.ts          ≝ 工具系统类型契约接口
+            ├── mediator.ts       ≝ 工具生命周期管理的中介者，并且是工具层的【协调者】
+            │                     = { activeToolId, activeHandler, defaultHandler, register, activate, deactivate, onCanvasClick, onNodeClick, onEdgeClick, onNodeDoubleClick, onNodeHover, onNodeHoverOut, onRightClick }
+            │                     s.t. 同一时刻一个活跃工具 ∧ (deactivate ⇒ 恢复 default 工具) ∧ ¬存在"无工具"状态
+            │                     s.t. handler 异步拒绝 ⇒ 经 reportToolHandlerRejection 上报  ← 不静默丢弃
+            ├── default_tool.ts   ≝ 无其他工具激活时承接画布点击的默认工具  ← 交互流程：点节点/边 → 浮空窗 → 确认后写入
+            ├── tools/toolbar/    ≝ 常驻（操作）工具栏的按钮配置与各工具处理器
+            ├── tools/cognition/  ≝ 认知工具的处理器  ← 设计意图见文末附
+            │                     ⊃ {deconstruct}
+            └── preview/          ≝ 预览模拟管道
+                                  s.t. ¬写持久化 GraphData
         s.t. ¬直接写 GraphData ∧ (写 GraphData ⇒ 经 commitToCurrentGraph ∨ commitBatches) ∧ ¬(存储 GraphData ∨ UI 模式切换)
     
                                                                                                                           §组件与装配层                  §组件与装配层                               §组件与装配层  ← 数据源的临时入口，未来计划移除
@@ -357,7 +357,7 @@ Asterism
 2. **组合式函数的横切共享** — `frontend/src/composables/` 下的组合式函数被多个模块横切复用，不参与单向数据流。
 3. **渲染层只翻译、不转发** — `cy_interaction.ts` 只把 Cy 原始事件翻译为语义事件回调，不向上转发。
 4. **渲染层不承担业务** — Cytoscape 层是 GraphData 的只读映射/拷贝：不保存业务状态，也不作为事实源。
-5. **认知工具的迁移待办** — `induce` / `internalize` / `diverge` 仍走 `operation_controller`（`ui/`），待迁入 `feature-tools/cognition/`。
+5. **认知工具的迁移待办** — `induce` / `internalize` / `diverge` 仍走 `operation_controller`（`ui/`），待迁入 `feature-tools/tools/cognition/`。
 6. **预览层不自行渲染** — `preview/` 只做模拟计算，不在自身上落渲染状态；渲染统一由调用方交给渲染层（见图中 `preview graph → renderer.syncFromGraphData`）。
 7. **用例层不持有状态** — `use-case/` 只编排 store 与引擎，状态由 store 持有。
 8. **业务逻辑归用例层** — 图数据业务逻辑写在 `use-case/` 中，不写进 store。

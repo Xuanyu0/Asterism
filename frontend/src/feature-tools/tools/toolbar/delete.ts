@@ -31,7 +31,7 @@ import { deleteAbstractNode, deriveNodeForm } from '@my-project/graph-engine'
 
 import type { NodeId, EdgeId } from '@my-project/graph-engine'
 
-import type { ToolId, ToolHandler, ToolNotification } from '../types'
+import type { ToolId, ToolHandler, ToolNotification } from '../../types'
 
 export function useDeleteTool(): ToolHandler {
     const graphStore = useGraphStore()
