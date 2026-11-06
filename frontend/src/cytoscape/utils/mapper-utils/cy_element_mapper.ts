@@ -9,15 +9,15 @@
 
 import type { EdgeData, EdgeId, GraphData, NodeData, NodeId, NodePosition } from '@my-project/graph-engine'
 
-import { getNodeClasses, getEdgeClasses } from './mapper-utils/class_mapper'
+import { getNodeClasses, getEdgeClasses } from './class_mapper'
 import {
     computeNodeDiameter,
     computeFontSize,
     computeEdgeWidth,
     buildNodeMassLookup,
     calcEdgeDistance,
-} from './mapper-utils/visual_mapper'
-import { extractFoldFilter } from './mapper-utils/fold_filter'
+} from './visual_mapper'
+import { extractFoldFilter } from './fold_filter'
 
 interface CyNodeElement {
     group: 'nodes'

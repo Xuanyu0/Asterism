@@ -210,15 +210,15 @@ Asterism
     Cytoscape 渲染与交互层
         ≝  持有 Cytoscape 实例、渲染到画布并把 Cy 原始事件翻译为语义事件、对外暴露光标追踪/高亮/预览渲染 API 的渲染层
         =   frontend/src/cytoscape/
-            ├── useRenderer.ts        ≝ 渲染运行时 Cy 单例唯一持有者，并且是渲染运行时状态的【枢纽】
-            │                         s.t. 渲染 GraphData ⇒ 经 syncFromGraphData 唯一入口
-            ├── cy_element_mapper.ts  ≝ GraphData → CyElements 的映射
-            ├── mapper-utils/         ≝ 私有 Cy 样式转换器  ← 含：折叠过滤、视觉样式映射、高亮
-            ├── cy_style.ts           ≝ Cy 视觉样式配置
-            ├── cy_interaction.ts     ≝ 把 Cy 原始事件翻译为语义事件回调的事件翻译器
-            │                         s.t. ¬直接写图
-            ├── cy_popper.ts          ≝ 把浮空窗元素锚定到 Cy 图元素上的定位适配器
-            └── cy_canvas.d.ts        ≝ Cy 扩展类型声明
+            ├── useRenderer.ts       ≝ 渲染运行时 Cy 单例唯一持有者，并且是渲染运行时状态的【枢纽】
+            │                        s.t. 渲染 GraphData ⇒ 经 syncFromGraphData 唯一入口
+            ├── utils/cy_coords.ts   ≝ 容器坐标 → 模型坐标的换算
+            ├── utils/mapper-utils/  ≝ 元素映射与私有 Cy 样式转换器  ← 含：GraphData → CyElements、折叠过滤、视觉样式映射、高亮
+            ├── cy_style.ts          ≝ Cy 视觉样式配置
+            ├── cy_interaction.ts    ≝ 把 Cy 原始事件翻译为语义事件回调的事件翻译器
+            │                        s.t. ¬直接写图
+            ├── cy_popper.ts         ≝ 把浮空窗元素锚定到 Cy 图元素上的定位适配器
+            └── cy_canvas.d.ts       ≝ Cy 扩展类型声明
         s.t. ¬持有 GraphData 引用 ∧ ¬修改 GraphData
 
     ↓
