@@ -22,7 +22,6 @@ import type { NodeId } from '@my-project/graph-engine'
 import { useGraphStore } from '@/graph/graph_store'
 import { useLifecycle } from '@/graph/use-case/useLifecycle'
 import { useGraphOperation } from '@/graph/use-case/useGraphOperation'
-import { DATA_INTEGRITY_PREFIX } from '@/graph/utils/data_integrity_reporter'
 
 import { useRenderer } from '@/cytoscape/useRenderer.ts'
 import { useCanvasFocus } from '@/composables/useCanvasFocus'
@@ -31,12 +30,8 @@ import { useToolMediator } from '@/feature-tools/mediator'
 import { useDeconstructTool } from '@/feature-tools/cognition/deconstruct'
 import { createViewport } from '@/feature-tools/capabilities/viewport'
 import { createGlobalBindingsOfCanvas } from '@/feature-tools/global_bindings_of_canvas'
-import { attachFlashFeedback, detachFlashFeedback } from '@/feature-tools/ui-feedback/flash_feedback'
 
-import { attachEventCapturer } from '@/input/event_capturer'
-import { createDispatcher } from '@/input/binding_dispatcher'
-
-import type { CapturerHandle } from '@/input/event_capturer'
+import { useInputWiring } from './input_wiring'
 
 import GraphNodeWindow from '@/components/GraphFloatingWindow.vue'
 import NotificationPanel from '@/components/NotificationPanel.vue'
@@ -51,19 +46,12 @@ const renderer = useRenderer(cyContainer)
 const canvasFocus = useCanvasFocus()
 const mediator = useToolMediator()
 
-/** 输入分派器：激活绑定由 mediator 给出，拒绝走开发者通道 */
-const dispatcher = createDispatcher({
+/** 输入通路：容器、命中查询与激活绑定都由本层提供，挂载与释放顺序收在组合对象内部 */
+const inputWiring = useInputWiring({
+    container: () => cyContainer.value,
+    resolveHit: (position) => renderer.resolveHit(position),
     activeBindings: () => mediator.activeBindings(),
-    reportRejection: reportInputRejection,
 })
-
-/** 输入分派中处理函数抛出或拒绝：开发者通道，避免静默丢失 */
-function reportInputRejection(reason: unknown): void {
-    console.error(`${DATA_INTEGRITY_PREFIX} [INPUT_REJECTED] 输入绑定的处理函数抛出了未捕获异常：`, reason)
-}
-
-/** 输入捕获者句柄：onMounted 挂载，onBeforeUnmount 解绑 */
-let capturer: CapturerHandle | null = null
 
 /**
  * 根据当前激活工具决定画布光标样式。
@@ -283,19 +271,8 @@ onMounted(async () => {
         mediator.setGlobalBindings(createGlobalBindingsOfCanvas({ viewport }))
     }
 
-    // 挂载事件捕获
-    attachFlashFeedback()
-
-    const container = cyContainer.value
-    if (container === null) {
-        reportInputRejection(new Error('画布容器缺失：输入捕获者未挂载'))
-    } else {
-        capturer = attachEventCapturer({
-            container,
-            resolveHit: (position) => renderer.resolveHit(position),
-            dispatch: (event) => dispatcher.dispatch(event),
-        })
-    }
+    // 挂载输入通路（捕获者 + 绑定反馈）
+    inputWiring.mount()
 
     if (graphStore.graphView) {
         renderer.syncFromGraphData(graphStore.graphView)
@@ -387,9 +364,7 @@ watch(
 onBeforeUnmount(() => {
     window.removeEventListener('keydown', handleCanvasKeydown)
     window.removeEventListener('pointerdown', handleErrorPanelPointerdown)
-    detachFlashFeedback()
-    capturer?.detach()
-    capturer = null
+    inputWiring.dispose()
     renderer.destroy()
 })
 </script>
