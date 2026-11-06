@@ -189,7 +189,7 @@ export interface ToolHandler {
  *
  *     工具栏按钮的视觉分组。渲染层按组边界自动插入分隔线。
  */
-export type ToolGroup = 'node' | 'edge' | 'otherTool'
+export type ToolGroup = 'node' | 'edgeReal' | 'edgeVirtual' | 'otherTool'
 
 /**
  * 功能：

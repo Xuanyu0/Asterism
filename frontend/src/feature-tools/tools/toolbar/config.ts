@@ -50,28 +50,28 @@ export const toolbarConfig: ToolConfig[] = [
     // ── 边组 ──
     {
         id: 'add-real-directed',
-        group: 'edge',
+        group: 'edgeReal',
         icon: ArrowRightIcon,
         label: '添加有向实边',
         useTool: () => useAddEdgeTool('real', 'directed'),
     },
     {
         id: 'add-real-undirected',
-        group: 'edge',
+        group: 'edgeReal',
         icon: MinusIcon,
         label: '添加无向实边',
         useTool: () => useAddEdgeTool('real', 'undirected'),
     },
     {
         id: 'add-virtual-directed',
-        group: 'edge',
+        group: 'edgeVirtual',
         icon: VirtualDirectedIcon,
         label: '添加有向虚边',
         useTool: () => useAddEdgeTool('virtual', 'directed'),
     },
     {
         id: 'add-virtual-undirected',
-        group: 'edge',
+        group: 'edgeVirtual',
         icon: VirtualUndirectedIcon,
         label: '添加无向虚边',
         useTool: () => useAddEdgeTool('virtual', 'undirected'),

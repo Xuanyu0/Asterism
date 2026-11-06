@@ -1,19 +1,32 @@
 <template>
-    <!-- 常驻操作栏（顶部中央） -->
-    <div
-        class="permanent-toolbar absolute top-4 left-1/2 z-999 flex -translate-x-1/2 items-center gap-2 rounded-full border border-slate-200 bg-white/50 px-2 py-1 shadow-sm backdrop-blur-sm"
-    >
-        <template v-for="(btn, index) in permanentToolbar" v-bind:key="btn.id">
-            <span v-if="isGroupStart(index)" class="h-6 w-0.5 bg-slate-100"></span>
+    <!-- 常驻操作栏（视口下边缘中央）：主工具与删除 / 移动分成两个胶囊 -->
+    <div class="permanent-toolbar absolute bottom-4 left-1/2 z-999 flex -translate-x-1/2 items-center gap-3">
+        <div class="flex items-center gap-2 rounded-full border border-slate-200 bg-white px-2 py-1 shadow-sm">
+            <template v-for="(btn, index) in primaryButtons" v-bind:key="btn.id">
+                <span v-if="isGroupStart(primaryButtons, index)" class="h-8 w-0.5 bg-slate-100"></span>
+                <button
+                    class="cursor-pointer rounded-full border border-slate-300 bg-white px-2 py-2 text-xs whitespace-nowrap transition-all duration-150 hover:-translate-y-px hover:bg-blue-50 hover:shadow-sm data-active:border-blue-500 data-active:bg-blue-200"
+                    v-bind:data-active="activeToolId === btn.id ? '' : undefined"
+                    v-bind:title="btn.label"
+                    v-on:click="activateTool(btn, $event)"
+                >
+                    <component v-bind:is="btn.icon" class="pointer-events-none size-5" v-bind:class="btn.iconClass" />
+                </button>
+            </template>
+        </div>
+
+        <div class="flex items-center gap-2 rounded-full border border-slate-200 bg-white px-2 py-1 shadow-sm">
             <button
+                v-for="btn in secondaryButtons"
+                v-bind:key="btn.id"
                 class="cursor-pointer rounded-full border border-slate-300 bg-white px-2 py-2 text-xs whitespace-nowrap transition-all duration-150 hover:-translate-y-px hover:bg-blue-50 hover:shadow-sm data-active:border-blue-500 data-active:bg-blue-200"
                 v-bind:data-active="activeToolId === btn.id ? '' : undefined"
                 v-bind:title="btn.label"
                 v-on:click="activateTool(btn, $event)"
             >
-                <component v-bind:is="btn.icon" class="pointer-events-none size-4" v-bind:class="btn.iconClass" />
+                <component v-bind:is="btn.icon" class="pointer-events-none size-5" v-bind:class="btn.iconClass" />
             </button>
-        </template>
+        </div>
     </div>
 </template>
 
@@ -21,12 +34,13 @@
 /**
  * 功能：
  *
- *     图谱常驻操作栏（顶部中央 8 按钮）。
+ *     图谱常驻操作栏（视口下边缘中央）。
  *
  * 总体结构：
  *
- *     按钮定义从 tools/toolbar/config 读取。
- *     激活/取消通过 tools/tool_mediator 转发。
+ *     按钮定义从 tools/toolbar/config 读取，按分组渲染成两个胶囊：
+ *     主胶囊包含节点、实边、虚边三组，组间画分隔线；副胶囊只含删除与移动。
+ *     激活 / 取消通过 tools/tool_mediator 转发。
  */
 
 import { computed, onMounted } from 'vue'
@@ -34,12 +48,16 @@ import { computed, onMounted } from 'vue'
 import { toolbarConfig } from '@/feature-tools/tools/toolbar/config'
 import { useToolMediator } from '@/feature-tools/mediator'
 
+import type { ToolConfig } from '@/feature-tools/types'
+
 const mediator = useToolMediator()
 
 const activeToolId = computed(() => mediator.activeToolId.value)
 
-// 从注册表读取按钮定义
-const permanentToolbar = toolbarConfig
+/** 主胶囊：节点、实边、虚边。 */
+const primaryButtons = toolbarConfig.filter((btn) => btn.group !== 'otherTool')
+/** 副胶囊：删除与移动。 */
+const secondaryButtons = toolbarConfig.filter((btn) => btn.group === 'otherTool')
 
 // ── 注册所有处理器 ──
 
@@ -61,7 +79,7 @@ onMounted(() => {
  *     点完把焦点还给页面：焦点留在按钮上时，Space / Enter 会被浏览器解释成「再点一次」，
  *     Alt 的默认行为也会绕过键盘守卫。
  */
-function activateTool(btn: (typeof permanentToolbar)[number], event: MouseEvent): void {
+function activateTool(btn: ToolConfig, event: MouseEvent): void {
     if (activeToolId.value === btn.id) {
         mediator.deactivate()
     } else {
@@ -80,14 +98,15 @@ function activateTool(btn: (typeof permanentToolbar)[number], event: MouseEvent)
  *
  * 参数：
  *
- *     index — 按钮在 permanentToolbar 中的下标（由 v-for 传入）
+ *     buttons — 按钮所在的胶囊数组
+ *     index — 按钮在该数组中的下标（由 v-for 传入）
  *
  * 注意：
  *
  *     仅在 index > 0 时才访问前驱元素，避免越界读取。
  */
-function isGroupStart(index: number): boolean {
+function isGroupStart(buttons: readonly ToolConfig[], index: number): boolean {
     if (index === 0) return false
-    return permanentToolbar[index - 1]!.group !== permanentToolbar[index]!.group
+    return buttons[index - 1]!.group !== buttons[index]!.group
 }
 </script>
