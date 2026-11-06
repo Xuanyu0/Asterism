@@ -32,6 +32,11 @@ export function createCytoscapeStyle() {
                 'border-color': '#3d3d3d',
                 'border-width': 2,
                 label: 'data(label)',
+                'text-valign': 'center' as const,
+                'text-halign': 'center' as const,
+                color: '#374151',
+                'text-outline-color': '#f0f0f0',
+                'text-outline-width': 2,
             },
         },
         {
@@ -53,6 +58,7 @@ export function createCytoscapeStyle() {
                 width: 'data(edgeWidth)',
                 'line-color': '#ccc',
                 'curve-style': 'bezier',
+                'arrow-scale': 1.4,
                 // 边标签：与节点同源 data(label)；白底半透明保证跨线可读
                 label: 'data(label)',
                 'font-size': 16,
