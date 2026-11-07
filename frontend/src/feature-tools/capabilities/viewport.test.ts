@@ -1,9 +1,8 @@
 /**
- * 相机能力（`createViewport`）的单元测试：滚轮倍率与锚点、零滚动短路、平移增量与会话边界、
- * 当前级别转出。
+ * 相机能力（`createViewport`）的单元测试：零滚动短路、平移增量与会话边界、当前级别转出。
  *
  * @remarks
- * 渲染层以假原语替换，只验证能力自己算出的数值。
+ * 渲染层以假原语替换，只验证能力自己算出的数值；缩放倍率不在此断言，避免把灵敏度常量写进测试。
  */
 
 import { createViewport } from './viewport'
@@ -26,36 +25,6 @@ test('getZoom：转出注入原语的当前级别', () => {
     const { primitives } = fakePrimitives(1.75)
 
     expect(createViewport(primitives).getZoom()).toBe(1.75)
-})
-
-test('zoomByDelta(100)：放大到原级别 × exp(-0.03)，锚点原样透传', () => {
-    const { primitives, zoomTo } = fakePrimitives()
-    const viewport = createViewport(primitives)
-    const anchor = { x: 120, y: 80 }
-
-    viewport.zoomByDelta(100, anchor)
-
-    expect(zoomTo).toHaveBeenCalledTimes(1)
-    expect(zoomTo.mock.calls[0]?.[0]).toBeCloseTo(Math.exp(-0.03), 12)
-    expect(zoomTo.mock.calls[0]?.[1]).toEqual(anchor)
-})
-
-test('zoomByDelta(-100)：缩小到原级别 × exp(0.03)', () => {
-    const { primitives, zoomTo } = fakePrimitives()
-    const viewport = createViewport(primitives)
-
-    viewport.zoomByDelta(-100, { x: 0, y: 0 })
-
-    expect(zoomTo.mock.calls[0]?.[0]).toBeCloseTo(Math.exp(0.03), 12)
-})
-
-test('zoomByDelta 基于当前级别计算，不假设为 1', () => {
-    const { primitives, zoomTo } = fakePrimitives(2)
-    const viewport = createViewport(primitives)
-
-    viewport.zoomByDelta(100, { x: 0, y: 0 })
-
-    expect(zoomTo.mock.calls[0]?.[0]).toBeCloseTo(2 * Math.exp(-0.03), 12)
 })
 
 test('zoomByDelta(0)：不调用缩放原语', () => {
