@@ -235,6 +235,10 @@ describe('event_capturer', () => {
         harness.container.dispatchEvent(new MouseEvent('pointerleave'))
 
         expect(useInputState().pointerState()).toMatchObject({ hit: 'none', position: { x: 10, y: 10 } })
+        expect(eventsOfForm('hover').map((event) => (event.form === 'hover' ? event.hit : undefined))).toEqual([
+            'node',
+            'none',
+        ])
 
         harness.handle.recomputeHit()
         expect(useInputState().pointerState().hit).toBe('none')
@@ -247,7 +251,7 @@ describe('event_capturer', () => {
 
         const clicks = eventsOfForm('click')
         expect(clicks).toHaveLength(1)
-        expect(forms(harness.events)).toEqual(['press', 'release', 'click'])
+        expect(forms(harness.events)).toEqual(['hover', 'press', 'release', 'click'])
         expect(clicks[0]).toMatchObject({ key: 'left', hit: 'node' })
     })
 
@@ -288,7 +292,7 @@ describe('event_capturer', () => {
         harness.setHit({ hit: 'edge', targetId: 'e1' })
         harness.container.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, clientX: 5, clientY: 5 }))
 
-        expect(harness.events[0]).toMatchObject({
+        expect(eventsOfForm('double-click')[0]).toMatchObject({
             device: 'pointer',
             key: 'left',
             form: 'double-click',
@@ -300,8 +304,48 @@ describe('event_capturer', () => {
         harness.setHit({ hit: 'node', targetId: 'n1' })
         harness.container.dispatchEvent(pointerEvent('pointermove', { clientX: 500, clientY: 10 }))
 
-        expect(harness.events[0]).toMatchObject({ form: 'move', hover: 'none' })
+        // 命中与上一份状态同为空白，不投悬停；移动本身也不再携带命中
+        expect(harness.events).toEqual([{ device: 'pointer', form: 'move', modifiers: '' }])
         expect(useInputState().pointerState().position).toEqual({ x: 500, y: 10 })
+    })
+
+    test('悬停：命中变化时先投悬停，再投移动', () => {
+        harness.setHit({ hit: 'node', targetId: 'n1' })
+        harness.container.dispatchEvent(pointerEvent('pointermove', { clientX: 10, clientY: 10 }))
+        harness.container.dispatchEvent(pointerEvent('pointermove', { clientX: 11, clientY: 10 }))
+
+        expect(forms(harness.events)).toEqual(['hover', 'move', 'move'])
+        expect(harness.events[0]).toEqual({
+            device: 'pointer',
+            form: 'hover',
+            hit: 'node',
+            id: 'n1',
+            modifiers: '',
+        })
+    })
+
+    test('悬停：换成另一个元素、换成空白都各投一条', () => {
+        harness.setHit({ hit: 'node', targetId: 'n1' })
+        harness.container.dispatchEvent(pointerEvent('pointermove', { clientX: 10, clientY: 10 }))
+
+        harness.setHit({ hit: 'edge', targetId: 'e1' })
+        harness.container.dispatchEvent(pointerEvent('pointermove', { clientX: 11, clientY: 10 }))
+
+        harness.setHit({ hit: 'none' })
+        harness.container.dispatchEvent(pointerEvent('pointermove', { clientX: 12, clientY: 10 }))
+
+        expect(eventsOfForm('hover').map((event) => (event.form === 'hover' ? event.hit : undefined))).toEqual([
+            'node',
+            'edge',
+            'none',
+        ])
+        expect(eventsOfForm('hover')[2]).toEqual({
+            device: 'pointer',
+            form: 'hover',
+            hit: 'none',
+            id: undefined,
+            modifiers: '',
+        })
     })
 
     test('键盘：控件内不产事件', () => {
@@ -382,7 +426,7 @@ describe('event_capturer', () => {
         harness.container.dispatchEvent(pointerEvent('pointermove', { clientX: 10, clientY: 10 }))
         window.dispatchEvent(keyboardEvent('keydown', 'a'))
 
-        expect(harness.events[1]).toMatchObject({ device: 'key', form: 'press', hit: 'node' })
+        expect(eventsOfForm('press')[0]).toMatchObject({ device: 'key', form: 'press', hit: 'node' })
     })
 
     test('重算命中：只读当前指针位置，不订阅任何外部变化', () => {
@@ -393,6 +437,8 @@ describe('event_capturer', () => {
         harness.handle.recomputeHit()
 
         expect(useInputState().pointerState()).toMatchObject({ hit: 'edge', targetId: 'e1' })
+        // 图同步后命中变了：补投一条悬停，让消费者跟上新的命中
+        expect(eventsOfForm('hover')[0]).toMatchObject({ form: 'hover', hit: 'edge', id: 'e1' })
     })
 
     test('重算命中：从未采样时不造命中', () => {

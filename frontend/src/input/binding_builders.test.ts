@@ -1,8 +1,8 @@
 /**
- * binding_builders 的单元测试：四类事件的缺省值与反馈透传。
+ * binding_builders 的单元测试：五类事件的缺省值与反馈透传。
  */
 
-import { onKey, onMove, onPointer, onWheel } from './binding_builders'
+import { onHover, onKey, onMove, onPointer, onWheel } from './binding_builders'
 
 import type { BindingUi } from './types'
 
@@ -30,8 +30,9 @@ describe('binding_builders', () => {
         expect(onPointer('right', 'abort', { run }).when).toMatchObject({ key: 'right', form: 'abort' })
     })
 
-    test('移动与滚轮：修饰键缺省「任意」', () => {
-        expect(onMove({ run }).when).toEqual({ device: 'pointer', form: 'move', hover: '*', modifiers: '*' })
+    test('移动、悬停与滚轮：修饰键缺省「任意」', () => {
+        expect(onMove({ run }).when).toEqual({ device: 'pointer', form: 'move', modifiers: '*' })
+        expect(onHover({ run }).when).toEqual({ device: 'pointer', form: 'hover', hit: '*', modifiers: '*' })
         expect(onWheel({ run }).when).toEqual({ device: 'pointer', form: 'wheel', hit: '*', modifiers: '*' })
     })
 
@@ -44,6 +45,7 @@ describe('binding_builders', () => {
             modifiers: '*',
         })
         expect(onMove({ run, modifiers: 'ctrl' }).when).toMatchObject({ modifiers: 'ctrl' })
+        expect(onHover({ run, hit: 'node' }).when).toMatchObject({ hit: 'node' })
         expect(onWheel({ run }).when).not.toHaveProperty('delta')
     })
 
@@ -62,6 +64,7 @@ describe('binding_builders', () => {
         expect(onKey('a', 'press', { run }).ui).toBeUndefined()
         expect(onPointer('left', 'click', { run }).ui).toBeUndefined()
         expect(onMove({ run }).ui).toBeUndefined()
+        expect(onHover({ run }).ui).toBeUndefined()
         expect(onWheel({ run }).ui).toBeUndefined()
     })
 })

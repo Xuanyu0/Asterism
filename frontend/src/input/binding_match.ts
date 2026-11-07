@@ -7,6 +7,8 @@
  * - `matches` 的模式只有一个，`'*'` 在模式一侧放行真实值；
  * - `overlaps` 比较两个模式，每个维度各自独立判通配，不能退化成任一方向的 `matches`
  *   ——「命中具体 + 修饰键通配」与「命中通配 + 修饰键具体」在两侧都不命中，却实际重叠。
+ *
+ * 移动事件没有命中维度：它不参与命中的比较，也不会仅因命中而与别的模式不相容。
  */
 
 import type { Hit, InputEvent, KeyInputEvent, PointerButtonInputEvent } from './types'
@@ -25,7 +27,7 @@ export function matches(when: InputEvent, event: InputEvent): boolean {
 
     const whenHit = hitOf(when)
     const eventHit = hitOf(event)
-    if (whenHit !== '*' && whenHit !== eventHit) return false
+    if (whenHit !== undefined && eventHit !== undefined && whenHit !== '*' && whenHit !== eventHit) return false
 
     if (!isKeyed(when)) return true
     return isKeyed(event) && when.key === event.key
@@ -44,7 +46,10 @@ export function overlaps(a: InputEvent, b: InputEvent): boolean {
     if (a.device !== b.device) return false
     if (a.form !== b.form) return false
     if (!wildcardOverlap(a.modifiers, b.modifiers)) return false
-    if (!wildcardOverlap(hitOf(a), hitOf(b))) return false
+
+    const hitA = hitOf(a)
+    const hitB = hitOf(b)
+    if (hitA !== undefined && hitB !== undefined && !wildcardOverlap(hitA, hitB)) return false
 
     if (!isKeyed(a)) return !isKeyed(b)
     return isKeyed(b) && a.key === b.key
@@ -54,9 +59,9 @@ function wildcardOverlap(a: string, b: string): boolean {
     return a === '*' || b === '*' || a === b
 }
 
-/** 事件参与匹配的命中种类：移动事件叫 `hover`，其余叫 `hit`。 */
-function hitOf(event: InputEvent): Hit | '*' {
-    return event.form === 'move' ? event.hover : event.hit
+/** 事件参与匹配的命中种类；移动没有这一维，返回 undefined 表示不参与比较。 */
+function hitOf(event: InputEvent): Hit | '*' | undefined {
+    return 'hit' in event ? event.hit : undefined
 }
 
 function isKeyed(event: InputEvent): event is KeyInputEvent | PointerButtonInputEvent {

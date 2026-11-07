@@ -51,29 +51,38 @@ function fakeViewport(initialZoom = 1): {
     }
 }
 
-test('产出移动与滚轮两条绑定', () => {
+test('产出三条悬停与一条滚轮绑定', () => {
     const { viewport } = fakeViewport()
 
     const bindings = createGlobalBindingsOfCanvas({ viewport })
 
-    expect(bindings.map((binding) => binding.when.form)).toEqual(['move', 'wheel'])
+    // 悬停按命中分三行：进入节点、离开到边、离开到空白
+    expect(bindings.map((binding) => binding.when.form)).toEqual(['hover', 'hover', 'hover', 'wheel'])
+    expect(bindings.slice(0, 3).map((binding) => ('hit' in binding.when ? binding.when.hit : undefined))).toEqual([
+        'node',
+        'edge',
+        'none',
+    ])
 })
 
-test('移动绑定：悬停到元素时声明 class，离开时清空', () => {
+test('悬停绑定：命中节点时声明 class，离开节点时清空', () => {
     const { viewport } = fakeViewport()
-    const [move] = createGlobalBindingsOfCanvas({ viewport })
+    const [onNode, onEdge, onNone] = createGlobalBindingsOfCanvas({ viewport })
 
-    move?.run({ device: 'pointer', form: 'move', hover: 'node', id: 'n1', modifiers: '' })
+    onNode?.run({ device: 'pointer', form: 'hover', hit: 'node', id: 'n1', modifiers: '' })
     expect(fakeSetOwnerClasses).toHaveBeenLastCalledWith('hover', ['n1'], 'label-focus')
 
-    move?.run({ device: 'pointer', form: 'move', hover: 'none', modifiers: '' })
+    onEdge?.run({ device: 'pointer', form: 'hover', hit: 'edge', id: 'e1', modifiers: '' })
+    expect(fakeSetOwnerClasses).toHaveBeenLastCalledWith('hover', [], 'label-focus')
+
+    onNone?.run({ device: 'pointer', form: 'hover', hit: 'none', modifiers: '' })
     expect(fakeSetOwnerClasses).toHaveBeenLastCalledWith('hover', [], 'label-focus')
 })
 
 test('滚轮绑定：滚动量原样交给相机能力', () => {
     const { viewport, zoomByDelta } = fakeViewport()
     fakePointerState.mockReturnValue({ position: { x: 42, y: 17 }, hit: 'none' })
-    const [, wheel] = createGlobalBindingsOfCanvas({ viewport })
+    const [, , , wheel] = createGlobalBindingsOfCanvas({ viewport })
 
     wheel?.run({ device: 'pointer', form: 'wheel', hit: 'none', modifiers: '', delta: -120 })
 
@@ -84,7 +93,7 @@ test('滚轮绑定：滚动量原样交给相机能力', () => {
 test('滚轮绑定：锚点取自输入状态，事件上另带的位置字段被忽略', () => {
     const { viewport, zoomByDelta } = fakeViewport()
     fakePointerState.mockReturnValue({ position: { x: 7, y: 9 }, hit: 'edge', targetId: 'edge-ab' })
-    const [, wheel] = createGlobalBindingsOfCanvas({ viewport })
+    const [, , , wheel] = createGlobalBindingsOfCanvas({ viewport })
 
     const eventWithPosition = {
         device: 'pointer',
@@ -102,7 +111,7 @@ test('滚轮绑定：锚点取自输入状态，事件上另带的位置字段�
 
 test('滚轮绑定：反馈是命令式，文本为缩放完成后的整数百分比', () => {
     const { viewport, setZoom } = fakeViewport(1)
-    const [, wheel] = createGlobalBindingsOfCanvas({ viewport })
+    const [, , , wheel] = createGlobalBindingsOfCanvas({ viewport })
 
     setZoom(1.234)
     wheel?.ui?.flash?.()

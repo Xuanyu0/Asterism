@@ -4,6 +4,7 @@
  * @remarks
  * 把容器的指针 / 滚轮 / 双击与 window 的松开 / 中止 / 键盘收成同一族五维事件，
  * 经 `dispatch`交给分派器。
+ * 命中变化单独合成一条悬停事件：移动只表达位移，两者因此不共用一条查表。
  * 只做事件的规范化与形态合成，不判断键位语义、不查表、不决定谁响应。
  *
  * 单指针模型：全模块只维护一份按钮掩码与一个持有者 id，因此同一时刻只支持一个指针
@@ -182,7 +183,7 @@ export function attachEventCapturer(dependencies: CapturerDependencies): Capture
     /** 指针离开容器：命中归零、位置保留；回到容器内由后续采样恢复。 */
     function handlePointerLeave(): void {
         pointerOutside = true
-        inputState.resetHit()
+        resetHitAndEmitHover()
     }
 
     /** 三个收尾源（指针被系统中止、捕获丢失、窗口失焦）共用：每个仍按住的按钮各投一条中止。 */
@@ -201,7 +202,7 @@ export function attachEventCapturer(dependencies: CapturerDependencies): Capture
         lastHit = null
 
         inputState.clearModifiers()
-        inputState.resetHit()
+        resetHitAndEmitHover()
     }
 
     // ── 私有函数 ──
@@ -220,6 +221,7 @@ export function attachEventCapturer(dependencies: CapturerDependencies): Capture
      *
      * @remarks
      * 每次鼠标事件都被调用，保证输入状态的命中与位置总是最新的。
+     * 命中变化时先补投一条悬停，再让调用方投递本次事件。
      */
     function samplePointer(event: MouseEvent): PointerSnapshot {
         const bounds = container.getBoundingClientRect()
@@ -229,10 +231,29 @@ export function attachEventCapturer(dependencies: CapturerDependencies): Capture
         pointerOutside = !inside
 
         const probe: HitProbe = inside ? dependencies.resolveHit(position) : { hit: 'none' }
+        const previous = inputState.pointerState()
         inputState.setPointerState(position, probe)
         lastHit = probe.hit
 
+        emitHoverIfChanged(previous.hit, previous.targetId)
+
         return { position, ...probe }
+    }
+
+    /** 命中归零并补投悬停：指示器已经不指向任何元素。 */
+    function resetHitAndEmitHover(): void {
+        const previous = inputState.pointerState()
+        inputState.resetHit()
+
+        emitHoverIfChanged(previous.hit, previous.targetId)
+    }
+
+    /** 与上一份命中比较，变了就投一条悬停——事件读的是刚写入输入状态的新值。 */
+    function emitHoverIfChanged(previousHit: Hit, previousTargetId: string | undefined): void {
+        const { hit, targetId } = inputState.pointerState()
+        if (hit === previousHit && targetId === previousTargetId) return
+
+        completeSkeletonAndDispatch({ device: 'pointer', form: 'hover' })
     }
 
     /** 逐个投递按下；`deliverPress` 同时写下单击所需的快照。 */
@@ -360,6 +381,7 @@ export function attachEventCapturer(dependencies: CapturerDependencies): Capture
         // 重算并比较：命中没变就不广播，图同步后的大多数重算都落在这里
         if (probe.hit === hit && probe.targetId === targetId) return
         inputState.setPointerState(position, probe)
+        completeSkeletonAndDispatch({ device: 'pointer', form: 'hover' })
     }
 
     return { detach, capturePointer, recomputeHit }

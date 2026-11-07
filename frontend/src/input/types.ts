@@ -76,11 +76,24 @@ export interface PointerButtonInputEvent {
     modifiers: Modifiers | '*'
 }
 
-/** 指针移动：没有按键。`hover` 是移动后指针下方的目标，`id` 是具体元素。 */
+/**
+ * 指针移动：只有位移，没有命中。
+ *
+ * @remarks
+ * 移动是连续量，与「指针下方换成了什么」是两件事：后者另投一条悬停事件。
+ * 拆开的收益是没有命中维度的绑定不会与「只对某类命中生效」的绑定抢同一条查表。
+ */
 export interface PointerMoveInputEvent {
     device: 'pointer'
     form: 'move'
-    hover: Hit | '*'
+    modifiers: Modifiers | '*'
+}
+
+/** 指针命中变化：进入、离开，或换到另一个元素。`id` 只在命中的是元素时给出。 */
+export interface PointerHoverInputEvent {
+    device: 'pointer'
+    form: 'hover'
+    hit: Hit | '*'
     id?: string
     modifiers: Modifiers | '*'
 }
@@ -104,12 +117,17 @@ export interface PointerWheelInputEvent {
  * 一次输入。
  *
  * @remarks
- * 四个变体按「有没有按键 / 有没有载荷」划分，非法组合写不出来。
+ * 五个变体按「有没有按键 / 有没有载荷」划分，非法组合写不出来。
  */
-export type InputEvent = KeyInputEvent | PointerButtonInputEvent | PointerMoveInputEvent | PointerWheelInputEvent
+export type InputEvent =
+    | KeyInputEvent
+    | PointerButtonInputEvent
+    | PointerMoveInputEvent
+    | PointerHoverInputEvent
+    | PointerWheelInputEvent
 
 /**
- * 事件骨架：四个变体各自去掉 input_state.ts 进行补充后剩下的部分。
+ * 事件骨架：五个变体各自去掉 input_state.ts 进行补充后剩下的部分。
  *
  * @remarks
  * 捕获者只投递已确定的维度（设备 / 形态 / 按键 / 滚动量），命中与修饰键留空；
@@ -118,7 +136,8 @@ export type InputEvent = KeyInputEvent | PointerButtonInputEvent | PointerMoveIn
 export type EventSkeleton =
     | Omit<KeyInputEvent, 'hit' | 'modifiers'>
     | Omit<PointerButtonInputEvent, 'hit' | 'modifiers'>
-    | Omit<PointerMoveInputEvent, 'hover' | 'id' | 'modifiers'>
+    | Omit<PointerMoveInputEvent, 'modifiers'>
+    | Omit<PointerHoverInputEvent, 'hit' | 'id' | 'modifiers'>
     | Omit<PointerWheelInputEvent, 'hit' | 'modifiers'>
 
 /**

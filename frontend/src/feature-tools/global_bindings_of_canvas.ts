@@ -3,14 +3,14 @@
  *
  * @remarks
  * 滚轮事件只带滚动量，锚点取自输入状态单例的指针快照——事件本身不携带坐标。
- * 移动事件携带 `hover` 与 `id`：悬停到哪个元素就声明哪个，离开即清空。
+ * 悬停事件只在命中变化时到达：命中节点就声明它，离开节点即清空。
  * 瞬时反馈由绑定直接调用注入的呈现函数，不经过分派器。
  */
 
 import type { Binding } from '@/input/types'
 
 import { useRenderer } from '@/cytoscape/useRenderer'
-import { onMove, onWheel } from '@/input/binding_builders'
+import { onHover, onWheel } from '@/input/binding_builders'
 import { useInputState } from '@/input/input_state'
 import { showFlash } from './ui-feedback/flash_feedback'
 
@@ -32,13 +32,16 @@ export function createGlobalBindingsOfCanvas(dependencies: GlobalBindingsOfCanva
     const inputState = useInputState()
     const renderer = useRenderer()
 
+    /** 悬停聚焦只有节点有对应样式，其余命中一律视为「不聚焦」。 */
+    function declareFocus(elementId: string | null): void {
+        renderer.setOwnerClasses('hover', elementId === null ? [] : [elementId], 'label-focus')
+    }
+
     return [
-        onMove({
-            run: (event) => {
-                const elementId = event.hover === 'none' ? null : (event.id ?? null)
-                renderer.setOwnerClasses('hover', elementId === null ? [] : [elementId], 'label-focus')
-            },
-        }),
+        // 三个命中各占一行：进入节点、离开节点（边或空白）是同一个视觉状态的两种迁移
+        onHover({ hit: 'node', run: (event) => declareFocus(event.id ?? null) }),
+        onHover({ hit: 'edge', run: () => declareFocus(null) }),
+        onHover({ hit: 'none', run: () => declareFocus(null) }),
         onWheel({
             run: (event) => {
                 dependencies.viewport.zoomByDelta(event.delta ?? 0, inputState.pointerState().position)
