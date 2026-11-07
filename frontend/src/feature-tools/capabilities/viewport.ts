@@ -10,7 +10,7 @@
 import type { Point } from '@/input/types'
 
 /** 每单位滚动量对应的缩放指数；向上滚放大、向下滚缩小。 */
-const ZOOM_PER_DELTA = 0.0003
+const ZOOM_PER_DELTA = 0.0015
 
 /** 相机原语：能力对渲染层的全部要求。 */
 export interface ViewportPrimitives {
