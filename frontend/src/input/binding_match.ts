@@ -9,7 +9,7 @@
  *   ——「命中具体 + 修饰键通配」与「命中通配 + 修饰键具体」在两侧都不命中，却实际重叠。
  */
 
-import type { InputEvent, KeyInputEvent, PointerButtonInputEvent } from './types'
+import type { Hit, InputEvent, KeyInputEvent, PointerButtonInputEvent } from './types'
 
 /**
  * 这次真实输入是否落在该模式里。
@@ -22,7 +22,10 @@ export function matches(when: InputEvent, event: InputEvent): boolean {
     if (when.device !== event.device) return false
     if (when.form !== event.form) return false
     if (when.modifiers !== '*' && when.modifiers !== event.modifiers) return false
-    if (when.hit !== '*' && when.hit !== event.hit) return false
+
+    const whenHit = hitOf(when)
+    const eventHit = hitOf(event)
+    if (whenHit !== '*' && whenHit !== eventHit) return false
 
     if (!isKeyed(when)) return true
     return isKeyed(event) && when.key === event.key
@@ -41,7 +44,7 @@ export function overlaps(a: InputEvent, b: InputEvent): boolean {
     if (a.device !== b.device) return false
     if (a.form !== b.form) return false
     if (!wildcardOverlap(a.modifiers, b.modifiers)) return false
-    if (!wildcardOverlap(a.hit, b.hit)) return false
+    if (!wildcardOverlap(hitOf(a), hitOf(b))) return false
 
     if (!isKeyed(a)) return !isKeyed(b)
     return isKeyed(b) && a.key === b.key
@@ -49,6 +52,11 @@ export function overlaps(a: InputEvent, b: InputEvent): boolean {
 
 function wildcardOverlap(a: string, b: string): boolean {
     return a === '*' || b === '*' || a === b
+}
+
+/** 事件参与匹配的命中种类：移动事件叫 `hover`，其余叫 `hit`。 */
+function hitOf(event: InputEvent): Hit | '*' {
+    return event.form === 'move' ? event.hover : event.hit
 }
 
 function isKeyed(event: InputEvent): event is KeyInputEvent | PointerButtonInputEvent {

@@ -1,5 +1,5 @@
 /**
- * input_wiring 的单元测试：挂载顺序、容器缺失、重复挂载与释放幂等。
+ * input_wiring 的单元测试：挂载顺序、容器缺失、重复挂载、释放幂等与悬停接线。
  */
 
 import type { CapturerDependencies } from '@/input/event_capturer'
@@ -17,6 +17,8 @@ const mocks = vi.hoisted(() => {
         attachFlashFeedback: vi.fn(),
         detachFlashFeedback: vi.fn(),
         attachEventCapturer: vi.fn(),
+        resolveHit: vi.fn(() => ({ hit: 'none' }) as HitProbe),
+        activeBindings: vi.fn(() => []),
     }
 })
 
@@ -37,6 +39,16 @@ vi.mock('@/feature-tools/ui-feedback/flash_feedback', () => ({
     detachFlashFeedback: mocks.detachFlashFeedback,
 }))
 
+vi.mock('@/cytoscape/useRenderer', () => ({
+    useRenderer: () => ({
+        resolveHit: mocks.resolveHit,
+    }),
+}))
+
+vi.mock('@/feature-tools/mediator', () => ({
+    useToolMediator: () => ({ activeBindings: mocks.activeBindings }),
+}))
+
 beforeEach(() => {
     mocks.order.length = 0
     mocks.handles.length = 0
@@ -47,6 +59,10 @@ beforeEach(() => {
     mocks.attachFlashFeedback.mockReset()
     mocks.detachFlashFeedback.mockReset()
     mocks.attachEventCapturer.mockReset()
+    mocks.resolveHit.mockReset()
+    mocks.activeBindings.mockReset()
+
+    mocks.activeBindings.mockReturnValue([])
 
     mocks.clearModifiers.mockImplementation(() => mocks.order.push('clear-modifiers'))
     mocks.resetHit.mockImplementation(() => mocks.order.push('reset-hit'))
@@ -104,17 +120,19 @@ describe('useInputWiring', () => {
         expect(mocks.handles[0]!.detach).toHaveBeenCalledTimes(1)
     })
 
-    test('捕获者的命中查询与分派入口分别取自依赖与分派器', () => {
-        const resolveHit = vi.fn(() => ({ hit: 'none' }) as HitProbe)
-        const wiring = createWiring({ resolveHit })
+    test('捕获者的命中查询取自渲染层，分派入口走向分派器', () => {
+        const wiring = createWiring()
 
         wiring.mount()
 
         const dependencies = mocks.attachEventCapturer.mock.calls[0]![0] as CapturerDependencies
-        expect(dependencies.resolveHit).toBe(resolveHit)
+        const position: Point = { x: 1, y: 2 }
+        dependencies.resolveHit(position)
+        expect(mocks.resolveHit).toHaveBeenCalledWith(position)
 
         const event: InputEvent = { device: 'key', key: 'a', form: 'press', hit: '*', modifiers: '' }
         expect(dependencies.dispatch(event)).toBe(false)
+        expect(mocks.activeBindings).toHaveBeenCalled()
     })
 
     test('dispose 解绑捕获者后注销反馈', () => {
@@ -128,12 +146,8 @@ describe('useInputWiring', () => {
     })
 })
 
-function createWiring(
-    overrides: { container?: () => HTMLElement | null; resolveHit?: (position: Point) => HitProbe } = {},
-) {
+function createWiring(overrides: { container?: () => HTMLElement | null } = {}) {
     return useInputWiring({
         container: overrides.container ?? (() => document.createElement('div')),
-        resolveHit: overrides.resolveHit ?? (() => ({ hit: 'none' })),
-        activeBindings: () => [],
     })
 }

@@ -300,7 +300,7 @@ describe('event_capturer', () => {
         harness.setHit({ hit: 'node', targetId: 'n1' })
         harness.container.dispatchEvent(pointerEvent('pointermove', { clientX: 500, clientY: 10 }))
 
-        expect(harness.events[0]).toMatchObject({ form: 'move', hit: 'none' })
+        expect(harness.events[0]).toMatchObject({ form: 'move', hover: 'none' })
         expect(useInputState().pointerState().position).toEqual({ x: 500, y: 10 })
     })
 

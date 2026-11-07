@@ -31,7 +31,7 @@ describe('binding_builders', () => {
     })
 
     test('移动与滚轮：修饰键缺省「任意」', () => {
-        expect(onMove({ run }).when).toEqual({ device: 'pointer', form: 'move', hit: '*', modifiers: '*' })
+        expect(onMove({ run }).when).toEqual({ device: 'pointer', form: 'move', hover: '*', modifiers: '*' })
         expect(onWheel({ run }).when).toEqual({ device: 'pointer', form: 'wheel', hit: '*', modifiers: '*' })
     })
 
@@ -49,10 +49,13 @@ describe('binding_builders', () => {
 
     test('反馈与回调原样透传', () => {
         const ui: BindingUi = { badge: { glyph: '⌫', tone: 'invalid' } }
-        const binding = onKey('delete', 'press', { run, ui })
+        const callback = vi.fn()
+        const binding = onKey('delete', 'press', { run: callback, ui })
 
         expect(binding.ui).toBe(ui)
-        expect(binding.run).toBe(run)
+
+        binding.run({ device: 'key', key: 'delete', form: 'press', hit: 'none', modifiers: '' })
+        expect(callback).toHaveBeenCalledTimes(1)
     })
 
     test('不给反馈时 ui 为 undefined', () => {

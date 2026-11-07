@@ -76,11 +76,12 @@ export interface PointerButtonInputEvent {
     modifiers: Modifiers | '*'
 }
 
-/** 指针移动：没有按键参与。 */
+/** 指针移动：没有按键。`hover` 是移动后指针下方的目标，`id` 是具体元素。 */
 export interface PointerMoveInputEvent {
     device: 'pointer'
     form: 'move'
-    hit: Hit | '*'
+    hover: Hit | '*'
+    id?: string
     modifiers: Modifiers | '*'
 }
 
@@ -108,16 +109,16 @@ export interface PointerWheelInputEvent {
 export type InputEvent = KeyInputEvent | PointerButtonInputEvent | PointerMoveInputEvent | PointerWheelInputEvent
 
 /**
- * 事件骨架：四个变体各自去掉“命中”与“修饰键”后剩下的部分。
+ * 事件骨架：四个变体各自去掉 input_state.ts 进行补充后剩下的部分。
  *
  * @remarks
- * 合成事件时据此补上当前命中与修饰键；声明糖也在此之上补默认值。
- * 逐成员 `Omit`：`keyof` 对联合取交集，写 `Omit<InputEvent, …>` 会把四个变体塌成一个只剩公共字段的对象。
+ * 捕获者只投递已确定的维度（设备 / 形态 / 按键 / 滚动量），命中与修饰键留空；
+ * 声明糖构造 `when` 时复用同一形状，只补默认值，不读运行时状态。
  */
 export type EventSkeleton =
     | Omit<KeyInputEvent, 'hit' | 'modifiers'>
     | Omit<PointerButtonInputEvent, 'hit' | 'modifiers'>
-    | Omit<PointerMoveInputEvent, 'hit' | 'modifiers'>
+    | Omit<PointerMoveInputEvent, 'hover' | 'id' | 'modifiers'>
     | Omit<PointerWheelInputEvent, 'hit' | 'modifiers'>
 
 /**

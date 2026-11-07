@@ -35,8 +35,17 @@ export function createCytoscapeStyle() {
                 'text-valign': 'center' as const,
                 'text-halign': 'center' as const,
                 color: '#374151',
+                'text-opacity': 0.45,
                 'text-outline-color': '#f0f0f0',
                 'text-outline-width': 2,
+                'transition-property': 'text-opacity',
+                'transition-duration': 200,
+            },
+        },
+        {
+            selector: 'node.label-focus',
+            style: {
+                'text-opacity': 1,
             },
         },
         {

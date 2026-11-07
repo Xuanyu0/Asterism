@@ -45,11 +45,9 @@ const renderer = useRenderer(cyContainer)
 const canvasFocus = useCanvasFocus()
 const mediator = useToolMediator()
 
-/** 输入通路：容器、命中查询与激活绑定都由本层提供，挂载与释放顺序收在组合对象内部 */
+/** 输入通路：容器由视图提供，其余对象由组合对象自己取单例 */
 const inputWiring = useInputWiring({
     container: () => cyContainer.value,
-    resolveHit: (position) => renderer.resolveHit(position),
-    activeBindings: () => mediator.activeBindings(),
 })
 
 /**

@@ -44,8 +44,8 @@ describe('binding_match', () => {
     })
 
     test('重叠：通配与具体重叠，具体值不同则不重叠', () => {
-        const wildcard: InputEvent = { device: 'pointer', form: 'move', hit: '*', modifiers: '*' }
-        const concrete: InputEvent = { device: 'pointer', form: 'move', hit: 'node', modifiers: 'ctrl' }
+        const wildcard: InputEvent = { device: 'pointer', form: 'move', hover: '*', modifiers: '*' }
+        const concrete: InputEvent = { device: 'pointer', form: 'move', hover: 'node', modifiers: 'ctrl' }
 
         expect(overlaps(wildcard, concrete)).toBe(true)
         expect(overlaps(concrete, wildcard)).toBe(true)
@@ -53,7 +53,7 @@ describe('binding_match', () => {
         const otherModifiers: InputEvent = { ...concrete, modifiers: 'alt' }
         expect(overlaps(concrete, otherModifiers)).toBe(false)
 
-        const otherHit: InputEvent = { ...concrete, hit: 'edge' }
+        const otherHit: InputEvent = { ...concrete, hover: 'edge' }
         expect(overlaps(concrete, otherHit)).toBe(false)
     })
 
@@ -80,7 +80,7 @@ describe('binding_match', () => {
     test('重叠：移动与滚轮不重叠', () => {
         expect(
             overlaps(
-                { device: 'pointer', form: 'move', hit: '*', modifiers: '*' },
+                { device: 'pointer', form: 'move', hover: '*', modifiers: '*' },
                 { device: 'pointer', form: 'wheel', hit: '*', modifiers: '*' },
             ),
         ).toBe(false)

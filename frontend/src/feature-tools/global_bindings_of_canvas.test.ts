@@ -2,7 +2,7 @@
  * 画布级全局绑定表（`createGlobalBindingsOfCanvas`）的单元测试。
  *
  * @remarks
- * 输入状态与反馈呈现以假实现替换，用于分辨锚点来源与反馈文本。
+ * 输入状态、反馈呈现与渲染层以假实现替换，用于分辨锚点来源、悬停声明与反馈文本。
  */
 
 import { createGlobalBindingsOfCanvas } from './global_bindings_of_canvas'
@@ -10,9 +10,10 @@ import { createGlobalBindingsOfCanvas } from './global_bindings_of_canvas'
 import type { InputEvent, Point } from '@/input/types'
 import type { Viewport } from './capabilities/viewport'
 
-const { fakePointerState, fakeShowFlash } = vi.hoisted(() => ({
+const { fakePointerState, fakeShowFlash, fakeSetOwnerClasses } = vi.hoisted(() => ({
     fakePointerState: vi.fn(),
     fakeShowFlash: vi.fn(),
+    fakeSetOwnerClasses: vi.fn(),
 }))
 
 vi.mock('@/input/input_state', () => ({
@@ -22,6 +23,16 @@ vi.mock('@/input/input_state', () => ({
 vi.mock('./ui-feedback/flash_feedback', () => ({
     showFlash: fakeShowFlash,
 }))
+
+vi.mock('@/cytoscape/useRenderer', () => ({
+    useRenderer: () => ({ setOwnerClasses: fakeSetOwnerClasses }),
+}))
+
+beforeEach(() => {
+    fakePointerState.mockReset()
+    fakeShowFlash.mockReset()
+    fakeSetOwnerClasses.mockReset()
+})
 
 function fakeViewport(initialZoom = 1): {
     viewport: Viewport
@@ -40,32 +51,41 @@ function fakeViewport(initialZoom = 1): {
     }
 }
 
-test('只产出一条滚轮绑定，修饰键与命中取通配缺省', () => {
+test('产出移动与滚轮两条绑定', () => {
     const { viewport } = fakeViewport()
 
     const bindings = createGlobalBindingsOfCanvas({ viewport })
 
-    expect(bindings).toHaveLength(1)
-    expect(bindings[0]?.when).toEqual({ device: 'pointer', form: 'wheel', hit: '*', modifiers: '*' })
+    expect(bindings.map((binding) => binding.when.form)).toEqual(['move', 'wheel'])
 })
 
-test('滚动量原样交给相机能力', () => {
+test('移动绑定：悬停到元素时声明 class，离开时清空', () => {
+    const { viewport } = fakeViewport()
+    const [move] = createGlobalBindingsOfCanvas({ viewport })
+
+    move?.run({ device: 'pointer', form: 'move', hover: 'node', id: 'n1', modifiers: '' })
+    expect(fakeSetOwnerClasses).toHaveBeenLastCalledWith('hover', ['n1'], 'label-focus')
+
+    move?.run({ device: 'pointer', form: 'move', hover: 'none', modifiers: '' })
+    expect(fakeSetOwnerClasses).toHaveBeenLastCalledWith('hover', [], 'label-focus')
+})
+
+test('滚轮绑定：滚动量原样交给相机能力', () => {
     const { viewport, zoomByDelta } = fakeViewport()
     fakePointerState.mockReturnValue({ position: { x: 42, y: 17 }, hit: 'none' })
-    const [binding] = createGlobalBindingsOfCanvas({ viewport })
+    const [, wheel] = createGlobalBindingsOfCanvas({ viewport })
 
-    binding?.run({ device: 'pointer', form: 'wheel', hit: 'none', modifiers: '', delta: -120 })
+    wheel?.run({ device: 'pointer', form: 'wheel', hit: 'none', modifiers: '', delta: -120 })
 
     expect(zoomByDelta).toHaveBeenCalledTimes(1)
     expect(zoomByDelta).toHaveBeenCalledWith(-120, { x: 42, y: 17 })
 })
 
-test('锚点取自输入状态：事件上另带的位置字段被忽略', () => {
+test('滚轮绑定：锚点取自输入状态，事件上另带的位置字段被忽略', () => {
     const { viewport, zoomByDelta } = fakeViewport()
     fakePointerState.mockReturnValue({ position: { x: 7, y: 9 }, hit: 'edge', targetId: 'edge-ab' })
-    const [binding] = createGlobalBindingsOfCanvas({ viewport })
+    const [, wheel] = createGlobalBindingsOfCanvas({ viewport })
 
-    // 真实滚轮事件不携带位置；这里刻意多塞一个，验证绑定不读它
     const eventWithPosition = {
         device: 'pointer',
         form: 'wheel',
@@ -75,17 +95,17 @@ test('锚点取自输入状态：事件上另带的位置字段被忽略', () =>
         position: { x: 500, y: 500 },
     } as unknown as InputEvent
 
-    binding?.run(eventWithPosition)
+    wheel?.run(eventWithPosition)
 
     expect(zoomByDelta).toHaveBeenCalledWith(100, { x: 7, y: 9 })
 })
 
-test('反馈是命令式：ui.flash 直接调用呈现函数，文本为缩放完成后的整数百分比', () => {
+test('滚轮绑定：反馈是命令式，文本为缩放完成后的整数百分比', () => {
     const { viewport, setZoom } = fakeViewport(1)
-    const [binding] = createGlobalBindingsOfCanvas({ viewport })
+    const [, wheel] = createGlobalBindingsOfCanvas({ viewport })
 
     setZoom(1.234)
-    binding?.ui?.flash?.()
+    wheel?.ui?.flash?.()
 
     expect(fakeShowFlash).toHaveBeenCalledTimes(1)
     expect(fakeShowFlash.mock.calls[0]?.[0]).toBe('123%')

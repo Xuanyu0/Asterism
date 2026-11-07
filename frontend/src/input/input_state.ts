@@ -143,6 +143,7 @@ export function createInputState(): InputState {
     function completeEvent(skeleton: EventSkeleton): InputEvent {
         // 修饰键自身被按下时清掉自己那一位，否则 `{ key: 'alt', modifiers: '' }` 永远命中不了
         if (skeleton.device === 'key') return { ...skeleton, hit, modifiers: modifierState(skeleton.key) }
+        if (skeleton.form === 'move') return { ...skeleton, hover: hit, id: targetId, modifiers: modifierState() }
         return { ...skeleton, hit, modifiers: modifierState() }
     }
 

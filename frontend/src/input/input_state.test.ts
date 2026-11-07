@@ -116,7 +116,8 @@ describe('input_state', () => {
         expect(state.completeEvent({ device: 'pointer', form: 'move' })).toEqual({
             device: 'pointer',
             form: 'move',
-            hit: 'node',
+            hover: 'node',
+            id: 'n1',
             modifiers: 'ctrl',
         })
         expect(state.completeEvent({ device: 'pointer', form: 'wheel', delta: 16 })).toEqual({

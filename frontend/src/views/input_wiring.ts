@@ -3,26 +3,23 @@
  *
  * @remarks
  * 视图只拿到 `mount` / `dispose` 两个出口，挂载与释放的顺序固定在本模块内部。
- * 分派器与捕获者不对外暴露：分派器只交给捕获者作为执行出口。
+ * 渲染层与工具层直接取单例：本模块只服务这一个视图，不再把它们作为参数转发。
  */
 
 import type { CapturerHandle } from '@/input/event_capturer'
-import type { Binding, HitProbe, Point } from '@/input/types'
 
+import { useRenderer } from '@/cytoscape/useRenderer'
+import { useToolMediator } from '@/feature-tools/mediator'
+import { attachFlashFeedback, detachFlashFeedback } from '@/feature-tools/ui-feedback/flash_feedback'
+import { DATA_INTEGRITY_PREFIX } from '@/graph/utils/data_integrity_reporter'
 import { createDispatcher } from '@/input/binding_dispatcher'
 import { attachEventCapturer } from '@/input/event_capturer'
 import { useInputState } from '@/input/input_state'
-import { DATA_INTEGRITY_PREFIX } from '@/graph/utils/data_integrity_reporter'
-import { attachFlashFeedback, detachFlashFeedback } from '@/feature-tools/ui-feedback/flash_feedback'
 
-/** 输入接线对外部世界的全部要求。 */
+/** 输入接线对视图的全部要求。 */
 interface InputWiringDependencies {
     /** 画布容器；挂载时才读取，容器尚未渲染时返回 null。 */
     container(): HTMLElement | null
-    /** 容器局部坐标到命中结果的查询；由调用方从渲染层取出。 */
-    resolveHit(position: Point): HitProbe
-    /** 此刻激活的绑定；由调用方从工具中介者取出。 */
-    activeBindings(): readonly Binding[]
 }
 
 /** 输入通路的两个出口。 */
@@ -41,12 +38,15 @@ interface InputWiring {
  * 重复 `mount()` 先解绑旧捕获者再挂新的，同一时刻只有一个捕获者。
  * 容器缺失时只走开发者通道报告，不挂载捕获者。
  *
- * @param dependencies - 容器、命中查询与激活绑定
+ * @param dependencies - 只含画布容器
  * @returns `mount` 挂载，`dispose` 释放
  */
 export function useInputWiring(dependencies: InputWiringDependencies): InputWiring {
+    const renderer = useRenderer()
+    const mediator = useToolMediator()
+
     const dispatcher = createDispatcher({
-        activeBindings: dependencies.activeBindings,
+        activeBindings: () => mediator.activeBindings(),
         reportRejection: reportInputRejection,
     })
 
@@ -69,7 +69,7 @@ export function useInputWiring(dependencies: InputWiringDependencies): InputWiri
         capturer?.detach()
         capturer = attachEventCapturer({
             container,
-            resolveHit: dependencies.resolveHit,
+            resolveHit: (position) => renderer.resolveHit(position),
             dispatch: (event) => dispatcher.dispatch(event),
         })
     }
