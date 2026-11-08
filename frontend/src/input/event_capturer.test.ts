@@ -3,19 +3,23 @@
  *
  * @remarks
  * jsdom 26 没有 `PointerEvent` 构造器与指针捕获 API：用例用 `MouseEvent` 补 `pointerId`
- * 与假容器驱动，捕获入口只验证「缺 API 时安全跳过」。
+ * 与假容器驱动，捕获入口只验证“缺 API 时安全跳过”。
  */
 
 import type { CapturerHandle } from './event_capturer'
 import { attachEventCapturer } from './event_capturer'
 import { useInputState } from './input_state'
-import type { HitProbe, InputEvent } from './types'
+import type { HitProbe, InputEvent, Point } from './types'
 
 const CONTAINER_SIZE = 200
 
 interface Harness {
     container: HTMLDivElement
     events: InputEvent[]
+    /** 无条件出口每次收到的位置，按调用顺序。 */
+    moves: Point[]
+    /** 分派与出口的调用顺序，用来验证出口排在分派之后。 */
+    order: string[]
     handle: CapturerHandle
     setHit(probe: HitProbe): void
     setAccepted(accepted: boolean): void
@@ -50,18 +54,27 @@ function createHarness(): Harness {
     let hit: HitProbe = { hit: 'none' }
     let accepted = true
     const events: InputEvent[] = []
+    const moves: Point[] = []
+    const order: string[] = []
     const handle = attachEventCapturer({
         container,
         resolveHit: () => hit,
         dispatch: (event) => {
             events.push(event)
+            order.push('dispatch')
             return accepted
+        },
+        onPointerMove: (position) => {
+            moves.push(position)
+            order.push('move-outlet')
         },
     })
 
     return {
         container,
         events,
+        moves,
+        order,
         handle,
         setHit: (probe) => {
             hit = probe
@@ -309,6 +322,34 @@ describe('event_capturer', () => {
         expect(useInputState().pointerState().position).toEqual({ x: 500, y: 10 })
     })
 
+    test('无条件出口：每次移动在分派之后调用一次，位置取容器局部坐标', () => {
+        harness.container.dispatchEvent(pointerEvent('pointermove', { clientX: 30, clientY: 40 }))
+
+        expect(harness.order).toEqual(['dispatch', 'move-outlet'])
+        expect(harness.moves).toEqual([{ x: 30, y: 40 }])
+    })
+
+    test('无条件出口：命中变化时悬停与移动都投递完才转发', () => {
+        harness.setHit({ hit: 'node', targetId: 'n1' })
+        harness.container.dispatchEvent(pointerEvent('pointermove', { clientX: 10, clientY: 10 }))
+
+        expect(harness.order).toEqual(['dispatch', 'dispatch', 'move-outlet'])
+    })
+
+    test('无条件出口：指针在画布外同样调用，坐标为容器外的值', () => {
+        harness.container.dispatchEvent(pointerEvent('pointermove', { clientX: 500, clientY: -20 }))
+
+        expect(harness.moves).toEqual([{ x: 500, y: -20 }])
+    })
+
+    test('移动监听挂在 window：事件不经容器也能采位并转发', () => {
+        window.dispatchEvent(pointerEvent('pointermove', { clientX: 500, clientY: 500 }))
+
+        expect(forms(harness.events)).toEqual(['move'])
+        expect(useInputState().pointerState().position).toEqual({ x: 500, y: 500 })
+        expect(harness.moves).toEqual([{ x: 500, y: 500 }])
+    })
+
     test('悬停：命中变化时先投悬停，再投移动', () => {
         harness.setHit({ hit: 'node', targetId: 'n1' })
         harness.container.dispatchEvent(pointerEvent('pointermove', { clientX: 10, clientY: 10 }))
@@ -473,6 +514,14 @@ describe('event_capturer', () => {
         harness.container.dispatchEvent(pointerEvent('pointerdown', { button: 0, buttons: 1 }))
 
         expect(harness.events).toHaveLength(0)
+    })
+
+    test('销毁：window 上的移动监听一并解除', () => {
+        harness.handle.detach()
+        window.dispatchEvent(pointerEvent('pointermove', { clientX: 10, clientY: 10 }))
+
+        expect(harness.events).toHaveLength(0)
+        expect(harness.moves).toHaveLength(0)
     })
 
     test('销毁：释放持有的捕获并清空状态，不补投中止', () => {

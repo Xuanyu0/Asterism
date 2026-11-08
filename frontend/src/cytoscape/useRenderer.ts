@@ -59,7 +59,7 @@ interface RendererAPI {
      *
      * @remarks
      * 只能在 `containerRef.value` 存在后调用；容器缺失时静默返回。
-     * 相机不接受 Cytoscape 的原生平移与缩放：二者在初始化即关闭，中键平移走手势层，缩放经 {@link zoomTo}。
+     * 相机不接受 Cytoscape 的原生平移与缩放：二者在初始化即关闭；平移中键由调用方的相机能力驱动，缩放经 {@link zoomTo}。
      *
      * @param handlers - 调用方提供的语义交互处理器，经 `bindCyEvents` 绑定到实例
      */
@@ -283,7 +283,7 @@ export function useRenderer(containerRef?: Ref<HTMLElement | null>): RendererAPI
 
     let cyEventBinding: CyEventBinding | null = null
 
-    /** 画布手势状态机（中键平移 / 左键框选）句柄。mount() 创建，destroy() 置 null。 */
+    /** 画布左键框选的手势状态机句柄。mount() 创建，destroy() 置 null。 */
     let canvasGestureHandle: CanvasGestureHandle | null = null
 
     /** 框选启用谓词：按手势发生时刻求值，故 bindBoxSelection 可晚于 mount。 */

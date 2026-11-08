@@ -8,9 +8,9 @@
  * 3. 事件路由：`renderer.mount` 注入的 CyInteractionHandlers 全量转发给 mediator
  * 4. 手势与视觉：左键框选的开关取决于工具能力；工具的视觉 class 由工具自己经 renderer 的元素 class 表推送，装配层不持有 class 名
  * 5. 视口请求：消费 useCanvasFocus 的定位 / 复位请求（消费即清除，保证可重复触发）
- * 6. 全局快捷键：撤销 / 重做 / Space·Enter 确认选中 / Esc 清空选中；window 级监听，控件（输入框、按钮）内的按键不上抛
+ * 6. 全局快捷键与右键：撤销 / 重做 / Space·Enter 确认选中 / Esc 清空选中 / 右键退出工具，统一登记在全局绑定表，由输入捕获者投递；控件（输入框、按钮）内的按键不上抛
  * 7. 提示与错误：业务校验错误与存储错误合并到同一面板，点击面板外关闭
- * 8. 输入层：捕获者挂载在画布容器上，滚轮经全局绑定表调到相机能力；卸载时先解绑捕获者再销毁渲染器
+ * 8. 输入层：画布容器交给输入接线，相机能力与全局表由它在内部创建；中键与滚轮经全局表调到相机能力，平移的跟手来自捕获者的无条件移动出口；卸载时先解绑捕获者再销毁渲染器
  * 9. 绑定反馈：分派器执行后给出的瞬时反馈落在单槽，指针旁显示约 1 秒后淡出
  */
 
@@ -28,8 +28,6 @@ import { useCanvasFocus } from '@/composables/useCanvasFocus'
 
 import { useToolMediator } from '@/feature-tools/mediator'
 import { useDeconstructTool } from '@/feature-tools/tools/cognition/deconstruct'
-import { createViewport } from '@/feature-tools/capabilities/viewport'
-import { createGlobalBindingsOfCanvas } from '@/feature-tools/global_bindings_of_canvas'
 
 import { useInputWiring } from './input_wiring'
 
@@ -45,7 +43,7 @@ const renderer = useRenderer(cyContainer)
 const canvasFocus = useCanvasFocus()
 const mediator = useToolMediator()
 
-/** 输入通路：容器由视图提供，其余对象由组合对象自己取单例 */
+/** 输入通路：容器由视图提供，相机能力与全局表由组合对象自己创建 */
 const inputWiring = useInputWiring({
     container: () => cyContainer.value,
 })
@@ -62,89 +60,6 @@ const cursorClasses = computed(() => {
     }
     return {}
 })
-
-/**
- * 画布级快捷键分派：控件（输入框、按钮）内的按键归控件所有，不上抛到画布。
- *
- * @remarks
- * 一个键位一个 handler，命中返回 true 即终止后续分派。
- */
-async function handleCanvasKeydown(event: KeyboardEvent): Promise<void> {
-    if (isControlTarget(event.target)) return
-
-    if (await handleUndoRedoKeydown(event)) return
-    if (await handleRedoKeydown(event)) return
-    if (handleConfirmKeydown(event)) return
-    if (handleAltKeydown(event)) return
-    if (handleEscapeKeydown(event)) return
-}
-
-/** Ctrl+Z 按下后调用撤销方法 */
-async function handleUndoRedoKeydown(event: KeyboardEvent): Promise<boolean> {
-    if (!event.ctrlKey || event.key.toLowerCase() !== 'z') return false
-
-    event.preventDefault()
-    await useGraphOperation().undo()
-    return true
-}
-
-/** Ctrl+Y 按下后调用重做方法 */
-async function handleRedoKeydown(event: KeyboardEvent): Promise<boolean> {
-    if (!event.ctrlKey || event.key.toLowerCase() !== 'y') return false
-
-    event.preventDefault()
-    await useGraphOperation().redo()
-    return true
-}
-
-/**
- * Space / Enter 提交当前多选下的选中集。
- *
- * @remarks
- * 忽略长按产生的重复按键：一次按下只确认一轮。
- */
-function handleConfirmKeydown(event: KeyboardEvent): boolean {
-    if (event.repeat) return false
-    if (event.key !== ' ' && event.key !== 'Enter') return false
-
-    event.preventDefault()
-    mediator.onConfirmSelection()
-    return true
-}
-
-/**
- * Alt 按下后阻止原生浏览器把 Alt 解释为菜单聚焦。
- *
- * @remarks
- * Alt 只是修饰键（与左键同用），按下本身不产生任何语义。
- */
-function handleAltKeydown(event: KeyboardEvent): boolean {
-    if (event.key !== 'Alt' || event.repeat) return false
-
-    event.preventDefault()
-    return true
-}
-
-/** Esc 按下后清空多选功能中的画布选中。 */
-function handleEscapeKeydown(event: KeyboardEvent): boolean {
-    if (event.key !== 'Escape') return false
-
-    mediator.onClearSelection()
-    return true
-}
-
-/**
- * 键盘事件目标是否归 DOM 控件所有。
- *
- * @remarks
- * 输入框接管文本编辑键；`button` / `[role="button"]` 接管 Space 与 Enter 的激活语义。
- * 判祖先而非仅判目标本身：button 内的 span 等子元素同样归该按钮所有。
- */
-function isControlTarget(target: EventTarget | null): boolean {
-    if (!(target instanceof Element)) return false
-
-    return target.closest('input, textarea, button, [role="button"]') !== null
-}
 
 /**
  * 读取画布级操作的 error 校验问题。
@@ -211,9 +126,6 @@ function handleErrorPanelPointerdown(event: PointerEvent): void {
 }
 
 onMounted(async () => {
-    // 临时快捷键接线：注册后随组件卸载移除
-    window.addEventListener('keydown', handleCanvasKeydown)
-
     // 错误通知外部交互关闭：点击面板外任意处清错，随组件卸载移除
     window.addEventListener('pointerdown', handleErrorPanelPointerdown)
 
@@ -238,9 +150,6 @@ onMounted(async () => {
         onEdgeClicked(edgeId) {
             mediator.onEdgeClick(edgeId)
         },
-        onRightClick() {
-            mediator.onRightClick()
-        },
         onNodeDoubleClicked(nodeId: NodeId, modifiers) {
             // 先工具激活检查
             if (mediator.activeToolId.value !== 'default') return
@@ -256,19 +165,7 @@ onMounted(async () => {
         },
     })
 
-    // 平移，缩放能力对接实际 renderer
-    const viewport = createViewport({
-        getZoom: () => renderer.getZoom(),
-        panBy: (delta) => renderer.panBy(delta),
-        zoomTo: (level, anchor) => renderer.zoomTo(level, anchor),
-    })
-
-    // 全局表一次性绑定：重挂载（HMR / 路由重建）沿用已注入的那张，不二次注入
-    if (!mediator.hasGlobalBindings()) {
-        mediator.setGlobalBindings(createGlobalBindingsOfCanvas({ viewport }))
-    }
-
-    // 挂载输入通路（捕获者 + 绑定反馈）
+    // 挂载输入通路：捕获者 + 绑定反馈 + 全局表注入（重挂载沿用已注入的那张）
     inputWiring.mount()
 
     if (graphStore.graphView) {
@@ -317,7 +214,7 @@ watch(
 /**
  * 左键框选：是否接管左键由激活工具自报，框选结果直接转发给 mediator。
  * @remarks
- * 中键平移不在此登记——它是常驻的相机通道。
+ * 中键平移不在此登记——它由全局绑定表开合会话、由捕获者的移动出口跟手。
  */
 renderer.bindBoxSelection(
     () => mediator.activeHandler.value?.multiSelection?.isBoxSelectionEnabled === true,
@@ -359,7 +256,6 @@ watch(
 )
 
 onBeforeUnmount(() => {
-    window.removeEventListener('keydown', handleCanvasKeydown)
     window.removeEventListener('pointerdown', handleErrorPanelPointerdown)
     inputWiring.dispose()
     renderer.destroy()

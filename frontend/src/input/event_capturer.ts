@@ -2,8 +2,10 @@
  * 事件捕获者：全应用唯一的浏览器原生事件监听持有者。
  *
  * @remarks
- * 把容器的指针 / 滚轮 / 双击与 window 的松开 / 中止 / 键盘收成同一族五维事件，
- * 经 `dispatch`交给分派器。
+ * 把容器（按下 / 双击 / 滚轮 / 离开）与 window（移动 / 松开 / 中止 / 键盘）的原生事件
+ * 收成同一族五维事件，经 `dispatch` 交给分派器。
+ * 移动另有 `onPointerMove` 这条不查表的无条件出口：相机跟手之类的连续消费方接在这里。
+ * 移动挂在 window 上、离开仍挂容器：拖出画布要能继续采位，容器的边界只用来判命中。
  * 命中变化单独合成一条悬停事件：移动只表达位移，两者因此不共用一条查表。
  * 只做事件的规范化与形态合成，不判断键位语义、不查表、不决定谁响应。
  *
@@ -23,7 +25,7 @@ const BUTTON_BITS: Readonly<Record<PointerKey, number>> = { left: 1, middle: 4, 
 /** 三个按钮位的并集：每次写掩码都只保留这三位，侧键等无关位直接丢弃。 */
 const BUTTON_MASK_ALL = BUTTON_BITS.left | BUTTON_BITS.middle | BUTTON_BITS.right
 
-/** 判定单击的最大位移（容器局部 px）；「拖着节点绕一圈再松手」不算点击。 */
+/** 判定单击的最大位移（容器局部 px）；“拖着节点绕一圈再松手”不算点击。 */
 const CLICK_MAX_MOVE = 8
 
 /** 外部依赖：本模块对外部世界的全部要求。 */
@@ -34,6 +36,8 @@ export interface CapturerDependencies {
     resolveHit(position: Point): HitProbe
     /** 分派一条事件；返回是否被接住（键盘据此决定要不要拦浏览器默认）。 */
     dispatch(event: InputEvent): boolean
+    /** 针对于平移的无条件执行出口：每次移动在本次事件分派之后调用一次；位置为容器局部坐标（容器外可为负），不查表、不参与冲突判定。 */
+    onPointerMove?(position: Point): void
 }
 
 /** 捕获者句柄。 */
@@ -57,7 +61,7 @@ interface ButtonDiff {
 /**
  * 在容器上挂载唯一的输入监听。
  *
- * @param dependencies - 容器、命中求值与分派出口
+ * @param dependencies - 容器、命中求值、分派与移动出口
  * @returns 句柄：`detach` 解除监听，`capturePointer` 供外部申请指针捕获，`recomputeHit` 供图同步后重算命中
  */
 export function attachEventCapturer(dependencies: CapturerDependencies): CapturerHandle {
@@ -73,7 +77,7 @@ export function attachEventCapturer(dependencies: CapturerDependencies): Capture
     /** 当前占住指针的 id；捕获丢失只认这一个，别人的捕获事件忽略。 */
     let holderPointerId: number | null = null
 
-    /** 最近一次指针采样的命中；中止没有新采样时沿用它，也从侧面记录「是否采样过」。 */
+    /** 最近一次指针采样的命中；中止没有新采样时沿用它，也从侧面记录“是否采样过”。 */
     let lastHit: Hit | null = null
 
     /** 指针此刻是否在容器外：`pointerleave` 置真，回到容器内的下一次采样置假。 */
@@ -110,6 +114,9 @@ export function attachEventCapturer(dependencies: CapturerDependencies): Capture
         if (!wasIdle) deliverPresses(diff.pressed, probe)
 
         completeSkeletonAndDispatch({ device: 'pointer', form: 'move' })
+
+        // 出口排在分派之后：位置取本次事件已写入输入状态的值，且不追加一条查表
+        dependencies.onPointerMove?.(inputState.pointerState().position)
     }
 
     function handlePointerUp(event: PointerEvent): void {
@@ -323,13 +330,13 @@ export function attachEventCapturer(dependencies: CapturerDependencies): Capture
     }
 
     container.addEventListener('pointerdown', handlePointerDown)
-    container.addEventListener('pointermove', handlePointerMove)
     container.addEventListener('pointerleave', handlePointerLeave)
     container.addEventListener('dblclick', handleDoubleClick)
     // 非 passive 才能拦下浏览器默认滚动
     container.addEventListener('wheel', handleWheel, { passive: false })
     container.addEventListener('contextmenu', suppressContextMenu)
-    // 在 window 收松开与中止：指针可能移出画布才松开
+    // 在 window 收移动、松开与中止：指针可能移出画布，采样与收尾都得继续
+    window.addEventListener('pointermove', handlePointerMove)
     window.addEventListener('pointerup', handlePointerUp)
     window.addEventListener('pointercancel', handlePointerCancel)
     window.addEventListener('lostpointercapture', handleLostPointerCapture)
@@ -340,12 +347,12 @@ export function attachEventCapturer(dependencies: CapturerDependencies): Capture
 
     function detach(): void {
         container.removeEventListener('pointerdown', handlePointerDown)
-        container.removeEventListener('pointermove', handlePointerMove)
         container.removeEventListener('pointerleave', handlePointerLeave)
         container.removeEventListener('wheel', handleWheel)
         container.removeEventListener('contextmenu', suppressContextMenu)
         container.removeEventListener('dblclick', handleDoubleClick)
 
+        window.removeEventListener('pointermove', handlePointerMove)
         window.removeEventListener('pointerup', handlePointerUp)
         window.removeEventListener('pointercancel', handlePointerCancel)
         window.removeEventListener('lostpointercapture', handleLostPointerCapture)

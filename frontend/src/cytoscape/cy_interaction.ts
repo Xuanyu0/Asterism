@@ -1,6 +1,6 @@
 /**
  * 将 Cytoscape 原始事件翻译为项目语义事件。
- * 
+ *
  * @remarks
  * 边界：框选不是 Cytoscape 事件，其回调不经本模块。
  */
@@ -40,13 +40,6 @@ export interface CyInteractionHandlers {
     onNodeClicked?: (nodeId: NodeId) => void
     /** 边单击。 */
     onEdgeClicked?: (edgeId: EdgeId) => void
-    /**
-     * 右键点击。
-     *
-     * @remarks
-     * 不区分目标：画布、节点、边上的右键都触发，且不携带命中对象。
-     */
-    onRightClick?: () => void
     /**
      * 节点双击。
      *
@@ -98,10 +91,6 @@ export function bindCyEvents(cy: Core, handlers: CyInteractionHandlers): CyEvent
         }
     }
 
-    function handleContextTap(): void {
-        handlers.onRightClick?.()
-    }
-
     function handleDoubleClick(event: EventObject): void {
         if (event.target.isNode()) {
             handlers.onNodeDoubleClicked?.(event.target.id() as NodeId, readModifiers(event))
@@ -119,7 +108,6 @@ export function bindCyEvents(cy: Core, handlers: CyInteractionHandlers): CyEvent
     }
 
     cy.on('tap', handleTap)
-    cy.on('cxttap', handleContextTap)
     cy.on('dblclick', handleDoubleClick)
     cy.on('mouseover', 'node', handleNodeMouseOver)
     cy.on('mouseout', 'node', handleNodeMouseOut)
@@ -127,7 +115,6 @@ export function bindCyEvents(cy: Core, handlers: CyInteractionHandlers): CyEvent
     return {
         destroy(): void {
             cy.off('tap', handleTap)
-            cy.off('cxttap', handleContextTap)
             cy.off('dblclick', handleDoubleClick)
             cy.off('mouseover', 'node', handleNodeMouseOver)
             cy.off('mouseout', 'node', handleNodeMouseOut)

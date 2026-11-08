@@ -1,17 +1,16 @@
 /**
- * 画布指针手势的唯一状态机：中键平移与左键框选是同一个「进行中的手势」状态的两个模式。
+ * 画布左键框选手势的唯一状态机。
  *
  * @remarks
- * 只把 DOM 指针事件翻译为「视口平移」或「节点 ID 集合 + 修饰键」，不判断任何工具语义——
+ * 只把 DOM 指针事件翻译为“节点 ID 集合 + 修饰键”，不判断任何工具语义——
  * 哪些节点算选中、`altKey` 是叠加还是翻转，都由回调方决定。
+ * 相机平移不在本层：中键的会话由全局绑定表开合，跟手由捕获者的移动出口驱动。
  *
  * 不变量：
- * 1. 同一时刻至多一个手势；按下只能进入 pan（中键）或 box（左键、框选启用且指针下方无元素），其余按键不介入。
- * 2. 左键在框选未启用时不平移、不画框——相机只保留中键这一条通道。
- * 3. 框选按终态位移判定：未达阈值即松开不产生回调，本次手势由 Cytoscape 视为点击，本层不吞任何 Cy 事件。
- * 4. 命中集合 = 与矩形相交且 `visible()` 的节点；边的包围盒不参与框选。
- * 5. 平移按容器 css px 与视口平移量 1:1 换算，不乘缩放比。
- * 6. 不改写光标——容器光标由 Cytoscape 自己维护。
+ * 1. 同一时刻至多一个手势；按下只能进入 box（左键、框选启用且指针下方无元素），其余按键不介入。
+ * 2. 框选按终态位移判定：未达阈值即松开不产生回调，本次手势由 Cytoscape 视为点击，本层不吞任何 Cy 事件。
+ * 3. 命中集合 = 与矩形相交且 `visible()` 的节点；边的包围盒不参与框选。
+ * 4. 不改写光标——容器光标由 Cytoscape 自己维护。
  */
 
 import type { Core } from 'cytoscape'
@@ -33,33 +32,22 @@ export interface CanvasGestureCapabilities {
 
 /** 手势状态机的持有句柄。 */
 export interface CanvasGestureHandle {
-    /** 丢弃进行中的手势并移除遮罩；已发生的视口平移不回滚。 */
+    /** 丢弃进行中的手势并移除遮罩。 */
     abort(): void
     /** 解除容器监听并丢弃手势；调用后无残留，不可复用。 */
     destroy(): void
 }
 
-interface PanGesture {
-    mode: 'pan'
-    pointerId: number
-    /** 上一次 pointermove 的 client 坐标，用于逐帧增量。 */
-    lastClientX: number
-    lastClientY: number
-}
-
 interface BoxGesture {
-    mode: 'box'
     pointerId: number
     startClientX: number
     startClientY: number
 }
 
-type CanvasGesture = PanGesture | BoxGesture
-
 /**
  * 在 Cytoscape 容器上挂载画布手势状态机。
  *
- * @param cy - 目标 Cytoscape 实例，平移经其 `panBy` 生效、命中经其节点集合收集
+ * @param cy - 目标 Cytoscape 实例，命中经其节点集合收集
  * @param container - 承载画布的 DOM 容器；指针监听、指针捕获与遮罩都落在此元素上
  * @param capabilities - 框选启用谓词与框选结束回调；按调用时刻求值，可晚于本函数登记
  * @returns 手势句柄；调用方须持有，并在销毁时调 `destroy`
@@ -69,7 +57,7 @@ export function attachCanvasGestures(
     container: HTMLElement,
     capabilities: CanvasGestureCapabilities,
 ): CanvasGestureHandle {
-    let gesture: CanvasGesture | null = null
+    let gesture: BoxGesture | null = null
     let overlay: HTMLDivElement | null = null
 
     container.addEventListener('pointerdown', beginGesture)
@@ -82,49 +70,26 @@ export function attachCanvasGestures(
             return
         }
 
-        if (event.button === 1) {
-            // 中键按下即拦：否则浏览器会把它解释为自动滚动 / 滚动锚点
-            event.preventDefault()
-
-            gesture = {
-                mode: 'pan',
-                pointerId: event.pointerId,
-                lastClientX: event.clientX,
-                lastClientY: event.clientY,
-            }
-            container.setPointerCapture(event.pointerId)
+        if (event.button !== 0 || !capabilities.isBoxSelectionEnabled()) {
             return
         }
 
-        if (event.button === 0 && capabilities.isBoxSelectionEnabled()) {
-            // 按在节点 / 边上时归 Cytoscape 的 tap 与元素拖拽，本次手势不建状态、不设捕获
-            if (isPointerOverElement(cy, container, event.clientX, event.clientY)) {
-                return
-            }
-
-            gesture = {
-                mode: 'box',
-                pointerId: event.pointerId,
-                startClientX: event.clientX,
-                startClientY: event.clientY,
-            }
-            container.setPointerCapture(event.pointerId)
+        // 按在节点 / 边上时归 Cytoscape 的 tap 与元素拖拽，本次手势不建状态、不设捕获
+        if (isPointerOverElement(cy, container, event.clientX, event.clientY)) {
+            return
         }
+
+        gesture = {
+            pointerId: event.pointerId,
+            startClientX: event.clientX,
+            startClientY: event.clientY,
+        }
+        container.setPointerCapture(event.pointerId)
     }
 
     function updateGesture(event: PointerEvent): void {
         const currentGesture = gesture
         if (currentGesture === null || event.pointerId !== currentGesture.pointerId) {
-            return
-        }
-
-        if (currentGesture.mode === 'pan') {
-            cy.panBy({
-                x: event.clientX - currentGesture.lastClientX,
-                y: event.clientY - currentGesture.lastClientY,
-            })
-            currentGesture.lastClientX = event.clientX
-            currentGesture.lastClientY = event.clientY
             return
         }
 
@@ -153,10 +118,6 @@ export function attachCanvasGestures(
 
         gesture = null
         releaseCapturedPointer(container, currentGesture.pointerId)
-
-        if (currentGesture.mode === 'pan') {
-            return
-        }
 
         const selectionRect = isBeyondDragThreshold(currentGesture, event.clientX, event.clientY)
             ? containerRect(currentGesture, event.clientX, event.clientY)
@@ -293,7 +254,7 @@ interface CyRendererHitTest {
  * @remarks
  * 判定交给 Cytoscape 自己的命中算法，节点圆形与边曲线才与 `tap` 一致；
  * `interactiveElementsOnly` 取 true，与 tap 路径同口径（`events: 'no'` 的预览元素不阻挡框选）。
- * 渲染器内部 API 缺失时按「无元素」处理：退化为不判空间的旧行为，不抛错。
+ * 渲染器内部 API 缺失时按“无元素”处理：退化为不判空间的旧行为，不抛错。
  */
 function isPointerOverElement(cy: Core, container: HTMLElement, clientX: number, clientY: number): boolean {
     const renderer = (cy as Core & { renderer?(): CyRendererHitTest | undefined }).renderer?.()
