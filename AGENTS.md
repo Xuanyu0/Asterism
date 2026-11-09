@@ -206,14 +206,14 @@ Asterism
     ↓
 
     输入层
-        ≝  持有全应用唯一的原生监听，把 DOM 事件规范化为五维事件并按激活绑定表投递的输入层
+        ≝  持有全应用对画布事件的唯一的原生监听，把 DOM 事件规范化为五维事件并按当前作用域投递的输入层
         =   frontend/src/input/
-            ├── types.ts               ≝ 事件、绑定与 UI 反馈的词汇表
-            ├── input_state.ts         ≝ 修饰键、位置、命中与事件合成的唯一来源
-            ├── binding_match.ts       ≝ 运行期匹配与注册期重叠判定
-            ├── binding_builders.ts    ≝ 五种事件的声明糖
-            ├── event_capturer.ts      ≝ 全应用唯一的原生监听持有者  ← 另有中键平移的无条件移动出口
-            └── binding_dispatcher.ts  ≝ 首条命中即执行的分派器
+            ├── types.ts               ≝ 将（用户交互产生的事件，回调函数，UI 反馈）绑定在一起的一条绑定的定义处
+            ├── input_state.ts         ≝ 画布的修饰键、位置、命中与事件合成的唯一来源
+            ├── binding_match.ts       ≝ 运行期匹配与绑定表的注册期重叠判定
+            ├── binding_builders.ts    ≝ 五种事件绑定的声明糖
+            ├── event_capturer.ts      ≝ 全应用画布的唯一的原生监听持有者  ← 另有中键平移的无条件移动出口
+            └── binding_dispatcher.ts  ≝ 绑定表中首条命中即执行的事件分派器
         s.t. ¬判断键位语义 ∧ ¬决定谁响应
 
     ↓
