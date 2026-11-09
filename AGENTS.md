@@ -124,7 +124,7 @@ python3 scripts/format_architecture_blocks.py --check
 #### 时间戳
 
 **设计术语表**：`Last updated: 2026-09-23`
-**开发术语表**：`Last updated: 2026-11-07`
+**开发术语表**：`Last updated: 2026-11-09`
 **项目术语表**：`Last updated: 2026-09-20`
 
 ## 项目架构（分层森林图 · 顶层视图）
@@ -202,45 +202,55 @@ Asterism
         ≝ 产生用户经浏览器 DOM 的原生输入事件的事件源
     
     ↓
-    Native DOM events: user click / double-click / hover / right-click
-    ↓ Cytoscape captures DOM events
-    Synthesized Cy raw events
+    Native DOM events: click / double-click / hover / wheel / right-click / key
+    ↓
+
+    输入层
+        ≝  持有全应用唯一的原生监听，把 DOM 事件规范化为五维事件并按激活绑定表投递的输入层
+        =   frontend/src/input/
+            ├── types.ts               ≝ 事件、绑定与 UI 反馈的词汇表
+            ├── input_state.ts         ≝ 修饰键、位置、命中与事件合成的唯一来源
+            ├── binding_match.ts       ≝ 运行期匹配与注册期重叠判定
+            ├── binding_builders.ts    ≝ 五种事件的声明糖
+            ├── event_capturer.ts      ≝ 全应用唯一的原生监听持有者  ← 另有中键平移的无条件移动出口
+            └── binding_dispatcher.ts  ≝ 首条命中即执行的分派器
+        s.t. ¬判断键位语义 ∧ ¬决定谁响应
+
+    ↓
+    InputEvent（设备 / 按键 / 形态 / 命中 / 修饰键）
+    ↓ 分派器取 mediator.activeBindings()：全局表 + 当前子工具的绑定表
     ↓
 
     Cytoscape 渲染与交互层
-        ≝  持有 Cytoscape 实例、渲染到画布并把 Cy 原始事件翻译为语义事件、对外暴露光标追踪/高亮/预览渲染 API 的渲染层
+        ≝  持有 Cytoscape 实例、渲染到画布并对外暴露相机 / 命中 / 元素样式原语的渲染层
         =   frontend/src/cytoscape/
             ├── useRenderer.ts       ≝ 渲染运行时 Cy 单例唯一持有者，并且是渲染运行时状态的【枢纽】
             │                        s.t. 渲染 GraphData ⇒ 经 syncFromGraphData 唯一入口
             ├── utils/cy_coords.ts   ≝ 容器坐标 → 模型坐标的换算
             ├── utils/mapper-utils/  ≝ 元素映射与私有 Cy 样式转换器  ← 含：GraphData → CyElements、折叠过滤、视觉样式映射、高亮
             ├── cy_style.ts          ≝ Cy 视觉样式配置
-            ├── cy_interaction.ts    ≝ 把 Cy 原始事件翻译为语义事件回调的事件翻译器
-            │                        s.t. ¬直接写图
             ├── cy_popper.ts         ≝ 把浮空窗元素锚定到 Cy 图元素上的定位适配器
             └── cy_canvas.d.ts       ≝ Cy 扩展类型声明
         s.t. ¬持有 GraphData 引用 ∧ ¬修改 GraphData
 
     ↓
-    Semantic events: `onCanvasClicked` / `onNodeClicked` / `onEdgeClicked` / `onRightClick` / `onNodeDoubleClicked` / `onNodeHovered` / `onNodeHoverOut` component semantic events
-    ↓ `Graph.vue` supplies a `CyInteractionHandlers` implementation to `renderer.mount`
-    `CyInteractionHandlers`
-    ↓ callbacks forward into mediator
+    binding.run(event)：事件在绑定里进入工具，渲染层只作为原语被调用
+    ↓
 
     工具交互逻辑层
-        ≝  负责操作、认知、布局与默认工具的管理与定义、把语义事件路由到活跃工具、工具自包含地完成选择/预览/确认的工具层
+        ≝  负责操作、认知、布局与默认工具的管理与定义、按绑定表路由到活跃工具的当前子工具、工具自包含地完成选择/预览/确认的工具层
         ⊃  frontend/src/feature-tools/
-            ├── types.ts          ≝ 工具系统类型契约接口
-            ├── mediator.ts       ≝ 工具生命周期管理的中介者，并且是工具层的【协调者】
-            │                     = { activeToolId, activeHandler, defaultHandler, register, activate, deactivate, onCanvasClick, onNodeClick, onEdgeClick, onNodeDoubleClick, onNodeHover, onNodeHoverOut, onRightClick }
-            │                     s.t. 同一时刻一个活跃工具 ∧ (deactivate ⇒ 恢复 default 工具) ∧ ¬存在"无工具"状态
-            │                     s.t. handler 异步拒绝 ⇒ 经 reportToolHandlerRejection 上报  ← 不静默丢弃
-            ├── default_tool.ts   ≝ 无其他工具激活时承接画布点击的默认工具  ← 交互流程：点节点/边 → 浮空窗 → 确认后写入
-            ├── tools/toolbar/    ≝ 常驻（操作）工具栏的按钮配置与各工具处理器
-            ├── tools/cognition/  ≝ 认知工具的处理器  ← 设计意图见文末附
-            │                     ⊃ {deconstruct}
-            └── preview/          ≝ 预览模拟管道
-                                  s.t. ¬写持久化 GraphData
+            ├── types.ts               ≝ 工具系统类型契约接口
+            ├── mediator.ts            ≝ 工具生命周期管理的中介者，并且是工具层的【协调者】
+            │                          = { activeToolId, activeHandler, defaultHandler, register, activate, deactivate, onConfirmSelection, onClearSelection, onRightClick, setGlobalBindings, hasGlobalBindings, activeBindings, assertBindingConflicts }
+            │                          s.t. 同一时刻一个活跃工具 ∧ (deactivate ⇒ 恢复 default 工具) ∧ ¬存在"无工具"状态
+            │                          s.t. handler 异步拒绝 ⇒ 经 reportToolHandlerRejection 上报  ← 不静默丢弃
+            ├── tools/default_tool.ts  ≝ 无其他工具激活时承接画布点击的默认工具  ← 交互流程：点节点/边 → 浮空窗 → 确认后写入
+            ├── tools/toolbar/         ≝ 常驻（操作）工具栏的按钮配置与各工具处理器
+            ├── tools/cognition/       ≝ 认知工具的处理器  ← 设计意图见文末附
+            │                          ⊃ {deconstruct}
+            └── preview/               ≝ 预览模拟管道
+                                       s.t. ¬写持久化 GraphData
         s.t. ¬直接写 GraphData ∧ (写 GraphData ⇒ 经 commitToCurrentGraph ∨ commitBatches) ∧ ¬(存储 GraphData ∨ UI 模式切换)
     
                                                                                                                           §组件与装配层                  §组件与装配层                               §组件与装配层  ← 数据源的临时入口，未来计划移除
@@ -355,7 +365,7 @@ Asterism
 
 1. **本地优先（Local First）** — 持久化只落浏览器本地存储，不引入远端存储或网络 I/O。
 2. **组合式函数的横切共享** — `frontend/src/composables/` 下的组合式函数被多个模块横切复用，不参与单向数据流。
-3. **渲染层只翻译、不转发** — `cy_interaction.ts` 只把 Cy 原始事件翻译为语义事件回调，不向上转发。
+3. **输入层是唯一的监听持有者，渲染层不翻译事件** — 原生事件只由 `frontend/src/input/` 捕获与分派；渲染层只对外提供相机、命中与元素样式原语。
 4. **渲染层不承担业务** — Cytoscape 层是 GraphData 的只读映射/拷贝：不保存业务状态，也不作为事实源。
 5. **认知工具的迁移待办** — `induce` / `internalize` / `diverge` 仍走 `operation_controller`（`ui/`），待迁入 `feature-tools/tools/cognition/`。
 6. **预览层不自行渲染** — `preview/` 只做模拟计算，不在自身上落渲染状态；渲染统一由调用方交给渲染层（见图中 `preview graph → renderer.syncFromGraphData`）。
