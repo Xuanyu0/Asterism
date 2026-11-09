@@ -1,24 +1,11 @@
 /**
- * tools/toolbar/delete.ts
+ * 删除工具：支持节点和边的两步确认删除流程。
  *
- * 功能：
- *
- *     删除工具处理器。支持节点和边的两步确认删除流程。
- *
- * 总体结构：
- *
- *     useDeleteTool() → ToolHandler
- *
- * 规则：
- *
- *     1. 首次点击标记待定目标，第二次点击同一目标确认删除。
- *     2. 点击不同目标时切换待定目标。
- *     3. notification 暴露删除确认信息供视图渲染。
- *     4. 内部管理 pendingDeleteNodeId / pendingDeleteEdgeId 状态。
- *     5. 按 deriveNodeForm 分发：抽象节点 → deleteAbstractNode 递归删除整棵
- *        子图树；非抽象节点（含引用节点）→ 普通 delete_node。
- *     6. 待定目标的红色高亮由本工具经 renderer.setOwnerClasses 推送
- *        （owner `delete` / class `delete-target`），无待定目标时推空数组。
+ * @remarks
+ * 1. 首次点击标记待定目标，第二次点击同一目标确认删除；点击不同目标时切换待定目标。
+ * 2. notification 暴露删除确认信息供视图渲染。
+ * 3. 按 deriveNodeForm 分发：抽象节点 → deleteAbstractNode 递归删除整棵子图树；非抽象节点 → 普通 delete_node。
+ * 4. 待定目标的红色高亮由本工具经 renderer.setOwnerClasses 推送（owner `delete` / class `delete-target`）。
  */
 
 import { ref, computed } from 'vue'
@@ -26,17 +13,22 @@ import { ref, computed } from 'vue'
 import { useGraphStore } from '@/graph/graph_store'
 import { useGraphOperation } from '@/graph/use-case/useGraphOperation'
 import { useRenderer } from '@/cytoscape/useRenderer'
+import { onPointer } from '@/input/binding_builders'
+import { useInputState } from '@/input/input_state'
 
 import { deleteAbstractNode, deriveNodeForm } from '@my-project/graph-engine'
 
 import type { NodeId, EdgeId } from '@my-project/graph-engine'
+import type { Binding } from '@/input/types'
 
-import type { ToolId, ToolHandler, ToolNotification } from '../../types'
+import type { ToolBindings, ToolId, Tool, ToolNotification } from '../../types'
+import { TOP_TOOL } from '../../types'
 
-export function useDeleteTool(): ToolHandler {
+export function useDeleteTool(): Tool {
     const graphStore = useGraphStore()
     const operations = useGraphOperation()
     const { setOwnerClasses } = useRenderer()
+    const inputState = useInputState()
     const id: ToolId = 'delete'
 
     const isActive = ref(false)
@@ -83,9 +75,14 @@ export function useDeleteTool(): ToolHandler {
         isActive.value = false
     }
 
-    // ── 不同事件的处理 ──
+    // ── 交互语义 ──
 
-    async function onNodeClick(nodeId: NodeId): Promise<void> {
+    /** 当前指针命中的元素 id；点击绑定据此定位待定目标。 */
+    function currentTargetId(): string | null {
+        return inputState.pointerState().targetId ?? null
+    }
+
+    async function selectNode(nodeId: NodeId): Promise<void> {
         const current = pendingDeleteNodeId.value
 
         if (current === nodeId) {
@@ -100,7 +97,7 @@ export function useDeleteTool(): ToolHandler {
         pushTargetClasses()
     }
 
-    async function onEdgeClick(edgeId: EdgeId): Promise<void> {
+    async function selectEdge(edgeId: EdgeId): Promise<void> {
         const current = pendingDeleteEdgeId.value
 
         if (current === edgeId) {
@@ -176,6 +173,36 @@ export function useDeleteTool(): ToolHandler {
         )
     }
 
+    function subTool(): string | null {
+        return null
+    }
+
+    // ── 绑定 ──
+
+    const bindings: ToolBindings = new Map<string, readonly Binding[]>([
+        [
+            TOP_TOOL,
+            [
+                onPointer('left', 'click', {
+                    hit: 'node',
+                    run: () => {
+                        const nid = currentTargetId()
+                        if (nid !== null) return selectNode(nid)
+                    },
+                }),
+                onPointer('left', 'click', {
+                    hit: 'edge',
+                    run: () => {
+                        const eid = currentTargetId()
+                        if (eid !== null) return selectEdge(eid)
+                    },
+                }),
+            ],
+        ],
+    ])
+
+    // ── 公开 API ──
+
     return {
         id,
         get isActive() {
@@ -183,8 +210,8 @@ export function useDeleteTool(): ToolHandler {
         },
         activate,
         deactivate,
-        onNodeClick,
-        onEdgeClick,
+        bindings,
+        subTool,
         get cursorClass() {
             return cursorClass.value
         },

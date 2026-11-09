@@ -253,11 +253,11 @@ async function handleConfirmDraftNode(): Promise<void> {
     const active = mediator.activeHandler.value
     if (!active?.draftNode) return
 
-    await active.onConfirm?.(active.draftNode.label, active.draftNode.summary)
+    await active.onConfirmFloatingWindowEdit?.(active.draftNode.label, active.draftNode.summary)
 }
 
 function handleCancelDraftNode(): void {
-    mediator.activeHandler.value?.onCancel?.()
+    mediator.activeHandler.value?.onCancelFloatingWindowEdit?.()
 }
 
 // --- 编辑模式（已有节点/边） ---
@@ -300,7 +300,7 @@ async function handleFloatingConfirm(): Promise<void> {
     const label = editingData.value.label ?? ''
     const summary = isKnowledgeNode.value ? ((editingData.value as KnowledgeNodeData).summary ?? '') : ''
 
-    const saved = await mediator.activeHandler.value?.onConfirm?.(label, summary)
+    const saved = await mediator.activeHandler.value?.onConfirmFloatingWindowEdit?.(label, summary)
 
     // 失败时保留 editingData，输入不弹回旧值。成功时 close 已置空 floatingData，watch 会清草稿。
     if (saved) {

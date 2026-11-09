@@ -1,20 +1,10 @@
 /**
- * tools/toolbar/fold.ts
+ * 折叠/展开工具。
  *
- * 功能：
- *
- *     折叠/展开工具处理器。
- *
- * 总体结构：
- *
- *     useFoldTool() → ToolHandler
- *
- * 规则：
- *
- *     1. 检查目标节点是否已被折叠。
- *     2. 已折叠 → expand_dependency；未折叠 → collapse_dependency。
- *     3. 折叠分支提交前经 semantic_gate.gateDependencyCollapse 校验依赖域；
- *        命中则不提交并经 notification 提示。展开分支无折叠前提，不做 gate。
+ * @remarks
+ * 1. 检查目标节点是否已被折叠：已折叠 → expand_dependency；未折叠 → collapse_dependency。
+ * 2. 折叠分支提交前经 semantic_gate.gateDependencyCollapse 校验依赖域；命中则不提交并经 notification 提示。
+ * 3. 展开分支无折叠前提，不做 gate。
  */
 
 import { ref, computed } from 'vue'
@@ -22,14 +12,19 @@ import { ref, computed } from 'vue'
 import { useGraphStore } from '@/graph/graph_store'
 import { useGraphOperation } from '@/graph/use-case/useGraphOperation'
 import { gateDependencyCollapse } from '@/graph/use-case/semantic_gate'
+import { onPointer } from '@/input/binding_builders'
+import { useInputState } from '@/input/input_state'
 
 import type { NodeId } from '@my-project/graph-engine'
+import type { Binding } from '@/input/types'
 
-import type { ToolId, ToolHandler, ToolNotification } from '../../types'
+import type { ToolBindings, ToolId, Tool, ToolNotification } from '../../types'
+import { TOP_TOOL } from '../../types'
 
-export function useFoldTool(): ToolHandler {
+export function useFoldTool(): Tool {
     const graphStore = useGraphStore()
     const operations = useGraphOperation()
+    const inputState = useInputState()
     const id: ToolId = 'fold'
 
     const isActive = ref(false)
@@ -64,9 +59,14 @@ export function useFoldTool(): ToolHandler {
         isActive.value = false
     }
 
-    // ── 事件的处理 ──
+    // ── 交互语义 ──
 
-    async function onNodeClick(nodeId: NodeId): Promise<void> {
+    /** 当前指针命中的节点 id。 */
+    function currentTargetId(): string | null {
+        return inputState.pointerState().targetId ?? null
+    }
+
+    async function toggleFold(nodeId: NodeId): Promise<void> {
         if (!graphStore.graphView) {
             return
         }
@@ -98,6 +98,29 @@ export function useFoldTool(): ToolHandler {
         )
     }
 
+    function subTool(): string | null {
+        return null
+    }
+
+    // ── 绑定 ──
+
+    const bindings: ToolBindings = new Map<string, readonly Binding[]>([
+        [
+            TOP_TOOL,
+            [
+                onPointer('left', 'click', {
+                    hit: 'node',
+                    run: () => {
+                        const nid = currentTargetId()
+                        if (nid !== null) return toggleFold(nid)
+                    },
+                }),
+            ],
+        ],
+    ])
+
+    // ── 公开 API ──
+
     return {
         id,
         get isActive() {
@@ -105,7 +128,8 @@ export function useFoldTool(): ToolHandler {
         },
         activate,
         deactivate,
-        onNodeClick,
+        bindings,
+        subTool,
         get cursorClass() {
             return cursorClass.value
         },

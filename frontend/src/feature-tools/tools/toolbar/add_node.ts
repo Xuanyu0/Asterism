@@ -1,24 +1,12 @@
 /**
- * tools/toolbar/add-node.ts
+ * 添加节点工具：支持实节点和虚节点两种变体。
  *
- * 功能：
- *
- *     添加节点工具处理器。支持实节点和虚节点两种变体。
- *
- * 总体结构：
- *
- *     1. DraftNode — 节点草稿类型定义
- *     2. useAddNodeTool(kind) → ToolHandler
- *
- * 规则：
- *
- *     1. 激活后经 trackCursor 实时预览（previewAddNode）：光标下显示占位节点，
- *        碰撞时叠加 preview-collision 红色高亮。
- *     2. onCanvasClick 将预览节点定格在点击位置并创建 DraftNode；confirm 前
- *        画布保留预览节点，提交后经 GraphData 更新无缝替换为真实节点。
- *     3. onConfirm 先经 semantic_gate.gateNodeAddition（空标签 / 碰撞）→ 通过才构造
- *        NodeData → commitToCurrentGraph → 清 draft；命中则保留 draft。
- *     4. deactivate / onCancel 时停止光标追踪、清除草稿与预览。
+ * @remarks
+ * 1. 移动绑定实时预览（previewAddNode）：光标下显示占位节点，碰撞时叠加 preview-collision 红色高亮。
+ * 2. 占位节点必须带 add-node-preview class（events: 'no'），否则指针下方的命中会被占位节点污染，空白单击再也收不到。
+ * 3. 空白单击将预览节点定格在模型位置并创建 DraftNode；confirm 前画布保留预览节点，提交后无缝替换为真实节点。
+ * 4. onConfirmFloatingWindowEdit 先经 semantic_gate.gateNodeAddition（空标签 / 碰撞）→ 通过才写入；命中则保留 draft。
+ * 5. 跟手来自移动绑定加 `useRenderer().toModelPosition`。
  */
 
 import { ref, computed } from 'vue'
@@ -30,10 +18,14 @@ import { computeNodeRadiusOverrides } from '@/graph/utils/node_radius'
 import { generateNodeId } from '@my-project/graph-engine'
 import { useRenderer } from '@/cytoscape/useRenderer'
 import { previewAddNode } from '@/feature-tools/preview/preview_engine'
+import { onMove, onPointer } from '@/input/binding_builders'
+import { useInputState } from '@/input/input_state'
 
 import type { KnowledgeNodeData, KnowledgeNodeKind, NodeId, NodePosition } from '@my-project/graph-engine'
+import type { Binding } from '@/input/types'
 
-import type { ToolId, ToolHandler, ToolNotification } from '../../types'
+import type { ToolBindings, ToolId, Tool, ToolNotification } from '../../types'
+import { TOP_TOOL } from '../../types'
 
 /**
  * 尚未提交到 GraphData 的节点草稿。
@@ -54,10 +46,11 @@ export interface DraftNode {
     summary: string
 }
 
-export function useAddNodeTool(kind: 'real' | 'virtual'): ToolHandler {
+export function useAddNodeTool(kind: 'real' | 'virtual'): Tool {
     const graphStore = useGraphStore()
     const operations = useGraphOperation()
-    const { syncFromGraphData, setOwnerClasses, clearAllPreviews, trackCursor } = useRenderer()
+    const { syncFromGraphData, setOwnerClasses, clearAllPreviews, toModelPosition } = useRenderer()
+    const inputState = useInputState()
 
     const id: ToolId = kind === 'real' ? 'add-real-node' : 'add-virtual-node'
 
@@ -67,16 +60,11 @@ export function useAddNodeTool(kind: 'real' | 'virtual'): ToolHandler {
     /** 校验失败通知消息。null = 无通知。提交前 gate（碰撞 / 空标签）命中时设置，成功提交或取消时清除。 */
     const collisionMessage = ref<string | null>(null)
 
-    // ── 命令式变量 ──
-    /** trackCursor 返回的 stop 句柄（handle）。 */
-    let stopCursorTracking: { stop(): void } | null = null
-
     const cursorClass = computed<string | null>(() => {
         return isActive.value ? 'cursor-crosshair' : null
     })
 
     // 校验失败消息 → 工具通知面板（Graph.vue 消费 activeHandler.notification 渲染）。
-    // 点击碰撞位置或确认时 gate 命中时置入；再次点击无碰撞处或取消时清除。
     const notification = computed<ToolNotification | null>(() => {
         if (!isActive.value || collisionMessage.value === null) return null
 
@@ -91,20 +79,9 @@ export function useAddNodeTool(kind: 'real' | 'virtual'): ToolHandler {
 
     function activate(): void {
         isActive.value = true
-
-        // 光标追踪实时预览：鼠标移动 → 预览节点跟随光标
-        stopCursorTracking = trackCursor((modelPos) => {
-            if (draftNode.value !== null) return
-            applyAddNodePreview(modelPos)
-        })
     }
 
     function deactivate(): void {
-        if (stopCursorTracking) {
-            stopCursorTracking.stop()
-            stopCursorTracking = null
-        }
-
         // 清理预览 class 并切回真实图
         clearAllPreviews('add-node')
         if (graphStore.graphView) {
@@ -116,11 +93,15 @@ export function useAddNodeTool(kind: 'real' | 'virtual'): ToolHandler {
         isActive.value = false
     }
 
-    // ── 不同事件的处理 ──
+    // ── 交互语义 ──
 
-    function onCanvasClick(pos: { x: number; y: number }): void {
-        // 点击落定：定格预览节点在点击位置。若该位置碰撞，直接报错拒绝，
-        // 不进入浮空窗编辑（用户需移动光标到无碰撞处重新点击）。
+    /** 当前指针的模型坐标；点击定格与移动预览共用。 */
+    function currentModelPosition(): NodePosition {
+        return toModelPosition(inputState.pointerState().position)
+    }
+
+    function freezeDraft(pos: NodePosition): void {
+        // 点击落定：定格预览节点在点击位置。若该位置碰撞，直接报错拒绝，不进入浮空窗编辑。
         const { collides, nodeId } = applyAddNodePreview(pos)
 
         if (collides) {
@@ -131,7 +112,6 @@ export function useAddNodeTool(kind: 'real' | 'virtual'): ToolHandler {
         collisionMessage.value = null
 
         draftNode.value = {
-            // 预览节点 ID 写入草稿，供浮空窗锚定到画布上的占位节点
             nodeId: nodeId ?? '',
             kind: kind as KnowledgeNodeKind,
             x: pos.x,
@@ -141,7 +121,7 @@ export function useAddNodeTool(kind: 'real' | 'virtual'): ToolHandler {
         }
     }
 
-    async function onConfirm(label: string, summary: string): Promise<void> {
+    async function onConfirmFloatingWindowEdit(label: string, summary: string): Promise<void> {
         if (!draftNode.value || !graphStore.graphView) {
             return
         }
@@ -190,7 +170,7 @@ export function useAddNodeTool(kind: 'real' | 'virtual'): ToolHandler {
         }
     }
 
-    function onCancel(): void {
+    function onCancelFloatingWindowEdit(): void {
         draftNode.value = null
 
         // 取消：清理预览节点并切回真实图（画布不再保留占位节点）
@@ -200,7 +180,6 @@ export function useAddNodeTool(kind: 'real' | 'virtual'): ToolHandler {
         }
     }
 
-    // ── 草稿管理 ──
     function updateDraftNode(patch: Partial<DraftNode>): void {
         if (!draftNode.value) {
             return
@@ -218,9 +197,7 @@ export function useAddNodeTool(kind: 'real' | 'virtual'): ToolHandler {
      * 在当前光标位置应用添加节点预览：整图切到预览图（含占位节点），碰撞时叠加红色高亮。
      *
      * @param pos - 当前光标模型坐标
-     * @returns collides 为该位置是否与已有节点碰撞（调用方据此决定是否允许落定）；
-     *          nodeId 为预览生成的占位节点 ID（graphView 缺失时为 null，
-     *          onCanvasClick 定格时写入 draftNode.nodeId 供浮空窗锚定）
+     * @returns collides 为该位置是否与已有节点碰撞；nodeId 为预览生成的占位节点 ID
      */
     function applyAddNodePreview(pos: NodePosition): {
         collides: boolean
@@ -231,6 +208,7 @@ export function useAddNodeTool(kind: 'real' | 'virtual'): ToolHandler {
         const { previewGraph, collides, nodeId } = previewAddNode(graphStore.graphView, pos, kind)
 
         syncFromGraphData(previewGraph)
+        // add-node-preview class 带 events: 'no'，占位节点不参与命中，空白单击不会被污染
         declareAddNodeVisuals(nodeId, collides)
 
         return { collides, nodeId }
@@ -247,6 +225,29 @@ export function useAddNodeTool(kind: 'real' | 'virtual'): ToolHandler {
         setOwnerClasses('add-node', collides ? [nodeId] : [], 'preview-collision')
     }
 
+    function subTool(): string | null {
+        return null
+    }
+
+    // ── 绑定 ──
+
+    const bindings: ToolBindings = new Map<string, readonly Binding[]>([
+        [
+            TOP_TOOL,
+            [
+                onPointer('left', 'click', { hit: 'none', run: () => freezeDraft(currentModelPosition()) }),
+                onMove({
+                    run: () => {
+                        if (draftNode.value !== null) return
+                        applyAddNodePreview(currentModelPosition())
+                    },
+                }),
+            ],
+        ],
+    ])
+
+    // ── 公开 API ──
+
     return {
         id,
         get isActive() {
@@ -254,9 +255,10 @@ export function useAddNodeTool(kind: 'real' | 'virtual'): ToolHandler {
         },
         activate,
         deactivate,
-        onCanvasClick,
-        onConfirm,
-        onCancel,
+        bindings,
+        subTool,
+        onConfirmFloatingWindowEdit,
+        onCancelFloatingWindowEdit,
         get cursorClass() {
             return cursorClass.value
         },

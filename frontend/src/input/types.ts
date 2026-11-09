@@ -1,10 +1,11 @@
 /**
- * 输入层的词汇表
- * 作用域 * 事件 = 一个绑定
+ * 输入层的词汇表：事件、绑定与 UI 反馈。
+ * 事件 * 绑定 = 一次可声明的交互
  * 逻辑与设计上，一条绑定将 (架构，用户交互，逻辑事件，UI 反馈) 绑定在一起
  *
  * @remarks
  * 本目录是零外部依赖的叶子，只认识 DOM 事件与自己定义的词汇；术语含义见开发术语表。
+ * 「作用域」不在本层：工具与子工具决定取哪一组绑定，归工具层。
  * 真实事件永远取具体值，模式可以取通配；通配只出现在模式一侧。
  */
 
@@ -164,21 +165,4 @@ export interface Binding {
     run(event: InputEvent): void | Promise<void>
     /** UI 反馈；不给就既不画徽标也不弹瞬时反馈。 */
     ui?: BindingUi
-}
-
-/**
- * 一个工具的绑定，按子工具分组。
- *
- * @remarks
- * 键就是子工具名，`null` 表示工具顶层。绑定上没有子工具字段——它是查表的键。
- */
-export type SubToolBindings = ReadonlyMap<string | null, readonly Binding[]>
-
-/** 一个工具：绑定表 + 子工具（派生值）+ 生命周期。 */
-export interface Tool {
-    bindings: SubToolBindings
-    /** 当前子工具名；必须是派生值，不能是存储的副本。 */
-    subTool(): string | null
-    activate?(): void
-    deactivate?(): void
 }

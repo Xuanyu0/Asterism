@@ -1,14 +1,9 @@
 /**
- * tests/mediator.test.ts
+ * 工具中介者（useToolMediator）的测试。
  *
- * 功能：
- *     工具中介者（useToolMediator）的集成测试。
- *     覆盖单例、注册/激活、互斥取消、事件转发、右键取消。
- *
- * 规则：
- *     1. 使用金牌图作为测试数据。
- *     2. 每个测试独立环境（beforeEach 重置 store 单例和持久化介质）。
- *     3. 中介者模块级单例在同一文件测试间共享，各测试通过重新注册 handler 隔离。
+ * @remarks
+ * 用 `createMediator()` 造独立实例，互不依赖执行顺序；`useToolMediator()` 仅在单例用例中使用。
+ * 覆盖激活/取消、语义入口、activeBindings 合并子工具组、子工具组缺失报告与全量冲突断言。
  */
 
 import { useGraphStore, resetGraphStoreForTests } from '@/graph/graph_store'
@@ -16,75 +11,75 @@ import { useLifecycle } from '@/graph/use-case/useLifecycle'
 import { commitGraphs } from '@/persistence'
 import * as medium from '@/persistence/medium/indexed_db'
 import { createGoldenTestGraphV2 } from '@/dev/test_case_factory'
-import { useToolMediator } from './mediator'
-import { useAddNodeTool } from './tools/toolbar/add_node'
-import { useFoldTool } from './tools/toolbar/fold'
+import { createMediator, useToolMediator } from './mediator'
+import { onPointer, onWheel } from '@/input/binding_builders'
+import { useInputState } from '@/input/input_state'
 
+import type { Binding } from '@/input/types'
 import type { ToolMediatorAPI } from './mediator'
-import type { ToolHandler, ToolId } from './types'
+import type { Tool, ToolId } from './types'
+import { TOP_TOOL } from './types'
 
-// ── Mock useRenderer ──
-// useAddNodeTool 构造时调用 useRenderer（实时预览接线）；jsdom 无 Cytoscape 容器，
-// 需拦截为 no-op 以保持纯 handler 状态机测试。
-
+// useDefaultTool 构造时调用 useRenderer；jsdom 无 Cytoscape 容器，拦截为 no-op。
 vi.mock('@/cytoscape/useRenderer', () => ({
     useRenderer: () => ({
-        syncFromGraphData: vi.fn(),
         setOwnerClasses: vi.fn(),
-        clearAllPreviews: vi.fn(),
-        trackCursor: () => ({ stop: vi.fn() }),
     }),
 }))
+
+/** 造一份可控的轻量 handler；默认带一个空的 null 绑定组。 */
+function makeHandler(id: ToolId, overrides: Partial<Tool> = {}): Tool {
+    let active = false
+    return {
+        id,
+        get isActive() {
+            return active
+        },
+        activate() {
+            active = true
+        },
+        deactivate() {
+            active = false
+        },
+        bindings: new Map<string, readonly Binding[]>([[TOP_TOOL, []]]),
+        subTool: () => null,
+        cursorClass: null,
+        notification: null,
+        ...overrides,
+    }
+}
 
 beforeEach(async () => {
     resetGraphStoreForTests()
     await medium.resetMediumForTests()
     const golden = await createGoldenTestGraphV2()
     await commitGraphs({ upserts: [golden], deletes: [] })
-    // loadGraphToView 不再负责注册——先全量注册所有持久化图
     await useLifecycle().registerAllGraphs()
     const store = useGraphStore()
     await store.loadGraphToView(golden.id)
-    // 用 mock 替换自动注册的 default 工具（测试需要可控的 isActive 状态）
-    const mediator = useToolMediator()
-    let mockDefaultActive = false
-    const mockDefault: ToolHandler = {
-        id: 'default',
-        get isActive() {
-            return mockDefaultActive
-        },
-        activate() {
-            mockDefaultActive = true
-        },
-        deactivate() {
-            mockDefaultActive = false
-        },
-        cursorClass: null,
-        notification: null,
-    }
-    mediator.register('default', mockDefault)
+
+    useInputState().clearModifiers()
+    useInputState().resetHit()
 })
 
-describe('useToolMediator', () => {
+describe('useToolMediator 激活/取消', () => {
     let mediator: ToolMediatorAPI
 
-    beforeEach(async () => {
-        mediator = useToolMediator()
+    beforeEach(() => {
+        mediator = createMediator()
     })
 
-    test('获取单例：两次调用返回同一实例', async () => {
-        const m1 = useToolMediator()
-        const m2 = useToolMediator()
-        expect(m1).toBe(m2)
+    test('获取单例：两次调用返回同一实例', () => {
+        expect(useToolMediator()).toBe(useToolMediator())
     })
 
-    test('初始化即激活 default（不存在"无工具"状态）', async () => {
+    test('初始化即激活 default（不存在"无工具"状态）', () => {
         expect(mediator.activeToolId.value).toBe('default')
         expect(mediator.activeHandler.value.id).toBe('default')
     })
 
-    test('activate 未注册 id 回退 default（不进入"无工具"状态）', async () => {
-        mediator.register('add-real-node', useAddNodeTool('real'))
+    test('activate 未注册 id 回退 default（不进入"无工具"状态）', () => {
+        mediator.register('add-real-node', makeHandler('add-real-node'))
         mediator.activate('add-real-node')
 
         mediator.activate('not-registered' as ToolId)
@@ -93,17 +88,16 @@ describe('useToolMediator', () => {
         expect(mediator.activeHandler.value.id).toBe('default')
     })
 
-    test('注册 handler 后可激活', async () => {
-        const handler = useAddNodeTool('real')
-        mediator.register('add-real-node', handler)
+    test('注册 handler 后可激活', () => {
+        mediator.register('add-real-node', makeHandler('add-real-node'))
         mediator.activate('add-real-node')
         expect(mediator.activeToolId.value).toBe('add-real-node')
         expect(mediator.activeHandler.value.id).toBe('add-real-node')
     })
 
-    test('激活新工具自动取消旧工具', async () => {
-        const handlerA = useAddNodeTool('real')
-        const handlerB = useFoldTool()
+    test('激活新工具自动取消旧工具', () => {
+        const handlerA = makeHandler('add-real-node')
+        const handlerB = makeHandler('fold')
         mediator.register('add-real-node', handlerA)
         mediator.register('fold', handlerB)
 
@@ -115,85 +109,78 @@ describe('useToolMediator', () => {
         expect(handlerB.isActive).toBe(true)
     })
 
-    test('deactivate 取消并恢复 default', async () => {
-        const handler = useAddNodeTool('real')
-        mediator.register('add-real-node', handler)
+    test('deactivate 取消并恢复 default', () => {
+        mediator.register('add-real-node', makeHandler('add-real-node'))
         mediator.activate('add-real-node')
         expect(mediator.activeToolId.value).toBe('add-real-node')
 
         mediator.deactivate()
-        // deactivate() 自动恢复 default 工具
         expect(mediator.activeToolId.value).toBe('default')
         expect(mediator.activeHandler.value.id).toBe('default')
     })
 
-    test('事件转发到 activeHandler', async () => {
-        let canvasCalled = false
-        let capturedPos = { x: 0, y: 0 }
-
-        let handlerActive = false
-        const handler: ToolHandler = {
-            id: 'add-real-node',
-            get isActive() {
-                return handlerActive
-            },
-            activate() {
-                handlerActive = true
-            },
-            deactivate() {
-                handlerActive = false
-            },
-            onCanvasClick(pos: { x: number; y: number }) {
-                canvasCalled = true
-                capturedPos = pos
-            },
-            cursorClass: null,
-            notification: null,
-        }
-        mediator.register('add-real-node', handler)
+    test('onRightClick 执行 deactivate 并恢复 default', () => {
+        mediator.register('add-real-node', makeHandler('add-real-node'))
         mediator.activate('add-real-node')
-        mediator.onCanvasClick({ x: 150, y: 250 })
-        expect(canvasCalled).toBe(true)
-        expect(capturedPos).toEqual({ x: 150, y: 250 })
-    })
-
-    test('onRightClick 执行 deactivate 并恢复 default', async () => {
-        const handler = useAddNodeTool('real')
-        mediator.register('add-real-node', handler)
-        mediator.activate('add-real-node')
-        expect(mediator.activeToolId.value).toBe('add-real-node')
 
         mediator.onRightClick()
-        // 右键始终触发 deactivate，恢复 default
         expect(mediator.activeToolId.value).toBe('default')
+    })
+
+    test('activate / deactivate 后广播输入状态失效通知', () => {
+        let notified = 0
+        const unsubscribe = useInputState().subscribe(() => {
+            notified += 1
+        })
+
+        mediator.register('add-real-node', makeHandler('add-real-node'))
+        mediator.activate('add-real-node')
+        mediator.deactivate()
+
+        expect(notified).toBe(2)
+        unsubscribe()
+    })
+})
+
+describe('useToolMediator 语义入口', () => {
+    let mediator: ToolMediatorAPI
+
+    beforeEach(() => {
+        mediator = createMediator()
+    })
+
+    test('onConfirmSelection / onClearSelection 转发到工具同名可选方法', () => {
+        const confirm = vi.fn()
+        const clear = vi.fn()
+        mediator.register(
+            'add-real-node',
+            makeHandler('add-real-node', {
+                onConfirmSelection: confirm,
+                onClearSelection: clear,
+            }),
+        )
+        mediator.activate('add-real-node')
+
+        mediator.onConfirmSelection()
+        mediator.onClearSelection()
+
+        expect(confirm).toHaveBeenCalledTimes(1)
+        expect(clear).toHaveBeenCalledTimes(1)
     })
 
     test('转发处兜住 handler 拒绝：经既有 [data-integrity] 通道报告', async () => {
         const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
-
-        let handlerActive = false
-        const handler: ToolHandler = {
-            id: 'add-real-node',
-            get isActive() {
-                return handlerActive
-            },
-            activate() {
-                handlerActive = true
-            },
-            deactivate() {
-                handlerActive = false
-            },
-            async onCanvasClick() {
-                throw new Error('handler 事件处理异常')
-            },
-            cursorClass: null,
-            notification: null,
-        }
-        mediator.register('add-real-node', handler)
+        mediator.register(
+            'add-real-node',
+            makeHandler('add-real-node', {
+                async onConfirmSelection() {
+                    throw new Error('handler 事件处理异常')
+                },
+            }),
+        )
         mediator.activate('add-real-node')
 
-        // 转发为 fire-and-forget：调用返回 void，拒绝在下一微任务被捕获并报告
-        mediator.onCanvasClick({ x: 1, y: 2 })
+        mediator.onConfirmSelection()
         await Promise.resolve()
 
         expect(errorSpy).toHaveBeenCalledWith(
@@ -201,5 +188,111 @@ describe('useToolMediator', () => {
             expect.objectContaining({ message: 'handler 事件处理异常' }),
         )
         errorSpy.mockRestore()
+    })
+})
+
+describe('useToolMediator activeBindings 与注册期断言', () => {
+    test('合并全局表与当前激活子工具组（全局表在前）', () => {
+        const mediator = createMediator()
+        const globalBinding = onWheel({ run: vi.fn() })
+        mediator.setGlobalBindings([globalBinding])
+
+        const toolBinding = onPointer('left', 'click', { hit: 'node', run: vi.fn() })
+        mediator.register(
+            'add-real-node',
+            makeHandler('add-real-node', {
+                bindings: new Map<string, readonly Binding[]>([[TOP_TOOL, [toolBinding]]]),
+            }),
+        )
+        mediator.activate('add-real-node')
+
+        expect(mediator.activeBindings()).toEqual([globalBinding, toolBinding])
+    })
+
+    test('子工具组缺失：走开发者通道报告且不抛错，按空组处理', () => {
+        const mediator = createMediator()
+        let sub: string | null = null
+        mediator.register(
+            'add-real-node',
+            makeHandler('add-real-node', {
+                bindings: new Map<string, readonly Binding[]>([[TOP_TOOL, []]]),
+                subTool: () => sub,
+            }),
+        )
+        mediator.activate('add-real-node')
+        sub = 'vanished'
+
+        const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
+        expect(() => mediator.activeBindings()).not.toThrow()
+        expect(mediator.activeBindings()).toEqual([])
+        expect(errorSpy).toHaveBeenCalled()
+        errorSpy.mockRestore()
+    })
+
+    test('subTool() 取值没有对应绑定组时 register 抛错', () => {
+        const mediator = createMediator()
+        const tool = makeHandler('add-real-node', {
+            bindings: new Map<string, readonly Binding[]>([[TOP_TOOL, []]]),
+            subTool: () => 'picked',
+        })
+
+        expect(() => mediator.register('add-real-node', tool)).toThrow(/没有对应的绑定表/)
+    })
+
+    test('缺少顶层工具的绑定表时 register 抛错', () => {
+        const mediator = createMediator()
+        const tool = makeHandler('add-real-node', {
+            bindings: new Map<string, readonly Binding[]>([['picked', []]]),
+            subTool: () => 'picked',
+        })
+
+        expect(() => mediator.register('add-real-node', tool)).toThrow(/缺少顶层工具的绑定表/)
+    })
+
+    test('工具与全局表重叠时全量校验抛错', () => {
+        const mediator = createMediator()
+        mediator.setGlobalBindings([onWheel({ run: vi.fn() })])
+        mediator.register(
+            'add-real-node',
+            makeHandler('add-real-node', {
+                bindings: new Map<string, readonly Binding[]>([[TOP_TOOL, [onWheel({ run: vi.fn() })]]]),
+            }),
+        )
+
+        expect(() => mediator.assertBindingConflicts()).toThrow(/重叠绑定/)
+    })
+
+    test('全局表与已注册工具重叠时全量校验抛错', () => {
+        const mediator = createMediator()
+        mediator.register(
+            'add-real-node',
+            makeHandler('add-real-node', {
+                bindings: new Map<string, readonly Binding[]>([[TOP_TOOL, [onWheel({ run: vi.fn() })]]]),
+            }),
+        )
+        mediator.setGlobalBindings([onWheel({ run: vi.fn() })])
+
+        expect(() => mediator.assertBindingConflicts()).toThrow(/重叠绑定/)
+    })
+
+    test('同一张表内部重叠时全量校验抛错', () => {
+        const mediator = createMediator()
+        mediator.setGlobalBindings([onWheel({ run: vi.fn() }), onWheel({ run: vi.fn() })])
+
+        expect(() => mediator.assertBindingConflicts()).toThrow(/内部存在重叠绑定/)
+    })
+
+    test('同一绑定组内部重叠时全量校验抛错', () => {
+        const mediator = createMediator()
+        mediator.register(
+            'add-real-node',
+            makeHandler('add-real-node', {
+                bindings: new Map<string, readonly Binding[]>([
+                    [TOP_TOOL, [onWheel({ run: vi.fn() }), onWheel({ run: vi.fn() })]],
+                ]),
+            }),
+        )
+
+        expect(() => mediator.assertBindingConflicts()).toThrow(/内部存在重叠绑定/)
     })
 })

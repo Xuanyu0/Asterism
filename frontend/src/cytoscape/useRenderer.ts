@@ -16,18 +16,13 @@ import cytoscapeCanvas from 'cytoscape-canvas'
 import type { Core } from 'cytoscape'
 import type { Ref } from 'vue'
 
-import type { GraphData, NodeId, NodePosition } from '@my-project/graph-engine'
+import type { GraphData, NodePosition } from '@my-project/graph-engine'
 import { DEFAULT_LAYOUT_PARAMETERS } from '@my-project/graph-engine'
 
 import type { HitProbe, Point } from '@/input/types'
 
-import type { CanvasGestureHandle } from './cy_canvas_gestures'
-import type { CyEventBinding, CyInteractionHandlers } from './cy_interaction'
-
-import { attachCanvasGestures } from './cy_canvas_gestures'
-import { toModelPosition } from './utils/cy_coords'
+import * as cyCoords from './utils/cy_coords'
 import { mapGraphDataToCyElements } from './utils/mapper-utils/cy_element_mapper'
-import { bindCyEvents } from './cy_interaction'
 import { createCytoscapeStyle } from './cy_style'
 import { attachElementPopper, registerPopperExtension } from './cy_popper'
 
@@ -54,22 +49,20 @@ let singleton: RendererAPI | null = null
  */
 interface RendererAPI {
     /**
-     * 创建 Cytoscape 实例并挂载到 DOM 容器，绑定交互事件、格点层与画布手势状态机。
+     * 创建 Cytoscape 实例并挂载到 DOM 容器，绑定格点层。
      * 初始 elements 为空，真实图元素由 {@link syncFromGraphData} 注入。
      *
      * @remarks
      * 只能在 `containerRef.value` 存在后调用；容器缺失时静默返回。
      * 相机不接受 Cytoscape 的原生平移与缩放：二者在初始化即关闭；平移中键由调用方的相机能力驱动，缩放经 {@link zoomTo}。
-     *
-     * @param handlers - 调用方提供的语义交互处理器，经 `bindCyEvents` 绑定到实例
      */
-    mount(handlers: CyInteractionHandlers): void
+    mount(): void
 
     /**
-     * 销毁当前 Cytoscape 实例并释放全部资源：交互事件、手势监听与遮罩、格点层、定时器与元素 class 表。
+     * 销毁当前 Cytoscape 实例并释放全部资源：格点层、定时器与元素 class 表。
      *
      * @remarks
-     * 组件卸载前必须调用。销毁后框选谓词需重新登记才能再次生效。
+     * 组件卸载前必须调用。
      */
     destroy(): void
 
@@ -158,42 +151,6 @@ interface RendererAPI {
     clearAllPreviews(owner: string): void
 
     /**
-     * 说明：
-     *
-     *     在 Cy 容器上绑定原生 DOM mousemove 监听，手动把屏幕坐标换算为模型坐标后回调
-     *     （原生 DOM 事件无 Cytoscape 位置数据，故坐标手动换算，不依赖 Cytoscape 事件 API）。
-     *
-     * 调用契约：
-     *
-     *     1. 每次 activate 调用一次，返回的 stop 必须在 deactivate 时调用——否则监听泄漏。
-     *     2. cy 或容器不可用时返回无操作 stop，不抛错。
-     *
-     * 注意：
-     *
-     *     回调随 mousemove 高频触发，调用方按需自行节流。
-     *
-     * 参数：
-     *
-     *     callback — 每次 mousemove 触发时被调用，参数为模型坐标
-     */
-    trackCursor(callback: (modelPos: NodePosition) => void): { stop(): void }
-
-    /**
-     * 注册左键框选：启用谓词为真时左键拖拽画框，松开后以「与矩形相交的节点 ID」回调 `onEnded`。
-     *
-     * @remarks
-     * 渲染层只消费谓词与回调，不读取工具 id。可在 {@link mount} 之前调用——谓词与回调按手势发生时刻读取。
-     * 谓词为假时左键完全不介入（也不平移）；谓词转假会经下一次指针事件丢弃进行中的框选。
-     *
-     * @param isEnabled - 是否接管左键拖拽的 getter
-     * @param onEnded - 框选结束回调；`modifiers.altKey` 原样透传
-     */
-    bindBoxSelection(
-        isEnabled: () => boolean,
-        onEnded: (nodeIds: NodeId[], modifiers: { altKey: boolean }) => void,
-    ): void
-
-    /**
      * 将 DOM 元素锚定到指定 Cytoscape 元素（节点/边），跟随目标位移与画布平移缩放。
      *
      * @remarks
@@ -220,6 +177,17 @@ interface RendererAPI {
      * @returns 命中的节点 / 边与其 ID；无命中时为 `{ hit: 'none' }`
      */
     resolveHit(position: Point): HitProbe
+
+    /**
+     * 把容器局部坐标换算为模型坐标。
+     *
+     * @remarks
+     * 读取当前 pan / zoom 求逆变换；与 {@link getZoom} / {@link panBy} / {@link zoomTo} 同为挂载后可用的相机原语，由工具层在挂载后取用。
+     *
+     * @param position - 容器局部像素坐标
+     * @returns 同一位置在模型坐标系下的取值
+     */
+    toModelPosition(position: Point): Point
 
     /**
      * 读取当前缩放级别。
@@ -281,24 +249,13 @@ export function useRenderer(containerRef?: Ref<HTMLElement | null>): RendererAPI
     /** 移除 search-focus 高亮的定时器。新调用先清旧定时器，保证同时最多一个高亮。 */
     let highlightClearTimer: ReturnType<typeof setTimeout> | null = null
 
-    let cyEventBinding: CyEventBinding | null = null
-
-    /** 画布左键框选的手势状态机句柄。mount() 创建，destroy() 置 null。 */
-    let canvasGestureHandle: CanvasGestureHandle | null = null
-
-    /** 框选启用谓词：按手势发生时刻求值，故 bindBoxSelection 可晚于 mount。 */
-    let isBoxSelectionEnabled: (() => boolean) | null = null
-
-    /** 框选结束回调：同上，按发生时刻读取。 */
-    let boxSelectionEndedHandler: ((nodeIds: NodeId[], modifiers: { altKey: boolean }) => void) | null = null
-
     /** cyCanvas 格点背景层。destroy() 时置 null。 */
     let gridBackgroundLayer: ReturnType<Core['cyCanvas']> | null = null
 
     /** 各个工具独立拥有的元素 class 表：工具 → class 名 → 携带该 class 的元素 ID。 */
     const elementClassesByOwner = new Map<string, Map<string, Set<string>>>()
 
-    function mount(handlers: CyInteractionHandlers): void {
+    function mount(): void {
         const container = containerRef?.value
         if (!container) {
             return
@@ -322,36 +279,18 @@ export function useRenderer(containerRef?: Ref<HTMLElement | null>): RendererAPI
             boxSelectionEnabled: false,
         })
 
-        // 绑定 cy 交互事件
-        cyEventBinding = bindCyEvents(cy, handlers)
-
         // 格点背景：cyCanvas 插件提供一张独立 canvas 层（canvas 默认全透明，本层只画圆点）。
         // zIndex 0 使其垫在 Cytoscape 主画布之下——格点从主画布透明像素中透出，不遮节点/边。
         gridBackgroundLayer = cy.cyCanvas({ zIndex: 0 })
         gridBackgroundLayer.getCanvas().style.pointerEvents = 'none' // 鼠标穿透到主画布，否则平移/点击会被本层挡住
         cy.on('render cyCanvas.resize', drawDotGrid) // 视口重绘或画布尺寸变化时重画，保证格点跟随视口对齐
         drawDotGrid() // 首次调用时，主动绘制一次格点背景
-
-        canvasGestureHandle = attachCanvasGestures(cy, container, {
-            isBoxSelectionEnabled: () => isBoxSelectionEnabled?.() ?? false,
-            onBoxSelectionEnded: (nodeIds, modifiers) => boxSelectionEndedHandler?.(nodeIds, modifiers),
-        })
     }
 
     function destroy(): void {
         if (highlightClearTimer !== null) {
             clearTimeout(highlightClearTimer)
             highlightClearTimer = null
-        }
-
-        if (canvasGestureHandle !== null) {
-            canvasGestureHandle.destroy()
-            canvasGestureHandle = null
-        }
-
-        if (cyEventBinding !== null) {
-            cyEventBinding.destroy()
-            cyEventBinding = null
         }
 
         if (gridBackgroundLayer && cy) {
@@ -364,8 +303,6 @@ export function useRenderer(containerRef?: Ref<HTMLElement | null>): RendererAPI
             cy = null
         }
 
-        isBoxSelectionEnabled = null
-        boxSelectionEndedHandler = null
         elementClassesByOwner.clear()
     }
 
@@ -493,42 +430,6 @@ export function useRenderer(containerRef?: Ref<HTMLElement | null>): RendererAPI
         elementClassesByOwner.delete(owner)
     }
 
-    function trackCursor(callback: (modelPos: NodePosition) => void): {
-        stop(): void
-    } {
-        const currentCy = cy
-        if (!currentCy) {
-            return { stop() {} }
-        }
-
-        const container = currentCy.container()
-        if (!container) {
-            return { stop() {} }
-        }
-
-        const handler = (event: MouseEvent) => {
-            const rect = container.getBoundingClientRect()
-            const position = { x: event.clientX - rect.left, y: event.clientY - rect.top }
-            callback(toModelPosition(position, currentCy.pan(), currentCy.zoom()))
-        }
-
-        container.addEventListener('mousemove', handler)
-
-        return {
-            stop() {
-                container.removeEventListener('mousemove', handler)
-            },
-        }
-    }
-
-    function bindBoxSelection(
-        isEnabled: () => boolean,
-        onEnded: (nodeIds: NodeId[], modifiers: { altKey: boolean }) => void,
-    ): void {
-        isBoxSelectionEnabled = isEnabled
-        boxSelectionEndedHandler = onEnded
-    }
-
     function attachPopper(
         elementId: string,
         contentEl: HTMLElement,
@@ -554,13 +455,18 @@ export function useRenderer(containerRef?: Ref<HTMLElement | null>): RendererAPI
             return { hit: 'none' }
         }
 
-        const model = toModelPosition(position, currentCy.pan(), currentCy.zoom())
+        const model = cyCoords.toModelPosition(position, currentCy.pan(), currentCy.zoom())
         const element = renderer.findNearestElement(model.x, model.y, true, false)
         if (!element) {
             return { hit: 'none' }
         }
 
         return element.isNode() ? { hit: 'node', targetId: element.id() } : { hit: 'edge', targetId: element.id() }
+    }
+
+    function toModelPosition(position: Point): Point {
+        const currentCy = cy
+        return currentCy ? cyCoords.toModelPosition(position, currentCy.pan(), currentCy.zoom()) : position
     }
 
     function getZoom(): number {
@@ -622,7 +528,6 @@ export function useRenderer(containerRef?: Ref<HTMLElement | null>): RendererAPI
         }
     }
 
-    /** 取（必要时创建）某 owner 的「class 名 → 元素 ID」表；空表在清空后不驻留。 */
     // ── 私有辅助：格点背景 ──
 
     /**
@@ -679,10 +584,9 @@ export function useRenderer(containerRef?: Ref<HTMLElement | null>): RendererAPI
         getNodePosition,
         setOwnerClasses,
         clearAllPreviews,
-        trackCursor,
-        bindBoxSelection,
         attachPopper,
         resolveHit,
+        toModelPosition,
         getZoom,
         panBy,
         zoomTo,

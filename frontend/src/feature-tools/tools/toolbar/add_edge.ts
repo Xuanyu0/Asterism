@@ -1,11 +1,9 @@
 /**
- * 说明：
+ * 添加边工具：支持实/虚边和有向/无向边四种变体。
  *
- *     添加边工具处理器。支持实/虚边和有向/无向边四种变体。
- *
- * 总体结构：
- *
- *     useAddEdgeTool(kind, direction) → ToolHandler
+ * @remarks
+ * 1. 左键单击节点选择端点，第二次单击经预览碰撞校验与语义 gate 后创建边。
+ * 2. 悬停节点预览目标；悬停到边、空白、起点自身或不合法目标时清空预览并恢复真实图。
  */
 
 import { ref, computed } from 'vue'
@@ -16,21 +14,26 @@ import { gateEdgeAddition } from '@/graph/use-case/semantic_gate'
 import { useRenderer } from '@/cytoscape/useRenderer'
 import { previewAddEdge } from '@/feature-tools/preview/preview_engine'
 import { generateEdgeId } from '@my-project/graph-engine'
+import { onHover, onPointer } from '@/input/binding_builders'
+import { useInputState } from '@/input/input_state'
 
 import type { EdgeData, GraphData, NodeId } from '@my-project/graph-engine'
+import type { Binding } from '@/input/types'
 
-import type { ToolId, ToolHandler, ToolNotification } from '../../types'
+import type { ToolBindings, ToolId, Tool, ToolNotification } from '../../types'
+import { TOP_TOOL } from '../../types'
 
-export function useAddEdgeTool(kind: 'real' | 'virtual', direction: 'directed' | 'undirected'): ToolHandler {
+export function useAddEdgeTool(kind: 'real' | 'virtual', direction: 'directed' | 'undirected'): Tool {
     const graphStore = useGraphStore()
     const operations = useGraphOperation()
     const { syncFromGraphData, setOwnerClasses, clearAllPreviews } = useRenderer()
+    const inputState = useInputState()
     const id: ToolId = `add-${kind}-${direction}`
 
     const isActive = ref(false)
     const sourceNodeId = ref<NodeId | null>(null)
 
-    /** 当前预览的目标节点。非空 = 画布处于预览态；供 hover 离开 / 提交成功 / deactivate 复位，deactivate 据此判断是否切回真实图。 */
+    /** 当前预览的目标节点。非空 = 画布处于预览态；供清空 / 提交成功 / deactivate 复位。 */
     const hoverTargetId = ref<NodeId | null>(null)
 
     /** 提交前语义 gate（端点 kind / 环）命中的消息。null = 无通知。 */
@@ -59,16 +62,7 @@ export function useAddEdgeTool(kind: 'real' | 'virtual', direction: 'directed' |
         isActive.value = true
     }
 
-    /**
-     * 说明：
-     *
-     *     取消激活工具。清除本工具施加的全部 class，画布若停留在预览图则切回真实图。
-     *
-     * 调用契约：
-     *
-     *     1. deactivate 本身不修改 graphView，
-     *        watch(graphView) 不会触发——仅预览态需要手动 sync 切回真实图。
-     */
+    /** 清除本工具施加的全部 class，画布若停留在预览图则切回真实图。 */
     function deactivate(): void {
         clearAllPreviews('add-edge')
 
@@ -84,41 +78,15 @@ export function useAddEdgeTool(kind: 'real' | 'virtual', direction: 'directed' |
         isActive.value = false
     }
 
-    // ── 画布事件 ──
+    // ── 交互语义 ──
 
-    /**
-     * 说明：
-     *
-     *     处理节点悬停。source 已选中且悬停到非自身节点时，渲染加边预览图并施加碰撞高亮。
-     *
-     * 调用契约：
-     *
-     *     1. source 未选中或悬停自身 → 跳过（不把自己当目标）。
-     */
-    function onNodeHover(nodeId: NodeId): void {
-        if (sourceNodeId.value === null) return
-        if (nodeId === sourceNodeId.value) return
-        if (!graphStore.graphView) return
-
-        const { previewGraph, valid, sourceCollides, targetCollides } = previewAddEdge(graphStore.graphView, {
-            sourceId: sourceNodeId.value,
-            targetId: nodeId,
-            kind,
-            direction,
-        })
-
-        if (valid === false) return
-
-        applyHoverPreview(previewGraph, nodeId, sourceCollides, targetCollides)
+    /** 当前指针命中的节点 id；端点选择绑定据此定位目标。 */
+    function currentTargetId(): string | null {
+        return inputState.pointerState().targetId ?? null
     }
 
-    /**
-     * 说明：
-     *
-     *     处理节点悬停离开。切回真实图并重施 source 高亮（source 仍选中）。
-     */
-    function onNodeHoverOut(_nodeId: NodeId): void {
-        // 没有选中起始节点时跳过渲染同步
+    /** 清空预览并恢复真实图；source 高亮保留。没有预览态时为空操作。 */
+    function clearHoverPreview(): void {
         if (hoverTargetId.value === null) return
 
         if (graphStore.graphView) {
@@ -131,18 +99,36 @@ export function useAddEdgeTool(kind: 'real' | 'virtual', direction: 'directed' |
         hoverTargetId.value = null
     }
 
+    /** 悬停节点：source 已选中且悬停到非自身、合法目标时渲染加边预览；否则清空预览。 */
+    function previewTarget(nodeId: NodeId | null): void {
+        if (nodeId === null || sourceNodeId.value === null || nodeId === sourceNodeId.value || !graphStore.graphView) {
+            clearHoverPreview()
+            return
+        }
+
+        const { previewGraph, valid, sourceCollides, targetCollides } = previewAddEdge(graphStore.graphView, {
+            sourceId: sourceNodeId.value,
+            targetId: nodeId,
+            kind,
+            direction,
+        })
+
+        if (valid === false) {
+            clearHoverPreview()
+            return
+        }
+
+        applyHoverPreview(previewGraph, nodeId, sourceCollides, targetCollides)
+    }
+
     /**
-     * 说明：
+     * 处理节点点击。第一次点击记录 source，第二次点击碰撞 + 语义校验通过后创建边。
      *
-     *     处理节点点击。第一次点击记录 source，第二次点击碰撞 + 语义校验通过后创建边。
-     *
-     * 调用契约：
-     *
-     *     1. 碰撞校验失败或任一端碰撞 → 忽略点击，sourceNodeId 保持可重试。
-     *     2. 语义 gate（端点 kind / 环）命中 → 设 notification + 忽略点击，sourceNodeId 保持可重试。
-     *     3. Graph.vue 内的 watch(graphView) 会自动触发 syncFromGraphData 同步真实图，无需手动 sync。
+     * @remarks
+     * 1. 碰撞校验失败或任一端碰撞 → 忽略点击，sourceNodeId 保持可重试。
+     * 2. 语义 gate（端点 kind / 环）命中 → 设 notification + 忽略点击，sourceNodeId 保持可重试。
      */
-    async function onNodeClick(nodeId: NodeId): Promise<void> {
+    async function selectEndpoint(nodeId: NodeId): Promise<void> {
         // 第一次点击：记录 source 并声明起点高亮
         if (sourceNodeId.value === null) {
             sourceNodeId.value = nodeId
@@ -180,7 +166,7 @@ export function useAddEdgeTool(kind: 'real' | 'virtual', direction: 'directed' |
             label: '',
         }
 
-        // 提交前语义 gate（端点 kind / 有向实边环）：命中则不提交并保持 source 选中，便于用户改选目标
+        // 提交前语义 gate（端点 kind / 有向实边环）：命中则不提交并保持 source 选中
         const gate = gateEdgeAddition({ graph: graphStore.graphView, edge })
         if (gate.blocked) {
             gateMessage.value = gate.message
@@ -242,16 +228,41 @@ export function useAddEdgeTool(kind: 'real' | 'virtual', direction: 'directed' |
         setOwnerClasses('add-edge', collidingNodeIds, 'preview-collision')
     }
 
-    const handler: ToolHandler = {
+    function subTool(): string | null {
+        return null
+    }
+
+    // ── 绑定 ──
+
+    const bindings: ToolBindings = new Map<string, readonly Binding[]>([
+        [
+            TOP_TOOL,
+            [
+                onPointer('left', 'click', {
+                    hit: 'node',
+                    run: () => {
+                        const nid = currentTargetId()
+                        if (nid !== null) return selectEndpoint(nid)
+                    },
+                }),
+                onHover({ hit: 'node', run: (event) => previewTarget(event.id ?? null) }),
+                onHover({ hit: 'edge', run: () => clearHoverPreview() }),
+                onHover({ hit: 'none', run: () => clearHoverPreview() }),
+            ],
+        ],
+    ])
+
+    // ── 公开 API ──
+
+    const handler: Tool = {
         id,
         get isActive() {
             return isActive.value
         },
         activate,
         deactivate,
-        onNodeClick,
-        onNodeHover,
-        onNodeHoverOut,
+        bindings,
+        subTool,
         get cursorClass() {
             return cursorClass.value
         },

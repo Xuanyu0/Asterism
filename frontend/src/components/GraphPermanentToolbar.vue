@@ -43,7 +43,7 @@
  *     激活 / 取消通过 tools/tool_mediator 转发。
  */
 
-import { computed, onMounted } from 'vue'
+import { computed } from 'vue'
 
 import { toolbarConfig } from '@/feature-tools/tools/toolbar/config'
 import { useToolMediator } from '@/feature-tools/mediator'
@@ -58,14 +58,6 @@ const activeToolId = computed(() => mediator.activeToolId.value)
 const primaryButtons = toolbarConfig.filter((btn) => btn.group !== 'otherTool')
 /** 副胶囊：删除与移动。 */
 const secondaryButtons = toolbarConfig.filter((btn) => btn.group === 'otherTool')
-
-// ── 注册所有处理器 ──
-
-onMounted(() => {
-    for (const config of toolbarConfig) {
-        mediator.register(config.id, config.useTool())
-    }
-})
 
 // ── 工具激活/取消 ──
 

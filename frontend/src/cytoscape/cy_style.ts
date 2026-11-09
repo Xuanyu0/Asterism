@@ -153,8 +153,8 @@ export function createCytoscapeStyle() {
         },
         // 添加节点工具：光标跟随占位节点（半透明 = "预览中"；
         // 碰撞时叠加 preview-collision 红框）
-        // events: 'no' — 预览节点不接收事件、点击穿透到画布，
-        // 否则跟随光标的预览节点会拦截 tap，onCanvasClicked 不触发。
+        // events: 'no' — 预览节点不参与命中，指针下方的命中不会被占位节点污染，
+        // 否则跟随光标的预览节点会挡住空白单击。
         {
             selector: '.add-node-preview',
             style: {
@@ -205,6 +205,16 @@ export function createCytoscapeStyle() {
                 'line-color': '#10b981',
                 width: 4,
                 'target-arrow-color': '#10b981',
+            },
+        },
+        /**
+         * 压掉 Cy 内置的按下态覆盖层：它在库自带样式表里，用户 style 只能靠追加覆盖。
+         * `autoungrabify` / `autounselectify` 都抑制不了这层，按下节点或边时会闪一层黑色 overlay。
+         */
+        {
+            selector: ':active',
+            style: {
+                'overlay-opacity': 0,
             },
         },
     ]

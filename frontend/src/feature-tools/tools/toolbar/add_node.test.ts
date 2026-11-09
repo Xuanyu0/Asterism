@@ -1,18 +1,9 @@
 /**
- * tools/toolbar/add-node.test.ts
+ * 添加节点工具（useAddNodeTool）的绑定与行为测试。
  *
- * 功能：
- *     添加节点工具（useAddNodeTool）的集成测试。
- *     覆盖激活、光标实时预览（含碰撞高亮）、画布点击创建草稿、提交确认、
- *     空标签拒绝、取消和停用。
- *
- * 规则：
- *     1. 使用金牌图作为测试数据。
- *     2. 每个测试独立环境（beforeEach 重置 store 单例和持久化介质）。
- *     3. useRenderer 被 vi.mock 拦截（Cytoscape 在 jsdom 下不可用），
- *        trackCursor 的 mock 暴露回调句柄供测试手动触发以模拟光标位置。
- *     4. previewAddNode 被 vi.mock 拦截——handler 只关心其返回值的分支行为，
- *        碰撞判定本身的正确性由 preview_engine.test.ts 覆盖。
+ * @remarks
+ * 工具不再暴露事件转发口，光标跟手改走移动绑定 + toModelPosition；
+ * 测试按激活子工具组查表并执行绑定。
  */
 
 import { useGraphStore, resetGraphStoreForTests } from '@/graph/graph_store'
@@ -21,54 +12,59 @@ import { commitGraphs } from '@/persistence'
 import * as medium from '@/persistence/medium/indexed_db'
 import { createGoldenTestGraphV2 } from '@/dev/test_case_factory'
 import { useAddNodeTool } from './add_node'
+import { matches } from '@/input/binding_match'
+import { useInputState } from '@/input/input_state'
 
 import type { NodeId } from '@my-project/graph-engine'
+import type { Hit, InputEvent, Point } from '@/input/types'
+import type { Tool } from '@/feature-tools/types'
+import { TOP_TOOL } from '../../types'
 
-// ── vi.hoisted：共享 mock 状态 ──
-// 在 vi.mock factory 和测试代码间共享 mockPreviewAddNode 等函数与 capturedCallback / stopFn。
-
-const {
-    mockPreviewAddNode,
-    mockSyncFromGraphData,
-    mockSetOwnerClasses,
-    mockClearAllPreviews,
-    mockTrackCursor,
-    stopFn,
-    capturedCallback,
-} = vi.hoisted(() => {
-    const capturedCallback: {
-        current: ((pos: { x: number; y: number }) => void) | null
-    } = { current: null }
-
-    return {
+const { mockPreviewAddNode, mockSyncFromGraphData, mockSetOwnerClasses, mockClearAllPreviews, mockToModelPosition } =
+    vi.hoisted(() => ({
         mockPreviewAddNode: vi.fn(),
         mockSyncFromGraphData: vi.fn(),
         mockSetOwnerClasses: vi.fn(),
         mockClearAllPreviews: vi.fn(),
-        mockTrackCursor: vi.fn((cb: (pos: { x: number; y: number }) => void) => {
-            capturedCallback.current = cb
-            return { stop: stopFn }
-        }),
-        stopFn: vi.fn(),
-        capturedCallback,
-    }
-})
+        mockToModelPosition: vi.fn((position: Point) => position),
+    }))
 
-// ── Mock useRenderer / previewAddNode ──
 // Cytoscape 需要 Canvas API，jsdom 不支持。唯一需要 mock 的边界。
-
 vi.mock('@/cytoscape/useRenderer', () => ({
     useRenderer: () => ({
         syncFromGraphData: mockSyncFromGraphData,
         setOwnerClasses: mockSetOwnerClasses,
         clearAllPreviews: mockClearAllPreviews,
-        trackCursor: mockTrackCursor,
+        toModelPosition: mockToModelPosition,
     }),
 }))
 
 vi.mock('@/feature-tools/preview/preview_engine', () => ({
     previewAddNode: mockPreviewAddNode,
 }))
+
+/** 按激活子工具组查表并执行第一条命中的绑定；同时把命中与位置写进输入状态。 */
+function fire(
+    handler: Tool,
+    event: InputEvent,
+    probe: { hit: Hit; targetId?: string; position?: Point },
+): void | Promise<void> {
+    useInputState().setPointerState(probe.position ?? { x: 0, y: 0 }, { hit: probe.hit, targetId: probe.targetId })
+    const group = handler.bindings.get(handler.subTool() ?? TOP_TOOL) ?? []
+    return group.find((binding) => matches(binding.when, event))?.run(event)
+}
+
+function clickBlank(handler: Tool, position: Point): void | Promise<void> {
+    return fire(
+        handler,
+        { device: 'pointer', key: 'left', form: 'click', hit: 'none', modifiers: '' },
+        { hit: 'none', position },
+    )
+}
+
+function move(handler: Tool, position: Point): void | Promise<void> {
+    return fire(handler, { device: 'pointer', form: 'move', modifiers: '' }, { hit: 'none', position })
+}
 
 beforeEach(async () => {
     resetGraphStoreForTests()
@@ -80,8 +76,10 @@ beforeEach(async () => {
     const store = useGraphStore()
     await store.loadGraphToView(golden.id)
 
+    useInputState().clearModifiers()
+    useInputState().resetHit()
     vi.clearAllMocks()
-    capturedCallback.current = null
+    mockToModelPosition.mockImplementation((position: Point) => position)
 
     // 默认预览结果：有效、无碰撞
     mockPreviewAddNode.mockImplementation(() => ({
@@ -92,20 +90,39 @@ beforeEach(async () => {
     }))
 })
 
-describe('useAddNodeTool', () => {
+describe('useAddNodeTool 绑定', () => {
+    test('bindings 只有 null 一组，声明空白单击与移动两条绑定', () => {
+        const handler = useAddNodeTool('real')
+
+        expect([...handler.bindings.keys()]).toEqual([TOP_TOOL])
+        expect(handler.subTool()).toBeNull()
+        const group = handler.bindings.get(TOP_TOOL)!
+        expect(group).toHaveLength(2)
+        expect(group[0]!.when).toMatchObject({
+            device: 'pointer',
+            key: 'left',
+            form: 'click',
+            hit: 'none',
+            modifiers: '',
+        })
+        expect(group[1]!.when).toMatchObject({ device: 'pointer', form: 'move', modifiers: '*' })
+    })
+})
+
+describe('useAddNodeTool 行为', () => {
     let handler: ReturnType<typeof useAddNodeTool>
 
-    beforeEach(async () => {
+    beforeEach(() => {
         handler = useAddNodeTool('real')
         handler.activate()
     })
 
-    test('激活后 isActive 为 true', async () => {
+    test('激活后 isActive 为 true', () => {
         expect(handler.isActive).toBe(true)
     })
 
-    test('onCanvasClick 创建 DraftNode（含预览节点 nodeId，供浮空窗锚定）', async () => {
-        await handler.onCanvasClick!({ x: 100, y: 200 })
+    test('空白单击创建 DraftNode（含预览节点 nodeId，供浮空窗锚定）', async () => {
+        await clickBlank(handler, { x: 100, y: 200 })
         expect(handler.draftNode).not.toBeNull()
         expect(handler.draftNode!.nodeId).toBe('preview-node-1')
         expect(handler.draftNode!.x).toBe(100)
@@ -113,18 +130,18 @@ describe('useAddNodeTool', () => {
         expect(handler.draftNode!.kind).toBe('real')
     })
 
-    test('onConfirm 提交节点到 store', async () => {
+    test('onConfirmFloatingWindowEdit 提交节点到 store', async () => {
         // 使用远离所有已有节点的位置以避免碰撞
-        await handler.onCanvasClick!({ x: 999, y: 999 })
-        await handler.onConfirm!('测试标签', '摘要')
+        await clickBlank(handler, { x: 999, y: 999 })
+        await handler.onConfirmFloatingWindowEdit!('测试标签', '摘要')
 
         const store = useGraphStore()
         expect(store.graphView!.nodes.length).toBe(7)
     })
 
     test('空 label 提交由工具 gate 拦住（EMPTY_LABEL：不提交、draft 保留、有 notification）', async () => {
-        await handler.onCanvasClick!({ x: 999, y: 999 })
-        await handler.onConfirm!('', '摘要')
+        await clickBlank(handler, { x: 999, y: 999 })
+        await handler.onConfirmFloatingWindowEdit!('', '摘要')
 
         const store = useGraphStore()
         expect(store.graphView!.nodes.length).toBe(6)
@@ -134,45 +151,41 @@ describe('useAddNodeTool', () => {
         expect(store.lastValidationResult?.issues.some((issue) => issue.code === 'EMPTY_LABEL')).toBe(true)
     })
 
-    test('deactivate 清除草稿', async () => {
-        await handler.onCanvasClick!({ x: 100, y: 200 })
+    test('deactivate 清除草稿、清预览并切回真实图', async () => {
+        await clickBlank(handler, { x: 100, y: 200 })
         handler.deactivate()
         expect(handler.draftNode).toBeNull()
         expect(handler.isActive).toBe(false)
+        expect(mockClearAllPreviews).toHaveBeenCalledWith('add-node')
+        expect(mockSyncFromGraphData).toHaveBeenCalledWith(useGraphStore().graphView)
     })
 
-    test('onCancel 清除草稿并清理预览', async () => {
-        await handler.onCanvasClick!({ x: 100, y: 200 })
-        handler.onCancel!()
+    test('onCancelFloatingWindowEdit 清除草稿并清理预览', async () => {
+        await clickBlank(handler, { x: 100, y: 200 })
+        handler.onCancelFloatingWindowEdit!()
         expect(handler.draftNode).toBeNull()
         expect(mockClearAllPreviews).toHaveBeenCalledWith('add-node')
         expect(mockSyncFromGraphData).toHaveBeenCalledWith(useGraphStore().graphView)
     })
 })
 
-// ── 实时预览 ──
-
 describe('useAddNodeTool 实时预览', () => {
     let handler: ReturnType<typeof useAddNodeTool>
 
-    beforeEach(async () => {
+    beforeEach(() => {
         handler = useAddNodeTool('real')
         handler.activate()
     })
 
-    test('激活后 trackCursor 被调用', async () => {
-        expect(mockTrackCursor).toHaveBeenCalledTimes(1)
-    })
-
-    test('光标移动 → syncFromGraphData 收到预览图并声明 add-node-preview 集合', async () => {
-        capturedCallback.current!({ x: 100, y: 200 })
+    test('光标移动 → syncFromGraphData 收到预览图并声明 add-node-preview 集合', () => {
+        move(handler, { x: 100, y: 200 })
 
         expect(mockSyncFromGraphData).toHaveBeenCalledTimes(1)
         expect(mockSetOwnerClasses).toHaveBeenCalledWith('add-node', ['preview-node-1'], 'add-node-preview')
         expect(mockSetOwnerClasses).toHaveBeenLastCalledWith('add-node', [], 'preview-collision')
     })
 
-    test('碰撞 → preview-collision 集合含预览节点', async () => {
+    test('碰撞 → preview-collision 集合含预览节点', () => {
         mockPreviewAddNode.mockImplementation(() => ({
             previewGraph: useGraphStore().graphView,
             valid: true,
@@ -180,17 +193,16 @@ describe('useAddNodeTool 实时预览', () => {
             nodeId: 'preview-node-1' as NodeId,
         }))
 
-        capturedCallback.current!({ x: 50, y: 200 })
+        move(handler, { x: 50, y: 200 })
 
         expect(mockSetOwnerClasses).toHaveBeenCalledWith('add-node', ['preview-node-1'], 'add-node-preview')
         expect(mockSetOwnerClasses).toHaveBeenLastCalledWith('add-node', ['preview-node-1'], 'preview-collision')
     })
 
-    test('onCanvasClick 定格预览节点在点击位置并创建草稿，不清理预览', async () => {
-        capturedCallback.current!({ x: 100, y: 200 })
-        await handler.onCanvasClick!({ x: 100, y: 200 })
+    test('空白单击定格预览节点在点击位置并创建草稿，不清理预览', async () => {
+        move(handler, { x: 100, y: 200 })
+        await clickBlank(handler, { x: 100, y: 200 })
 
-        // 预览节点定格：重新声明 preview class，不清理（confirm 前画布保留预览节点）
         expect(mockPreviewAddNode).toHaveBeenCalled()
         expect(mockSetOwnerClasses).toHaveBeenCalledWith('add-node', ['preview-node-1'], 'add-node-preview')
         expect(mockClearAllPreviews).not.toHaveBeenCalled()
@@ -205,32 +217,20 @@ describe('useAddNodeTool 实时预览', () => {
             nodeId: 'preview-node-1' as NodeId,
         }))
 
-        await handler.onCanvasClick!({ x: 50, y: 200 })
+        await clickBlank(handler, { x: 50, y: 200 })
 
         expect(handler.draftNode).toBeNull()
         expect(handler.notification).not.toBeNull()
         expect(handler.notification!.message).toContain('碰撞')
     })
 
-    test('deactivate 停止追踪、清预览并切回真实图', async () => {
-        capturedCallback.current!({ x: 100, y: 200 })
-        handler.deactivate()
-
-        expect(stopFn).toHaveBeenCalledTimes(1)
-        expect(mockClearAllPreviews).toHaveBeenCalledWith('add-node')
-        expect(mockSyncFromGraphData).toHaveBeenCalledWith(useGraphStore().graphView)
-        expect(handler.draftNode).toBeNull()
-        expect(handler.isActive).toBe(false)
-    })
-
     test('草稿打开后光标移动不再触发预览', async () => {
-        await handler.onCanvasClick!({ x: 100, y: 200 })
+        await clickBlank(handler, { x: 100, y: 200 })
         const previewCallsBefore = mockPreviewAddNode.mock.calls.length
         const syncCallsBefore = mockSyncFromGraphData.mock.calls.length
 
-        capturedCallback.current!({ x: 300, y: 300 })
+        move(handler, { x: 300, y: 300 })
 
-        // onCanvasClick 已定格预览 1 次；草稿打开后光标移动不再新增预览调用
         expect(mockPreviewAddNode).toHaveBeenCalledTimes(previewCallsBefore)
         expect(mockSyncFromGraphData).toHaveBeenCalledTimes(syncCallsBefore)
     })

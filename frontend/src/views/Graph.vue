@@ -5,8 +5,8 @@
  * @remarks
  * 1. 启动时序：注册全量图 → 启动校验 → 恢复上次视图根图（无则兜底创建）→ 载入视图 → 挂载 renderer
  * 2. 渲染同步：订阅 `graphStore.graphView`，引用替换即经 `syncFromGraphData` 重绘
- * 3. 事件路由：`renderer.mount` 注入的 CyInteractionHandlers 全量转发给 mediator
- * 4. 手势与视觉：左键框选的开关取决于工具能力；工具的视觉 class 由工具自己经 renderer 的元素 class 表推送，装配层不持有 class 名
+ * 3. 输入路由：激活绑定表（全局表 + 当前子工具组）由 `mediator.activeBindings()` 提供，捕获者经分派器按绑定投递，装配层不再转发 Cy 语义事件
+ * 4. 视觉：工具的视觉 class 由工具自己经 renderer 的元素 class 表推送，装配层不持有 class 名
  * 5. 视口请求：消费 useCanvasFocus 的定位 / 复位请求（消费即清除，保证可重复触发）
  * 6. 全局快捷键与右键：撤销 / 重做 / Space·Enter 确认选中 / Esc 清空选中 / 右键退出工具，统一登记在全局绑定表，由输入捕获者投递；控件（输入框、按钮）内的按键不上抛
  * 7. 提示与错误：业务校验错误与存储错误合并到同一面板，点击面板外关闭
@@ -15,9 +15,6 @@
  */
 
 import { ref, computed, onMounted, onBeforeUnmount, watch } from 'vue'
-
-import type { ComponentPublicInstance } from 'vue'
-import type { NodeId } from '@my-project/graph-engine'
 
 import { useGraphStore } from '@/graph/graph_store'
 import { useLifecycle } from '@/graph/use-case/useLifecycle'
@@ -28,6 +25,7 @@ import { useCanvasFocus } from '@/composables/useCanvasFocus'
 
 import { useToolMediator } from '@/feature-tools/mediator'
 import { useDeconstructTool } from '@/feature-tools/tools/cognition/deconstruct'
+import { toolbarConfig } from '@/feature-tools/tools/toolbar/config'
 
 import { useInputWiring } from './input_wiring'
 
@@ -101,34 +99,17 @@ const saveNoticeVisible = ref(false)
 
 const activeNotification = computed(() => mediator.activeHandler.value?.notification ?? null)
 
-// 错误通知面板根元素
-const errorPanelRef = ref<ComponentPublicInstance | null>(null)
-
 /**
- * 错误通知面板的外部交互关闭：点击面板外任意处清空校验结果与存储错误
+ * 错误通知面板关闭：清空校验结果与存储错误。
  * @remarks
- * 1. 点击目标在面板根元素内（含子孙）不清除
- * 2. 面板不可见时 $el 非 HTMLElement，点击任意处清错
- * @todo
- * Graph.vue 不应该定义函数，考虑迁移
+ * 面板只负责发出关闭信号，清理属装配层的决策。
  */
-function handleErrorPanelPointerdown(event: PointerEvent): void {
-    // 保存那次点击停在遮罩上，到不了这里；下一次点击收起
-    saveNoticeVisible.value = false
-
-    const target = event.target
-    const panelEl = errorPanelRef.value?.$el
-    if (panelEl instanceof HTMLElement && target instanceof Node && panelEl.contains(target)) {
-        return
-    }
+function closeErrorPanel(): void {
     useGraphOperation().clearValidationResult()
     graphStore.storageError = null
 }
 
 onMounted(async () => {
-    // 错误通知外部交互关闭：点击面板外任意处清错，随组件卸载移除
-    window.addEventListener('pointerdown', handleErrorPanelPointerdown)
-
     // 时序编排：全量注册 → 启动全量校验（失败则阻断写入）→ 恢复上次视图根图（无则兜底创建）→ 切换视图
     await useLifecycle().registerAllGraphs()
     useLifecycle().validateRegistryOnStartup()
@@ -140,33 +121,19 @@ onMounted(async () => {
     // 注册认知工具 handler（deconstruct 作为原型进行测试）
     mediator.register('deconstruct', useDeconstructTool())
 
-    renderer.mount({
-        onCanvasClicked(position) {
-            mediator.onCanvasClick(position)
-        },
-        onNodeClicked(nodeId) {
-            mediator.onNodeClick(nodeId)
-        },
-        onEdgeClicked(edgeId) {
-            mediator.onEdgeClick(edgeId)
-        },
-        onNodeDoubleClicked(nodeId: NodeId, modifiers) {
-            // 先工具激活检查
-            if (mediator.activeToolId.value !== 'default') return
-            // 再清理 + 导航
-            mediator.deactivate()
-            mediator.onNodeDoubleClick(nodeId, modifiers)
-        },
-        onNodeHovered(nodeId: NodeId) {
-            mediator.onNodeHover(nodeId)
-        },
-        onNodeHoverOut(nodeId: NodeId) {
-            mediator.onNodeHoverOut(nodeId)
-        },
-    })
+    // 工具栏工具在此注册：视图持有工具栏配置，组件自己不再注册（依赖方向暂时倒置，先接受）
+    // TODO：与 deconstruct 的注册统一到同一个注册入口，去掉视图对具体工具的依赖
+    for (const config of toolbarConfig) {
+        mediator.register(config.id, config.useTool())
+    }
+
+    renderer.mount()
 
     // 挂载输入通路：捕获者 + 绑定反馈 + 全局表注入（重挂载沿用已注入的那张）
     inputWiring.mount()
+
+    // 全部工具与全局表都已就位：一次性做全量冲突校验，重叠即抛错，不静默
+    mediator.assertBindingConflicts()
 
     if (graphStore.graphView) {
         renderer.syncFromGraphData(graphStore.graphView)
@@ -209,18 +176,6 @@ watch(
     },
 )
 
-// --- 画布手势绑定 ---
-
-/**
- * 左键框选：是否接管左键由激活工具自报，框选结果直接转发给 mediator。
- * @remarks
- * 中键平移不在此登记——它由全局绑定表开合会话、由捕获者的移动出口跟手。
- */
-renderer.bindBoxSelection(
-    () => mediator.activeHandler.value?.multiSelection?.isBoxSelectionEnabled === true,
-    (nodeIds, modifiers) => mediator.onBoxSelectionEnded(nodeIds, modifiers),
-)
-
 // --- 视口请求 ---
 
 /**
@@ -256,7 +211,6 @@ watch(
 )
 
 onBeforeUnmount(() => {
-    window.removeEventListener('pointerdown', handleErrorPanelPointerdown)
     inputWiring.dispose()
     renderer.destroy()
 })
@@ -312,7 +266,12 @@ onBeforeUnmount(() => {
             功能：
                 画布操作错误通知区。浮空窗关闭或打开时均显示错误，统一展示位置。
         -->
-        <NotificationPanel ref="errorPanelRef" v-bind:visible="errorPanelVisible" accent="red">
+        <NotificationPanel
+            v-bind:visible="errorPanelVisible"
+            v-bind:close-on-outside-click="true"
+            accent="red"
+            v-on:close="closeErrorPanel"
+        >
             <p v-if="storageErrorMessage" class="canvas-error-text">{{ storageErrorMessage }}</p>
             <template v-else>
                 <p
@@ -325,7 +284,12 @@ onBeforeUnmount(() => {
             </template>
         </NotificationPanel>
 
-        <NotificationPanel v-bind:visible="saveNoticeVisible" accent="blue">
+        <NotificationPanel
+            v-bind:visible="saveNoticeVisible"
+            v-bind:close-on-outside-click="true"
+            accent="blue"
+            v-on:close="saveNoticeVisible = false"
+        >
             <span>已保存</span>
         </NotificationPanel>
 
