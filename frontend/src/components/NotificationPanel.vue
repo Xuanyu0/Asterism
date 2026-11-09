@@ -1,6 +1,6 @@
 <template>
-    <Transition name="slide-up">
-        <div v-if="visible" class="notification-panel" v-bind:class="accentClass">
+    <Transition name="slide-down">
+        <div v-if="visible" ref="panelElement" class="notification-panel" v-bind:class="accentClass">
             <button v-if="closable" type="button" class="notification-panel-close" v-on:click.stop="emit('close')">
                 ×
             </button>
@@ -17,30 +17,33 @@
 </template>
 
 <script lang="ts" setup>
-import { computed } from 'vue'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
 
 /**
- * 功能：
- *     可复用的底部居中通知面板。
+ * 可复用的底部居中通知面板。
  *
- * 总体结构：
- *     1. 通过 visible 控制显隐，外部使用 v-if 语义。
- *     2. 通过 accent 切换左侧强调色。
- *     3. 通过 closable 控制是否显示关闭按钮。
- *     4. 默认插槽承载主内容，actions 插槽承载操作按钮行。
+ * @remarks
+ * 1. 通过 visible 控制显隐，外部使用 v-if 语义。
+ * 2. 通过 accent 切换左侧强调色。
+ * 3. 通过 closable 控制是否显示关闭按钮。
+ * 4. 通过 closeOnOutsideClick 决定点击面板外是否 emit close。
+ * 5. 默认插槽承载主内容，actions 插槽承载操作按钮行。
+ * 6. 只发信号不做决策：关闭后的清理由父组件监听 close 处理。
  */
 
-// 输入：父组件传入 visible / accent / closable
+// 输入：父组件传入 visible / accent / closable / closeOnOutsideClick
 interface NotificationPanelProps {
     visible: boolean
     accent?: 'red' | 'blue'
     closable?: boolean
+    closeOnOutsideClick?: boolean
 }
 
-// 设置：accent 默认红色，closable 默认不显示
+// 设置：accent 默认红色，closable 默认不显示，点击外部默认不关闭
 const props = withDefaults(defineProps<NotificationPanelProps>(), {
     accent: 'red',
     closable: false,
+    closeOnOutsideClick: false,
 })
 
 // 输出：父组件监听 close 事件
@@ -50,12 +53,39 @@ const emit = defineEmits<{
 
 // 衍生：accent 值决定左侧边框色
 const accentClass = computed(() => `accent-${props.accent}`)
+
+// 状态：面板根元素，用于判断点击是否落在面板内
+const panelElement = ref<HTMLElement | null>(null)
+
+/** 面板可见且开启了外部点击关闭时，点击面板外 emit close。 */
+function handleDocumentPointerdown(event: PointerEvent): void {
+    if (panelElement.value === null) return
+    if (event.target instanceof Node && panelElement.value.contains(event.target)) return
+    emit('close')
+}
+
+// 监听只在需要时挂载：面板隐藏或未开启该行为时不占用全局监听
+watch(
+    () => props.visible && props.closeOnOutsideClick,
+    (listening) => {
+        if (listening) {
+            document.addEventListener('pointerdown', handleDocumentPointerdown)
+            return
+        }
+        document.removeEventListener('pointerdown', handleDocumentPointerdown)
+    },
+    { immediate: true },
+)
+
+onBeforeUnmount(() => {
+    document.removeEventListener('pointerdown', handleDocumentPointerdown)
+})
 </script>
 
 <style scoped>
 .notification-panel {
     position: fixed;
-    bottom: 20px;
+    top: 20px;
     left: 50%;
     transform: translateX(-50%);
     display: flex;
@@ -116,16 +146,16 @@ const accentClass = computed(() => `accent-${props.accent}`)
     flex-shrink: 0;
 }
 
-.slide-up-enter-active,
-.slide-up-leave-active {
+.slide-down-enter-active,
+.slide-down-leave-active {
     transition:
         opacity 0.2s ease,
         transform 0.2s ease;
 }
 
-.slide-up-enter-from,
-.slide-up-leave-to {
+.slide-down-enter-from,
+.slide-down-leave-to {
     opacity: 0;
-    transform: translate(-50%, 12px);
+    transform: translate(-50%, -12px);
 }
 </style>
