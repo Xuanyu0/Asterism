@@ -24,7 +24,7 @@ import { useRenderer } from '@/cytoscape/useRenderer.ts'
 import { useCanvasFocus } from '@/composables/useCanvasFocus'
 
 import { useToolMediator } from '@/feature-tools/mediator'
-import { useDeconstructTool } from '@/feature-tools/tools/cognition/deconstruct'
+import { useDeconstructTool } from '@/feature-tools/tools/cognition/deconstruct/deconstruct'
 import { toolbarConfig } from '@/feature-tools/tools/toolbar/config'
 
 import { useInputWiring } from './input_wiring'

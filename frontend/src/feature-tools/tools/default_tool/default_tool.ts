@@ -13,13 +13,12 @@ import { useGraphOperation } from '@/graph/use-case/useGraphOperation'
 import { useCanvasFocus } from '@/composables/useCanvasFocus'
 import { useFloatingWindow } from '@/composables/useFloatingWindow'
 import { useRenderer } from '@/cytoscape/useRenderer'
-import { onHover, onPointer } from '@/input/binding_builders'
 import { useInputState } from '@/input/input_state'
 
 import type { NodeData, EdgeData, KnowledgeNodeData, NodeId, EdgeId } from '@my-project/graph-engine'
-import type { Binding } from '@/input/types'
-import type { ToolBindings, Tool, ToolId } from '../types'
-import { TOP_TOOL } from '../types'
+import type { Tool, ToolId } from '../../types'
+
+import { createDefaultToolBindings } from './bindings'
 
 /** 创建默认工具 handler。 */
 export function useDefaultTool(): Tool {
@@ -167,37 +166,17 @@ export function useDefaultTool(): Tool {
 
     // ── 绑定 ──
 
-    const bindings: ToolBindings = new Map<string, readonly Binding[]>([
-        [
-            TOP_TOOL,
-            [
-                onPointer('left', 'click', {
-                    hit: 'node',
-                    run: () => {
-                        const nid = currentTargetId()
-                        if (nid !== null) openNodeWindow(nid)
-                    },
-                }),
-                onPointer('left', 'click', {
-                    hit: 'edge',
-                    run: () => {
-                        const eid = currentTargetId()
-                        if (eid !== null) openEdgeWindow(eid)
-                    },
-                }),
-                onPointer('left', 'double-click', {
-                    hit: 'node',
-                    run: () => {
-                        const nid = currentTargetId()
-                        if (nid !== null) return navigate(nid)
-                    },
-                }),
-                onHover({ hit: 'node', run: (event) => declareFocus(event.id ?? null) }),
-                onHover({ hit: 'edge', run: () => declareFocus(null) }),
-                onHover({ hit: 'none', run: () => declareFocus(null) }),
-            ],
-        ],
-    ])
+    const bindings = createDefaultToolBindings({
+        currentTargetId,
+        openNodeWindow: (nodeId) => {
+            if (nodeId !== null) openNodeWindow(nodeId)
+        },
+        openEdgeWindow: (edgeId) => {
+            if (edgeId !== null) openEdgeWindow(edgeId)
+        },
+        navigate: (nodeId) => (nodeId === null ? undefined : navigate(nodeId)),
+        declareFocus,
+    })
 
     // ── 公开 API ──
 

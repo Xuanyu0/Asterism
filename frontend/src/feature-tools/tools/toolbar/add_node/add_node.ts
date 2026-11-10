@@ -18,14 +18,13 @@ import { computeNodeRadiusOverrides } from '@/graph/utils/node_radius'
 import { generateNodeId } from '@my-project/graph-engine'
 import { useRenderer } from '@/cytoscape/useRenderer'
 import { previewAddNode } from '@/feature-tools/preview/preview_engine'
-import { onMove, onPointer } from '@/input/binding_builders'
 import { useInputState } from '@/input/input_state'
 
 import type { KnowledgeNodeData, KnowledgeNodeKind, NodeId, NodePosition } from '@my-project/graph-engine'
-import type { Binding } from '@/input/types'
 
-import type { ToolBindings, ToolId, Tool, ToolNotification } from '../../types'
-import { TOP_TOOL } from '../../types'
+import type { ToolId, Tool, ToolNotification } from '../../../types'
+
+import { createAddNodeBindings } from './bindings'
 
 /**
  * 尚未提交到 GraphData 的节点草稿。
@@ -231,20 +230,13 @@ export function useAddNodeTool(kind: 'real' | 'virtual'): Tool {
 
     // ── 绑定 ──
 
-    const bindings: ToolBindings = new Map<string, readonly Binding[]>([
-        [
-            TOP_TOOL,
-            [
-                onPointer('left', 'click', { hit: 'none', run: () => freezeDraft(currentModelPosition()) }),
-                onMove({
-                    run: () => {
-                        if (draftNode.value !== null) return
-                        applyAddNodePreview(currentModelPosition())
-                    },
-                }),
-            ],
-        ],
-    ])
+    const bindings = createAddNodeBindings({
+        freezeDraftAtPointer: () => freezeDraft(currentModelPosition()),
+        previewDraftAtPointer: () => {
+            if (draftNode.value !== null) return
+            applyAddNodePreview(currentModelPosition())
+        },
+    })
 
     // ── 公开 API ──
 

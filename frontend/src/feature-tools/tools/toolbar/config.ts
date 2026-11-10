@@ -14,10 +14,10 @@ import VirtualNodeIcon from '@/assets/icon-virtual-node.svg?component'
 import VirtualDirectedIcon from '@/assets/icon-virtual-directed.svg?component'
 import VirtualUndirectedIcon from '@/assets/icon-virtual-undirected.svg?component'
 
-import { useAddNodeTool } from './add_node'
-import { useAddEdgeTool } from './add_edge'
-import { useDeleteTool } from './delete'
-import { useMoveNodeTool } from './move_node'
+import { useAddNodeTool } from './add_node/add_node'
+import { useAddEdgeTool } from './add_edge/add_edge'
+import { useDeleteTool } from './delete/delete'
+import { useMoveNodeTool } from './move_node/move_node'
 
 import type { ToolConfig } from '../../types'
 

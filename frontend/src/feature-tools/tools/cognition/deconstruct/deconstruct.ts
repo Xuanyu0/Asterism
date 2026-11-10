@@ -8,18 +8,17 @@
 import { ref, computed } from 'vue'
 
 import { deconstruct } from '@my-project/graph-engine'
-import { onPointer } from '@/input/binding_builders'
 import { useInputState } from '@/input/input_state'
 
 import type { NodeId } from '@my-project/graph-engine'
-import type { Binding } from '@/input/types'
 
 import { useGraphStore } from '@/graph/graph_store'
 import { useGraphOperation } from '@/graph/use-case/useGraphOperation'
 import { useToolMediator } from '@/feature-tools/mediator'
 
-import type { ToolBindings, Tool } from '@/feature-tools/types'
-import { TOP_TOOL } from '@/feature-tools/types'
+import type { Tool } from '@/feature-tools/types'
+
+import { createDeconstructBindings } from './bindings'
 
 export function useDeconstructTool(): Tool {
     const graphStore = useGraphStore()
@@ -82,20 +81,10 @@ export function useDeconstructTool(): Tool {
 
     // ── 绑定 ──
 
-    const bindings: ToolBindings = new Map<string, readonly Binding[]>([
-        [
-            TOP_TOOL,
-            [
-                onPointer('left', 'click', {
-                    hit: 'node',
-                    run: () => {
-                        const nid = currentTargetId()
-                        if (nid !== null) return deconstructNode(nid)
-                    },
-                }),
-            ],
-        ],
-    ])
+    const bindings = createDeconstructBindings({
+        currentTargetId,
+        deconstructNode: (nodeId) => (nodeId === null ? undefined : deconstructNode(nodeId)),
+    })
 
     // ── 公开 API ──
 

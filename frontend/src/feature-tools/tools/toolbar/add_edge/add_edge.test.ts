@@ -17,7 +17,7 @@ import { useInputState } from '@/input/input_state'
 
 import type { Hit, InputEvent, Point } from '@/input/types'
 import type { Tool } from '@/feature-tools/types'
-import { TOP_TOOL } from '../../types'
+import { TOP_TOOL } from '../../../types'
 
 const { mockPreviewAddEdge, mockSyncFromGraphData, mockSetOwnerClasses, mockClearAllPreviews } = vi.hoisted(() => ({
     mockPreviewAddEdge: vi.fn(),

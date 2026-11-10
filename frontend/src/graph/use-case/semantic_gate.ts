@@ -30,7 +30,7 @@
  * - `operation_controller.ts` 的 `diverge`：不调 `NODE_COLLISION` / 启发 / 虚节点边类型；理由：只产「启发引用 + 有向虚边」，形态天然合规；当前图侧启发落点未复检碰撞（该入口尚未接入 UI）。
  * - `cognition/deconstruct.ts`：不调任何语义规则；理由：只改 `childGraphId` + 建空子图 + 子图内沟通节点，不新增任何边。
  * - `default_tool.ts`（`update_node` / `update_edge`）：不调 `EMPTY_LABEL`；理由：编辑既有实体，位置与边形态不变，本分支未接 gate（既有例外）。
- * - `toolbar/delete.ts`：不调任何语义规则；理由：只删，不新增节点与边 —— 9 条规则均针对「新增或现存形态」。
+ * - `toolbar/delete/delete.ts`：不调任何语义规则；理由：只删，不新增节点与边 —— 9 条规则均针对「新增或现存形态」。
  * - `undo` / `redo` 重放：不调任何语义规则；理由：重放已提交批或其精确逆元，形态与首次提交一致，且另走完整 Phase 1 + Phase 3。
  * - `dev/bootstrap.ts` 种子数据：不调任何语义规则；理由：开发期控制台手动调用、非生产写路径，内容固定。
  */

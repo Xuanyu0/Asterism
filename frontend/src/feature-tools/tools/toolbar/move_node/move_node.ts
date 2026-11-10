@@ -18,14 +18,13 @@ import { hasErrors } from '@/graph/utils/issue_guard'
 import { moveNode } from '@my-project/graph-engine'
 import { useRenderer } from '@/cytoscape/useRenderer'
 import { previewMoveNode } from '@/feature-tools/preview/preview_engine'
-import { onMove, onPointer } from '@/input/binding_builders'
 import { useInputState } from '@/input/input_state'
 
 import type { NodeId, NodePosition } from '@my-project/graph-engine'
-import type { Binding } from '@/input/types'
 
-import type { ToolBindings, ToolId, Tool, ToolNotification } from '../../types'
-import { TOP_TOOL } from '../../types'
+import type { ToolId, Tool, ToolNotification } from '../../../types'
+
+import { createMoveNodeBindings } from './bindings'
 
 /** 创建移动节点工具处理器。 */
 export function useMoveNodeTool(): Tool {
@@ -209,37 +208,20 @@ export function useMoveNodeTool(): Tool {
 
     // ── 绑定 ──
 
-    const bindings: ToolBindings = new Map<string, readonly Binding[]>([
-        [
-            TOP_TOOL,
-            [
-                onPointer('left', 'click', {
-                    hit: 'node',
-                    run: () => {
-                        const nid = currentTargetId()
-                        if (nid !== null) pickNode(nid)
-                    },
-                }),
-                onMove({
-                    run: () => {
-                        recordPointer()
-                    },
-                }),
-            ],
-        ],
-        [
-            'picked',
-            [
-                onPointer('left', 'click', { run: () => placeAttempt() }),
-                onMove({
-                    run: () => {
-                        const modelPos = recordPointer()
-                        if (pickedNodeId !== null) applyPreviewMove(modelPos)
-                    },
-                }),
-            ],
-        ],
-    ])
+    const bindings = createMoveNodeBindings({
+        currentTargetId,
+        pickNode: (nodeId) => {
+            if (nodeId !== null) pickNode(nodeId)
+        },
+        recordPointer: () => {
+            recordPointer()
+        },
+        followPicked: () => {
+            const modelPos = recordPointer()
+            if (pickedNodeId !== null) applyPreviewMove(modelPos)
+        },
+        placeAttempt,
+    })
 
     // ── 公开 API ──
 

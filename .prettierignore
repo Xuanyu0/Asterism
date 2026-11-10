@@ -1,3 +1,7 @@
 # Markdown 不参与 Prettier 格式化。
 # 理由：Prettier 会强制重排 md 表格列宽（无开关可关），使源文件难以手工编辑。
 *.md
+
+# 绑定表：刻意保持“一条绑定一行”，整张表可竖着扫；Prettier 会折行破坏这个形状。
+**/bindings.ts
+frontend/src/feature-tools/global_bindings_of_canvas.ts

@@ -7,6 +7,7 @@
  * 瞬时反馈由绑定直接调用注入的呈现函数，不经过分派器。
  * 右键与键盘的语义定死在本表：退出工具、确认 / 清空选中、撤销 / 重做，
  * 渲染层与装配层不再各留一套。长按的重复按下由捕获者过滤，绑定侧不判断 `repeat`。
+ * 一条绑定一行说明、一行代码，整张表可竖着扫；本文件不受 prettier 格式化（见根 `.prettierignore`）。
  */
 
 import type { Binding } from '@/input/types'
@@ -37,44 +38,25 @@ export function createGlobalBindingsOfCanvas(dependencies: GlobalBindingsOfCanva
     const graphOperation = useGraphOperation()
 
     return [
-        // 平移
-        onPointer('middle', 'press', {
-            modifiers: '*',
-            run: () => dependencies.viewport.beginPan(inputState.pointerState().position),
-        }),
+        // 平移：中键按下，记录起点
+        onPointer('middle', 'press', { modifiers: '*', run: () => dependencies.viewport.beginPan(inputState.pointerState().position) }),
+        // 平移：中键松开，结束会话
         onPointer('middle', 'release', { modifiers: '*', run: () => dependencies.viewport.endPan() }),
+        // 平移：指针被系统中止 / 捕获丢失 / 窗口失焦，结束会话
         onPointer('middle', 'abort', { modifiers: '*', run: () => dependencies.viewport.endPan() }),
-        // 缩放
-        onWheel({
-            run: (event) => {
-                dependencies.viewport.zoomByDelta(event.delta ?? 0, inputState.pointerState().position)
-            },
-            // 反馈缩放等级
-            ui: {
-                flash: () => {
-                    showFlash(`${Math.round(dependencies.viewport.getZoom() * 100)}%`)
-                },
-            },
-        }),
-        // 右键单击退出当前工具（任意命中都触发）
+        // 缩放：按滚动量与指针锚点改级别，并在指针旁显示整数百分比
+        onWheel({ run: (event) => dependencies.viewport.zoomByDelta(event.delta ?? 0, inputState.pointerState().position), ui: { flash: () => showFlash(`${Math.round(dependencies.viewport.getZoom() * 100)}%`) } }),
+        // 右键单击：退出当前工具，任意命中都触发
         onPointer('right', 'click', { modifiers: '*', run: () => mediator.onRightClick() }),
-        // 清空多选
+        // Esc：清空当前多选
         onKey('escape', 'press', { modifiers: '*', run: () => mediator.onClearSelection() }),
-        // 确认选中
+        // Space：确认当前选中
         onKey('space', 'press', { modifiers: '*', run: () => mediator.onConfirmSelection() }),
+        // Enter：确认当前选中
         onKey('enter', 'press', { modifiers: '*', run: () => mediator.onConfirmSelection() }),
-        // 撤销 / 重做
-        onKey('z', 'press', {
-            modifiers: 'ctrl',
-            run: async () => {
-                await graphOperation.undo()
-            },
-        }),
-        onKey('y', 'press', {
-            modifiers: 'ctrl',
-            run: async () => {
-                await graphOperation.redo()
-            },
-        }),
+        // Ctrl+Z：撤销最近一次操作
+        onKey('z', 'press', { modifiers: 'ctrl', run: async () => { await graphOperation.undo() } }),
+        // Ctrl+Y：重做最近一次撤销
+        onKey('y', 'press', { modifiers: 'ctrl', run: async () => { await graphOperation.redo() } }),
     ]
 }

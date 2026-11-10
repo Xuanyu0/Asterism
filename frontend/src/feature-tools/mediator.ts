@@ -14,7 +14,7 @@ import { overlaps } from '@/input/binding_match'
 import { useInputState } from '@/input/input_state'
 import { useFloatingWindow } from '@/composables/useFloatingWindow'
 import { DATA_INTEGRITY_PREFIX, reportToolHandlerRejection } from '@/graph/utils/data_integrity_reporter'
-import { useDefaultTool } from './tools/default_tool'
+import { useDefaultTool } from './tools/default_tool/default_tool'
 import { TOP_TOOL } from './types'
 
 import type { Binding } from '@/input/types'

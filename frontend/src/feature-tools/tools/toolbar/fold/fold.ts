@@ -12,14 +12,13 @@ import { ref, computed } from 'vue'
 import { useGraphStore } from '@/graph/graph_store'
 import { useGraphOperation } from '@/graph/use-case/useGraphOperation'
 import { gateDependencyCollapse } from '@/graph/use-case/semantic_gate'
-import { onPointer } from '@/input/binding_builders'
 import { useInputState } from '@/input/input_state'
 
 import type { NodeId } from '@my-project/graph-engine'
-import type { Binding } from '@/input/types'
 
-import type { ToolBindings, ToolId, Tool, ToolNotification } from '../../types'
-import { TOP_TOOL } from '../../types'
+import type { ToolId, Tool, ToolNotification } from '../../../types'
+
+import { createFoldBindings } from './bindings'
 
 export function useFoldTool(): Tool {
     const graphStore = useGraphStore()
@@ -104,20 +103,10 @@ export function useFoldTool(): Tool {
 
     // ── 绑定 ──
 
-    const bindings: ToolBindings = new Map<string, readonly Binding[]>([
-        [
-            TOP_TOOL,
-            [
-                onPointer('left', 'click', {
-                    hit: 'node',
-                    run: () => {
-                        const nid = currentTargetId()
-                        if (nid !== null) return toggleFold(nid)
-                    },
-                }),
-            ],
-        ],
-    ])
+    const bindings = createFoldBindings({
+        currentTargetId,
+        toggleFold: (nodeId) => (nodeId === null ? undefined : toggleFold(nodeId)),
+    })
 
     // ── 公开 API ──
 

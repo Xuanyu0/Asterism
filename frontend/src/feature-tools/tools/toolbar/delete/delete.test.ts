@@ -17,7 +17,7 @@ import { useInputState } from '@/input/input_state'
 import type { GraphId } from '@my-project/graph-engine'
 import type { Hit, InputEvent, Point } from '@/input/types'
 import type { Tool } from '@/feature-tools/types'
-import { TOP_TOOL } from '../../types'
+import { TOP_TOOL } from '../../../types'
 
 const { mockSetOwnerClasses } = vi.hoisted(() => ({
     mockSetOwnerClasses: vi.fn(),

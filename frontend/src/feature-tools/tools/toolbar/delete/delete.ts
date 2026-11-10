@@ -13,16 +13,15 @@ import { ref, computed } from 'vue'
 import { useGraphStore } from '@/graph/graph_store'
 import { useGraphOperation } from '@/graph/use-case/useGraphOperation'
 import { useRenderer } from '@/cytoscape/useRenderer'
-import { onPointer } from '@/input/binding_builders'
 import { useInputState } from '@/input/input_state'
 
 import { deleteAbstractNode, deriveNodeForm } from '@my-project/graph-engine'
 
 import type { NodeId, EdgeId } from '@my-project/graph-engine'
-import type { Binding } from '@/input/types'
 
-import type { ToolBindings, ToolId, Tool, ToolNotification } from '../../types'
-import { TOP_TOOL } from '../../types'
+import type { ToolId, Tool, ToolNotification } from '../../../types'
+
+import { createDeleteBindings } from './bindings'
 
 export function useDeleteTool(): Tool {
     const graphStore = useGraphStore()
@@ -179,27 +178,11 @@ export function useDeleteTool(): Tool {
 
     // ── 绑定 ──
 
-    const bindings: ToolBindings = new Map<string, readonly Binding[]>([
-        [
-            TOP_TOOL,
-            [
-                onPointer('left', 'click', {
-                    hit: 'node',
-                    run: () => {
-                        const nid = currentTargetId()
-                        if (nid !== null) return selectNode(nid)
-                    },
-                }),
-                onPointer('left', 'click', {
-                    hit: 'edge',
-                    run: () => {
-                        const eid = currentTargetId()
-                        if (eid !== null) return selectEdge(eid)
-                    },
-                }),
-            ],
-        ],
-    ])
+    const bindings = createDeleteBindings({
+        currentTargetId,
+        selectNode: (nodeId) => (nodeId === null ? undefined : selectNode(nodeId)),
+        selectEdge: (edgeId) => (edgeId === null ? undefined : selectEdge(edgeId)),
+    })
 
     // ── 公开 API ──
 

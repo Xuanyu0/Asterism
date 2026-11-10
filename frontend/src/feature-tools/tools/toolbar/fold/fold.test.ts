@@ -16,7 +16,7 @@ import { useInputState } from '@/input/input_state'
 
 import type { Hit, InputEvent, Point } from '@/input/types'
 import type { Tool } from '@/feature-tools/types'
-import { TOP_TOOL } from '../../types'
+import { TOP_TOOL } from '../../../types'
 
 /** 按激活子工具组查表并执行第一条命中的绑定；同时把命中与位置写进输入状态。 */
 function fire(

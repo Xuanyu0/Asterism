@@ -14,14 +14,13 @@ import { gateEdgeAddition } from '@/graph/use-case/semantic_gate'
 import { useRenderer } from '@/cytoscape/useRenderer'
 import { previewAddEdge } from '@/feature-tools/preview/preview_engine'
 import { generateEdgeId } from '@my-project/graph-engine'
-import { onHover, onPointer } from '@/input/binding_builders'
 import { useInputState } from '@/input/input_state'
 
 import type { EdgeData, GraphData, NodeId } from '@my-project/graph-engine'
-import type { Binding } from '@/input/types'
 
-import type { ToolBindings, ToolId, Tool, ToolNotification } from '../../types'
-import { TOP_TOOL } from '../../types'
+import type { ToolId, Tool, ToolNotification } from '../../../types'
+
+import { createAddEdgeBindings } from './bindings'
 
 export function useAddEdgeTool(kind: 'real' | 'virtual', direction: 'directed' | 'undirected'): Tool {
     const graphStore = useGraphStore()
@@ -234,23 +233,12 @@ export function useAddEdgeTool(kind: 'real' | 'virtual', direction: 'directed' |
 
     // ── 绑定 ──
 
-    const bindings: ToolBindings = new Map<string, readonly Binding[]>([
-        [
-            TOP_TOOL,
-            [
-                onPointer('left', 'click', {
-                    hit: 'node',
-                    run: () => {
-                        const nid = currentTargetId()
-                        if (nid !== null) return selectEndpoint(nid)
-                    },
-                }),
-                onHover({ hit: 'node', run: (event) => previewTarget(event.id ?? null) }),
-                onHover({ hit: 'edge', run: () => clearHoverPreview() }),
-                onHover({ hit: 'none', run: () => clearHoverPreview() }),
-            ],
-        ],
-    ])
+    const bindings = createAddEdgeBindings({
+        currentTargetId,
+        selectEndpoint: (nodeId) => (nodeId === null ? undefined : selectEndpoint(nodeId)),
+        previewTarget,
+        clearHoverPreview,
+    })
 
     // ── 公开 API ──
 

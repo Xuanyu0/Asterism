@@ -10,7 +10,7 @@ import type { Component } from 'vue'
 import type { NodeData, EdgeData } from '@my-project/graph-engine'
 import type { Binding } from '@/input/types'
 
-import type { DraftNode } from './tools/toolbar/add_node'
+import type { DraftNode } from './tools/toolbar/add_node/add_node'
 
 /**
  * 定义常驻工具栏下平铺的 8 种原子工具。
