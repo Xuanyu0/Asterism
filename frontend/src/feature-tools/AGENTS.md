@@ -14,23 +14,34 @@
 
 ## 工具 = 上下文闭包
 
-- `activate()` 注册上下文绑定、初始化状态；`deactivate()` 逐个释放绑定、清状态、清视觉。
-- 上下文绑定的形状与 `useRenderer().trackCursor()` 一致：**注册返回 disposer**，停用时调用。
+- `activate()` 初始化状态；`deactivate()` 清状态、清视觉。交互一律声明在 `bindings.ts`，工具不注册监听。
+- 绑定表按子工具分组，`subTool()` 是派生值；切换子工具只改这个派生值，不重建表。
 - 工具之间的差异只写在闭包里；不要扩散到能力层或装配层。
 - 同一能力的**调用方式**（键位、按钮、修饰键）属于闭包；能力实现不属于。
+
+## 绑定表的代码风格
+
+- **位置**：每个工具的绑定表独立成同目录的 `bindings.ts`，导出 `create<X>Bindings(dependencies)`；工具文件只负责把自己的内部动作传进去，不在工具文件里内联表字面量。
+- **形状**：`Map<string, readonly Binding[]>`，键是子工具名，顶层工具用 `TOP_TOOL`。
+- **只声明「事件 → 动作」**：`run` 里写一行调用，业务分支留在被注入的动作内部；命中 id、指针坐标这类上下文由工具侧的动作自己取。
+- **一行说明、一行代码**：每条绑定上方写一行注释说明语义，紧接着一行绑定代码；不折行、不把回调摊成多行。注释承担可读性，`run` 里直接内联调用，不抽只做改名的中转函数。
+- **不受 prettier 格式化**：`**/bindings.ts` 与 `global_bindings_of_canvas.ts` 已列入根 `.prettierignore`；改这两类文件时不要手工折行，也不要让格式化工具把它折开。
+- **全局表同风格**：`global_bindings_of_canvas.ts` 采用同样的「一条一行」写法。
+
+理由：绑定表是查表用的声明式数据，形状本身就是信息；折行后「一条事件 → 一个动作」的对应关系被拆散，竖着扫的成本显著上升。
 
 ## 能力外借，不在工具内重造
 
 - 平移、框选（含矩形与命中）、元素样式表由渲染层提供；本目录只调用。
 - 选中集用 `createSelection()` 工厂，**每个工具一份**，切换工具即隔离。
 - 禁止直接操作 `cy`；禁止在工具里出现 class 名（用 `setOwnerClasses` 声明）。
-- 需要过程中的实时数据（如框选进度）时，用**注册回调 + disposer** 的形状——与 `useRenderer().trackCursor()` 一致：`activate` 注册、`deactivate` 调用 stop。
+- 需要过程中的实时数据（如框选进度）时，用能力自己的会话对象（`begin` / `progress` / `end` / `abort`），或由绑定投递的事件；不要在工具里另挂原生监听。
 
 ## 多选的具体约定
 
 - 合并方式统一为 `altKey ? union（只加不减） : flip（翻转）`，用 `selection.applyBoxByModifiers` 表达。
-- `multiSelection.onConfirm` 必须幂等（空选中 / 已拾取 / 提交中都是空操作）。
-- `multiSelection.onClear` 只清选中，不退出工具。
+- `onConfirmSelection` 必须幂等（空选中 / 已拾取 / 提交中都是空操作）。
+- `onClearSelection` 只清选中，不退出工具。
 - 确认入口只有一条：装配层调 `mediator.onConfirmSelection()`。
 
 ## 术语注释
