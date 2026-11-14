@@ -10,7 +10,7 @@
                     v-bind:title="btn.label"
                     v-on:click="activateTool(btn, $event)"
                 >
-                    <component v-bind:is="btn.icon" class="pointer-events-none size-5" v-bind:class="btn.iconClass" />
+                    <component v-bind:is="btn.icon" class="pointer-events-none size-5" />
                 </button>
             </template>
         </div>
@@ -24,7 +24,7 @@
                 v-bind:title="btn.label"
                 v-on:click="activateTool(btn, $event)"
             >
-                <component v-bind:is="btn.icon" class="pointer-events-none size-5" v-bind:class="btn.iconClass" />
+                <component v-bind:is="btn.icon" class="pointer-events-none size-5" />
             </button>
         </div>
     </div>
@@ -32,46 +32,56 @@
 
 <script setup lang="ts">
 /**
- * 功能：
+ * 图谱常驻操作栏：从工具栏配置读取按钮，按分组渲染成主副两个胶囊。
  *
- *     图谱常驻操作栏（视口下边缘中央）。
- *
- * 总体结构：
- *
- *     按钮定义从 tools/toolbar/config 读取，按分组渲染成两个胶囊：
- *     主胶囊包含节点、实边、虚边三组，组间画分隔线；副胶囊只含删除与移动。
- *     激活 / 取消通过 tools/tool_mediator 转发。
+ * @remarks
+ * 按钮定义读自 “工具栏配置” 的只读 Map，按 group 分成主胶囊（节点 / 实边 / 虚边）与副胶囊（删除 / 移动）；
+ * 激活与取消经中介者转发。认知工具不经本组件，故不会出现在工具栏。
  */
 
-import { computed } from 'vue'
+import { computed, type Component } from 'vue'
 
 import { toolbarConfig } from '@/feature-tools/tools/toolbar/config'
 import { useToolMediator } from '@/feature-tools/mediator'
 
-import type { ToolConfig } from '@/feature-tools/types'
+import type { ToolGroup, ToolId } from '@/feature-tools/types'
+
+/** 渲染用的按钮视图模型：id 来自 Map 的键，其余字段来自注册项。 */
+interface ToolbarButton {
+    id: ToolId
+    group: ToolGroup
+    icon: Component
+    label: string
+}
 
 const mediator = useToolMediator()
 
 const activeToolId = computed(() => mediator.activeToolId.value)
 
+const buttons: ToolbarButton[] = [...toolbarConfig.entries()]
+    .filter(([, entry]) => entry.visible !== false)
+    .map(([id, entry]) => ({
+        id,
+        group: entry.group,
+        icon: entry.icon,
+        label: entry.label,
+    }))
+
 /** 主胶囊：节点、实边、虚边。 */
-const primaryButtons = toolbarConfig.filter((btn) => btn.group !== 'otherTool')
+const primaryButtons = buttons.filter((btn) => btn.group !== 'otherTool')
 /** 副胶囊：删除与移动。 */
-const secondaryButtons = toolbarConfig.filter((btn) => btn.group === 'otherTool')
+const secondaryButtons = buttons.filter((btn) => btn.group === 'otherTool')
 
 // ── 工具激活/取消 ──
 
 /**
- * 功能：
+ * 激活或取消该按钮对应的工具。
  *
- *     激活或取消该按钮对应的工具。
- *
- * 规则：
- *
- *     点完把焦点还给页面：焦点留在按钮上时，Space / Enter 会被浏览器解释成「再点一次」，
- *     Alt 的默认行为也会绕过键盘守卫。
+ * @remarks
+ * 点完把焦点还给页面：焦点留在按钮上时，Space / Enter 会被浏览器解释成 “再点一次”，
+ * Alt 的默认行为也会绕过键盘守卫。
  */
-function activateTool(btn: ToolConfig, event: MouseEvent): void {
+function activateTool(btn: ToolbarButton, event: MouseEvent): void {
     if (activeToolId.value === btn.id) {
         mediator.deactivate()
     } else {
@@ -84,20 +94,12 @@ function activateTool(btn: ToolConfig, event: MouseEvent): void {
 // ── 组边界判定（私有辅助）──
 
 /**
- * 功能：
+ * 判断按钮是否为其分组的第一个元素（即组边界，渲染层需在其前插入分隔线）。
  *
- *     判断按钮是否为其分组的第一个元素（即组边界，渲染层需在其前插入分隔线）。
- *
- * 参数：
- *
- *     buttons — 按钮所在的胶囊数组
- *     index — 按钮在该数组中的下标（由 v-for 传入）
- *
- * 注意：
- *
- *     仅在 index > 0 时才访问前驱元素，避免越界读取。
+ * @param buttons - 按钮所在的胶囊数组
+ * @param index - 按钮在该数组中的下标（由 v-for 传入）
  */
-function isGroupStart(buttons: readonly ToolConfig[], index: number): boolean {
+function isGroupStart(buttons: readonly ToolbarButton[], index: number): boolean {
     if (index === 0) return false
     return buttons[index - 1]!.group !== buttons[index]!.group
 }

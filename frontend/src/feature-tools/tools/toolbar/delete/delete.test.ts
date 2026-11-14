@@ -1,8 +1,8 @@
 /**
- * 删除工具（useDeleteTool）的绑定与行为测试。
+ * 删除工具（createDeleteTool）的命令与行为测试。
  *
  * @remarks
- * 工具不再暴露事件转发口：测试按激活子工具组查表并执行绑定。
+ * 绑定表已归入族级 config，工具只暴露命令；测试直接调命令并断言其行为。
  */
 
 import { useGraphStore, resetGraphStoreForTests } from '@/graph/graph_store'
@@ -10,14 +10,11 @@ import { useLifecycle } from '@/graph/use-case/useLifecycle'
 import { commitGraphs } from '@/persistence'
 import * as medium from '@/persistence/medium/indexed_db'
 import { createGoldenTestGraphV2 } from '@/dev/test_case_factory'
-import { useDeleteTool } from './delete'
-import { matches } from '@/input/binding_match'
+import { createDeleteTool } from './delete'
 import { useInputState } from '@/input/input_state'
 
 import type { GraphId } from '@my-project/graph-engine'
 import type { Hit, InputEvent, Point } from '@/input/types'
-import type { Tool } from '@/feature-tools/types'
-import { TOP_TOOL } from '../../../types'
 
 const { mockSetOwnerClasses } = vi.hoisted(() => ({
     mockSetOwnerClasses: vi.fn(),
@@ -29,18 +26,18 @@ vi.mock('@/cytoscape/useRenderer', () => ({
     }),
 }))
 
-/** 按激活子工具组查表并执行第一条命中的绑定；同时把命中与位置写进输入状态。 */
+/** 按命中种类调对应命令；同时把命中与位置写进输入状态。 */
 function fire(
-    handler: Tool,
+    handler: ReturnType<typeof createDeleteTool>,
     event: InputEvent,
     probe: { hit: Hit; targetId?: string; position?: Point },
 ): void | Promise<void> {
     useInputState().setPointerState(probe.position ?? { x: 0, y: 0 }, { hit: probe.hit, targetId: probe.targetId })
-    const group = handler.bindings.get(handler.subTool() ?? TOP_TOOL) ?? []
-    return group.find((binding) => matches(binding.when, event))?.run(event)
+    if (probe.hit === 'node') return handler.selectNodeAtPointer()
+    return handler.selectEdgeAtPointer()
 }
 
-function clickNode(handler: Tool, nodeId: string): void | Promise<void> {
+function clickNode(handler: ReturnType<typeof createDeleteTool>, nodeId: string): void | Promise<void> {
     return fire(
         handler,
         { device: 'pointer', key: 'left', form: 'click', hit: 'node', modifiers: '' },
@@ -48,7 +45,7 @@ function clickNode(handler: Tool, nodeId: string): void | Promise<void> {
     )
 }
 
-function clickEdge(handler: Tool, edgeId: string): void | Promise<void> {
+function clickEdge(handler: ReturnType<typeof createDeleteTool>, edgeId: string): void | Promise<void> {
     return fire(
         handler,
         { device: 'pointer', key: 'left', form: 'click', hit: 'edge', modifiers: '' },
@@ -71,25 +68,11 @@ beforeEach(async () => {
     vi.clearAllMocks()
 })
 
-describe('useDeleteTool 绑定', () => {
-    test('bindings 只有 null 一组，声明节点与边两条左键单击绑定', () => {
-        const handler = useDeleteTool()
-
-        expect([...handler.bindings.keys()]).toEqual([TOP_TOOL])
-        expect(handler.subTool()).toBeNull()
-        const group = handler.bindings.get(TOP_TOOL)!
-        expect(group.map((binding) => binding.when)).toEqual([
-            { device: 'pointer', key: 'left', form: 'click', hit: 'node', modifiers: '' },
-            { device: 'pointer', key: 'left', form: 'click', hit: 'edge', modifiers: '' },
-        ])
-    })
-})
-
-describe('useDeleteTool 行为', () => {
-    let handler: ReturnType<typeof useDeleteTool>
+describe('createDeleteTool 行为', () => {
+    let handler: ReturnType<typeof createDeleteTool>
 
     beforeEach(async () => {
-        handler = useDeleteTool()
+        handler = createDeleteTool()
         handler.activate()
     })
 
@@ -177,5 +160,21 @@ describe('useDeleteTool 行为', () => {
         await clickNode(handler, 'node-g1')
         expect(handler.notification).not.toBeNull()
         expect(handler.notification!.visible).toBe(true)
+    })
+
+    test('deactivate 后再次 activate 与新建实例一致：待删目标已清空', async () => {
+        await clickNode(handler, 'node-g1')
+        handler.deactivate()
+        handler.activate()
+
+        const fresh = createDeleteTool()
+        fresh.activate()
+        expect(handler.isActive).toBe(fresh.isActive)
+        expect(handler.notification).toBeNull()
+        expect(fresh.notification).toBeNull()
+
+        // 两击删除语义复位：单次单击仅标记待删，不删除
+        await clickNode(handler, 'node-g1')
+        expect(useGraphStore().graphView!.nodes.length).toBe(6)
     })
 })

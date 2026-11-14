@@ -1,8 +1,8 @@
 /**
- * 折叠/展开工具（useFoldTool）的绑定与行为测试。
+ * 折叠/展开工具（createFoldTool）的命令与行为测试。
  *
  * @remarks
- * 工具不再暴露事件转发口：测试按激活子工具组查表并执行绑定。
+ * 绑定表已归入族级 config，工具只暴露命令；测试直接调命令并断言其行为。
  */
 
 import { useGraphStore, resetGraphStoreForTests } from '@/graph/graph_store'
@@ -10,26 +10,22 @@ import { useLifecycle } from '@/graph/use-case/useLifecycle'
 import { commitGraphs } from '@/persistence'
 import * as medium from '@/persistence/medium/indexed_db'
 import { createGoldenTestGraphV2 } from '@/dev/test_case_factory'
-import { useFoldTool } from './fold'
-import { matches } from '@/input/binding_match'
+import { createFoldTool } from './fold'
 import { useInputState } from '@/input/input_state'
 
 import type { Hit, InputEvent, Point } from '@/input/types'
-import type { Tool } from '@/feature-tools/types'
-import { TOP_TOOL } from '../../../types'
 
-/** 按激活子工具组查表并执行第一条命中的绑定；同时把命中与位置写进输入状态。 */
+/** 调折叠命令；同时把命中与位置写进输入状态。 */
 function fire(
-    handler: Tool,
+    handler: ReturnType<typeof createFoldTool>,
     event: InputEvent,
     probe: { hit: Hit; targetId?: string; position?: Point },
 ): void | Promise<void> {
     useInputState().setPointerState(probe.position ?? { x: 0, y: 0 }, { hit: probe.hit, targetId: probe.targetId })
-    const group = handler.bindings.get(handler.subTool() ?? TOP_TOOL) ?? []
-    return group.find((binding) => matches(binding.when, event))?.run(event)
+    return handler.toggleFoldAtPointer()
 }
 
-function clickNode(handler: Tool, nodeId: string): void | Promise<void> {
+function clickNode(handler: ReturnType<typeof createFoldTool>, nodeId: string): void | Promise<void> {
     return fire(
         handler,
         { device: 'pointer', key: 'left', form: 'click', hit: 'node', modifiers: '' },
@@ -51,29 +47,11 @@ beforeEach(async () => {
     useInputState().resetHit()
 })
 
-describe('useFoldTool 绑定', () => {
-    test('bindings 只有 null 一组，只声明一条左键单击节点绑定', () => {
-        const handler = useFoldTool()
-
-        expect([...handler.bindings.keys()]).toEqual([TOP_TOOL])
-        expect(handler.subTool()).toBeNull()
-        const group = handler.bindings.get(TOP_TOOL)!
-        expect(group).toHaveLength(1)
-        expect(group[0]!.when).toMatchObject({
-            device: 'pointer',
-            key: 'left',
-            form: 'click',
-            hit: 'node',
-            modifiers: '',
-        })
-    })
-})
-
-describe('useFoldTool 行为', () => {
-    let handler: ReturnType<typeof useFoldTool>
+describe('createFoldTool 行为', () => {
+    let handler: ReturnType<typeof createFoldTool>
 
     beforeEach(async () => {
-        handler = useFoldTool()
+        handler = createFoldTool()
         handler.activate()
     })
 

@@ -9,24 +9,24 @@
 
 import { onWheel } from '@/input/binding_builders'
 import { createMediator } from './mediator'
-import { TOP_TOOL } from './types'
 
 // useDefaultTool 构造时调用 useRenderer；jsdom 无 Cytoscape 容器，拦截为 no-op。
 vi.mock('@/cytoscape/useRenderer', () => ({
     useRenderer: () => ({ setOwnerClasses: vi.fn() }),
 }))
 
-test('注入前 hasGlobalBindings 为假、activeBindings 仅含 default 工具组；注入后首段为全局表', () => {
+test('注入前 hasGlobalBindings 为假、activeBindings 仅含默认工具表；注入后首段为全局表', () => {
     const mediator = createMediator()
     expect(mediator.hasGlobalBindings()).toBe(false)
-    const defaultGroup = mediator.activeHandler.value.bindings.get(TOP_TOOL)!
-    expect(mediator.activeBindings()).toEqual([...defaultGroup])
+    const defaultBindings = mediator.activeBindings()
+    expect(defaultBindings.length).toBeGreaterThan(0)
 
     const bindings = [onWheel({ run: vi.fn() })]
     mediator.setGlobalBindings(bindings)
 
     expect(mediator.hasGlobalBindings()).toBe(true)
     expect(mediator.activeBindings().slice(0, bindings.length)).toEqual(bindings)
+    expect(mediator.activeBindings().slice(bindings.length)).toEqual(defaultBindings)
 })
 
 test('重复注入抛错，首张表保持生效', () => {

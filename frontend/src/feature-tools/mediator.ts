@@ -6,6 +6,7 @@
  * 2. 不存在"无工具"状态：取消激活一律走 deactivate()。
  * 3. 不直接修改 GraphData——图操作由激活的 handler 经 graphStore 完成。
  * 4. 事件不经本层转发：分派器按 `activeBindings()` 查表投递，激活绑定表 = 全局表 + 当前子工具的绑定表。
+ * 5. 绑定表不挂在工具上：注册时由注册项给出，中介者按注册项取表，故不 import 任何 config。
  */
 
 import { ref, shallowRef, type ShallowRef, type Ref } from 'vue'
@@ -15,10 +16,11 @@ import { useInputState } from '@/input/input_state'
 import { useFloatingWindow } from '@/composables/useFloatingWindow'
 import { DATA_INTEGRITY_PREFIX, reportToolHandlerRejection } from '@/graph/utils/data_integrity_reporter'
 import { useDefaultTool } from './tools/default_tool/default_tool'
+import { createDefaultToolBindings } from './tools/default_tool/bindings'
 import { TOP_TOOL } from './types'
 
 import type { Binding } from '@/input/types'
-import type { ToolId, Tool } from './types'
+import type { Tool, ToolEntry, ToolHandler, ToolId } from './types'
 
 /** useToolMediator 返回的工具中介者 API。 */
 export interface ToolMediatorAPI {
@@ -26,13 +28,16 @@ export interface ToolMediatorAPI {
     activeToolId: Ref<ToolId>
 
     /** 当前激活的 handler 引用。 */
-    activeHandler: ShallowRef<Tool>
+    activeHandler: ShallowRef<ToolHandler>
 
     /** 默认工具的 handler，并为浮空窗提供数据。 */
-    defaultHandler: Tool
+    defaultHandler: ToolHandler
 
-    /** 注册工具 handler，供 activate 按 id 激活；只校验绑定表齐全，冲突校验由 {@link assertBindingConflicts} 统一完成。 */
-    register(id: ToolId, handler: Tool): void
+    /** 注册一个工具注册项；只校验绑定表齐全，冲突校验由 {@link assertBindingConflicts} 统一完成。 */
+    register(id: ToolId, entry: ToolEntry): void
+
+    /** 逐条注册工具配置表；重复 id 会在对应那一条抛错。 */
+    registerAll(toolConfigs: Iterable<[ToolId, ToolEntry]>): void
 
     /** 激活指定工具；激活新工具前自动取消当前激活的工具（互斥）。未注册 id 回退默认工具。 */
     activate(id: ToolId): void
@@ -72,17 +77,18 @@ export interface ToolMediatorAPI {
     /**
      * 当前激活的绑定：全局表 + 激活工具 `subTool()` 对应的那张绑定表。
      *
-     * @returns 合并后的绑定表；绑定表缺失时按空表处理并走开发者通道报告，不抛错
+     * @returns 合并后的绑定表；绑定表缺失时走开发者通道报告并回退全局表，不抛错
      */
     activeBindings(): readonly Binding[]
 
     /**
-     * 全量冲突校验：全局表内部、每个工具的每张绑定表内部、全局表与全部工具的绑定表之间，两两不得重叠。
+     * 全量冲突校验：全局表内部、注册项每张绑定表内部、全局表与注册项每张绑定表之间，两两不得重叠。
      *
      * @remarks
      * 只在装配层的注册与全局表注入完成后调用一次；分派器首命中即返回，重叠即意味着后一条永远不生效。
+     * 全局表未注入时直接抛错——否则「全局 ↔ 工具」这一维会被静默跳过。
      *
-     * @throws 任一维度存在重叠绑定
+     * @throws 全局表未注入，或任一维度存在重叠绑定
      */
     assertBindingConflicts(): void
 }
@@ -112,31 +118,45 @@ export function useToolMediator(): ToolMediatorAPI {
 export function createMediator(): ToolMediatorAPI {
     // ── 状态 ──
 
-    const handlerRegistry: Map<ToolId, Tool> = new Map()
+    const toolRegistry: Map<ToolId, Tool> = new Map()
 
     /** 全局绑定表；null 表示尚未注入，注入一次即定稿。 */
     let globalBindings: readonly Binding[] | null = null
 
     const defaultHandler = useDefaultTool()
-    handlerRegistry.set('default', defaultHandler)
+    // 默认工具由中介者构造期注册：其表不能并入 config，否则 “mediator → config → 工具 → mediator” 成环
+    register('default', { handler: () => defaultHandler, bindings: () => createDefaultToolBindings() })
 
     const activeToolId: Ref<ToolId> = ref<ToolId>('default')
-    const activeHandler: ShallowRef<Tool> = shallowRef<Tool>(defaultHandler)
+    const activeHandler: ShallowRef<ToolHandler> = shallowRef<ToolHandler>(defaultHandler)
     defaultHandler.activate()
 
     const inputState = useInputState()
 
-    function register(id: ToolId, handler: Tool): void {
-        if (!handler.bindings.has(TOP_TOOL)) {
+    function register(id: ToolId, entry: ToolEntry): void {
+        if (toolRegistry.has(id)) {
+            throw new Error(`[useToolMediator] 工具 "${id}" 已注册，同一 id 只能注册一次`)
+        }
+
+        const handler = entry.handler() // 在这里创建工具全局单例
+        const bindings = entry.bindings()
+
+        if (!bindings.has(TOP_TOOL)) {
             throw new Error(`[useToolMediator] 工具 "${id}" 缺少顶层工具的绑定表 "${TOP_TOOL}"`)
         }
 
         const subToolName = handler.subTool()
-        if (subToolName !== null && !handler.bindings.has(subToolName)) {
+        if (subToolName !== null && !bindings.has(subToolName)) {
             throw new Error(`[useToolMediator] 工具 "${id}" 的子工具 "${subToolName}" 没有对应的绑定表`)
         }
 
-        handlerRegistry.set(id, handler)
+        toolRegistry.set(id, { handler, bindings })
+    }
+
+    function registerAll(toolConfigs: Iterable<[ToolId, ToolEntry]>): void {
+        for (const [id, entry] of toolConfigs) {
+            register(id, entry)
+        }
     }
 
     function setGlobalBindings(bindings: readonly Binding[]): void {
@@ -148,8 +168,9 @@ export function createMediator(): ToolMediatorAPI {
     }
 
     function activeBindings(): readonly Binding[] {
-        const subToolName = activeHandler.value.subTool()
-        const activeToolBindings = activeHandler.value.bindings.get(subToolName ?? TOP_TOOL)
+        const registered = toolRegistry.get(activeToolId.value)
+        const subToolName = registered?.handler.subTool() ?? null
+        const activeToolBindings = registered?.bindings.get(subToolName ?? TOP_TOOL)
         if (activeToolBindings === undefined) {
             reportMissingBindings(activeToolId.value, subToolName)
             return globalBindings ?? []
@@ -159,11 +180,16 @@ export function createMediator(): ToolMediatorAPI {
     }
 
     function assertBindingConflicts(): void {
-        const global = globalBindings ?? []
+        // 缺全局表时静默通过会让「全局 ↔ 工具」这一维完全跳过，故在此拦下
+        if (globalBindings === null) {
+            throw new Error('[useToolMediator] 全局绑定表尚未注入：冲突校验需要完整集合，须在注入后调用')
+        }
+
+        const global = globalBindings
         assertNoOverlapWithin(global, '全局绑定表')
 
-        for (const [id, handler] of handlerRegistry) {
-            for (const [bindingsKey, bindings] of handler.bindings) {
+        for (const [id, registered] of toolRegistry) {
+            for (const [bindingsKey, bindings] of registered.bindings) {
                 const context =
                     bindingsKey === TOP_TOOL
                         ? `工具 "${id}" 的顶层绑定表`
@@ -180,16 +206,16 @@ export function createMediator(): ToolMediatorAPI {
 
     function activate(id: ToolId): void {
         // 未注册 id 回退默认工具
-        const handler = handlerRegistry.get(id)
-        if (!handler) {
+        const registered = toolRegistry.get(id)
+        if (!registered) {
             deactivate()
             return
         }
 
         activeHandler.value.deactivate()
-        handler.activate()
+        registered.handler.activate()
         activeToolId.value = id
-        activeHandler.value = handler
+        activeHandler.value = registered.handler
 
         // 工具栏按钮切换工具不经过分派器，订阅方需知道激活绑定表已换
         inputState.notify()
@@ -202,10 +228,10 @@ export function createMediator(): ToolMediatorAPI {
         activeHandler.value.deactivate()
 
         // createMediator 已注册默认工具，保证存在
-        const baselineHandler = handlerRegistry.get('default')!
-        baselineHandler.activate()
+        const baseline = toolRegistry.get('default')!
+        baseline.handler.activate()
         activeToolId.value = 'default'
-        activeHandler.value = baselineHandler
+        activeHandler.value = baseline.handler
 
         inputState.notify()
     }
@@ -239,6 +265,7 @@ export function createMediator(): ToolMediatorAPI {
         activeHandler,
         defaultHandler,
         register,
+        registerAll,
         activate,
         deactivate,
         onConfirmSelection,

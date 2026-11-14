@@ -1,9 +1,8 @@
 /**
- * 添加边工具（useAddEdgeTool）的绑定与行为测试。
+ * 添加边工具（createAddEdgeTool）的命令与行为测试。
  *
  * @remarks
- * 工具不再暴露事件转发口，悬停清空改由 hit=edge / none 的悬停绑定承担；
- * 测试按激活子工具组查表并执行绑定。
+ * 绑定表已归入族级 config，工具只暴露命令；测试直接调命令并断言其行为。
  */
 
 import { useGraphStore, resetGraphStoreForTests } from '@/graph/graph_store'
@@ -11,13 +10,10 @@ import { useLifecycle } from '@/graph/use-case/useLifecycle'
 import { commitGraphs } from '@/persistence'
 import * as medium from '@/persistence/medium/indexed_db'
 import { createGoldenTestGraphV2 } from '@/dev/test_case_factory'
-import { useAddEdgeTool } from './add_edge'
-import { matches } from '@/input/binding_match'
+import { createAddEdgeTool, useAddEdgeTool } from './add_edge'
 import { useInputState } from '@/input/input_state'
 
 import type { Hit, InputEvent, Point } from '@/input/types'
-import type { Tool } from '@/feature-tools/types'
-import { TOP_TOOL } from '../../../types'
 
 const { mockPreviewAddEdge, mockSyncFromGraphData, mockSetOwnerClasses, mockClearAllPreviews } = vi.hoisted(() => ({
     mockPreviewAddEdge: vi.fn(),
@@ -38,18 +34,19 @@ vi.mock('@/feature-tools/preview/preview_engine', () => ({
     previewAddEdge: mockPreviewAddEdge,
 }))
 
-/** 按激活子工具组查表并执行第一条命中的绑定；同时把命中与位置写进输入状态。 */
+/** 按事件形态与命中调对应命令；同时把命中与位置写进输入状态。 */
 function fire(
-    handler: Tool,
+    handler: ReturnType<typeof createAddEdgeTool>,
     event: InputEvent,
     probe: { hit: Hit; targetId?: string; position?: Point },
 ): void | Promise<void> {
     useInputState().setPointerState(probe.position ?? { x: 0, y: 0 }, { hit: probe.hit, targetId: probe.targetId })
-    const group = handler.bindings.get(handler.subTool() ?? TOP_TOOL) ?? []
-    return group.find((binding) => matches(binding.when, event))?.run(event)
+    if (event.form === 'click') return handler.selectEndpointAtPointer()
+    if (probe.hit === 'node') return handler.previewTarget(probe.targetId ?? null)
+    return handler.clearHoverPreview()
 }
 
-function clickNode(handler: Tool, nodeId: string): void | Promise<void> {
+function clickNode(handler: ReturnType<typeof createAddEdgeTool>, nodeId: string): void | Promise<void> {
     return fire(
         handler,
         { device: 'pointer', key: 'left', form: 'click', hit: 'node', modifiers: '' },
@@ -57,7 +54,7 @@ function clickNode(handler: Tool, nodeId: string): void | Promise<void> {
     )
 }
 
-function hoverNode(handler: Tool, nodeId: string): void | Promise<void> {
+function hoverNode(handler: ReturnType<typeof createAddEdgeTool>, nodeId: string): void | Promise<void> {
     return fire(
         handler,
         { device: 'pointer', form: 'hover', hit: 'node', id: nodeId, modifiers: '' },
@@ -65,7 +62,7 @@ function hoverNode(handler: Tool, nodeId: string): void | Promise<void> {
     )
 }
 
-function hoverEdge(handler: Tool, edgeId: string): void | Promise<void> {
+function hoverEdge(handler: ReturnType<typeof createAddEdgeTool>, edgeId: string): void | Promise<void> {
     return fire(
         handler,
         { device: 'pointer', form: 'hover', hit: 'edge', id: edgeId, modifiers: '' },
@@ -73,7 +70,7 @@ function hoverEdge(handler: Tool, edgeId: string): void | Promise<void> {
     )
 }
 
-function hoverNone(handler: Tool): void | Promise<void> {
+function hoverNone(handler: ReturnType<typeof createAddEdgeTool>): void | Promise<void> {
     return fire(handler, { device: 'pointer', form: 'hover', hit: 'none', modifiers: '' }, { hit: 'none' })
 }
 
@@ -99,28 +96,11 @@ beforeEach(async () => {
     }))
 })
 
-describe('useAddEdgeTool 绑定', () => {
-    test('bindings 只有 null 一组，声明单击节点与三条悬停绑定', () => {
-        const handler = useAddEdgeTool('real', 'directed')
-
-        expect([...handler.bindings.keys()]).toEqual([TOP_TOOL])
-        expect(handler.subTool()).toBeNull()
-        const group = handler.bindings.get(TOP_TOOL)!
-        expect(group).toHaveLength(4)
-        expect(group.map((binding) => binding.when)).toEqual([
-            { device: 'pointer', key: 'left', form: 'click', hit: 'node', modifiers: '' },
-            { device: 'pointer', form: 'hover', hit: 'node', modifiers: '*' },
-            { device: 'pointer', form: 'hover', hit: 'edge', modifiers: '*' },
-            { device: 'pointer', form: 'hover', hit: 'none', modifiers: '*' },
-        ])
-    })
-})
-
-describe('useAddEdgeTool 生命周期', () => {
-    let handler: ReturnType<typeof useAddEdgeTool>
+describe('createAddEdgeTool 生命周期', () => {
+    let handler: ReturnType<typeof createAddEdgeTool>
 
     beforeEach(() => {
-        handler = useAddEdgeTool('real', 'directed')
+        handler = createAddEdgeTool('real', 'directed')
         handler.activate()
     })
 
@@ -166,10 +146,10 @@ describe('useAddEdgeTool 生命周期', () => {
 })
 
 describe('两次点击添加边', () => {
-    let handler: ReturnType<typeof useAddEdgeTool>
+    let handler: ReturnType<typeof createAddEdgeTool>
 
     beforeEach(() => {
-        handler = useAddEdgeTool('real', 'directed')
+        handler = createAddEdgeTool('real', 'directed')
         handler.activate()
     })
 
@@ -268,10 +248,10 @@ describe('两次点击添加边', () => {
 })
 
 describe('hover 预览', () => {
-    let handler: ReturnType<typeof useAddEdgeTool>
+    let handler: ReturnType<typeof createAddEdgeTool>
 
     beforeEach(() => {
-        handler = useAddEdgeTool('real', 'directed')
+        handler = createAddEdgeTool('real', 'directed')
         handler.activate()
     })
 
@@ -369,14 +349,14 @@ describe('hover 预览', () => {
 
 describe('四种变体', () => {
     const variants = [
-        ['real', 'directed', 'add-real-directed'],
-        ['real', 'undirected', 'add-real-undirected'],
-        ['virtual', 'directed', 'add-virtual-directed'],
-        ['virtual', 'undirected', 'add-virtual-undirected'],
+        ['real', 'directed', 'add-real-directed-edge'],
+        ['real', 'undirected', 'add-real-undirected-edge'],
+        ['virtual', 'directed', 'add-virtual-directed-edge'],
+        ['virtual', 'undirected', 'add-virtual-undirected-edge'],
     ] as const
 
     test.each(variants)('%s-%s 的 id 正确且两次点击可加边', async (kind, direction, expectedId) => {
-        const h = useAddEdgeTool(kind, direction)
+        const h = createAddEdgeTool(kind, direction)
         expect(h.id).toBe(expectedId)
         h.activate()
 
@@ -392,5 +372,16 @@ describe('四种变体', () => {
             kind,
             direction,
         })
+    })
+})
+
+describe('useAddEdgeTool 单例缓存', () => {
+    test('同参数两次调用返回同一对象', () => {
+        expect(useAddEdgeTool('real', 'directed')).toBe(useAddEdgeTool('real', 'directed'))
+    })
+
+    test('不同参数返回不同对象', () => {
+        expect(useAddEdgeTool('real', 'directed')).not.toBe(useAddEdgeTool('real', 'undirected'))
+        expect(useAddEdgeTool('real', 'directed')).not.toBe(useAddEdgeTool('virtual', 'directed'))
     })
 })

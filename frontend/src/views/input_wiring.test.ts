@@ -1,5 +1,5 @@
 /**
- * input_wiring 的单元测试：挂载顺序、容器缺失、重复挂载、释放幂等、全局表注入与相机接线。
+ * input_wiring 的单元测试：挂载顺序、容器缺失、重复挂载、释放幂等与移动出口接线。
  */
 
 import type { CapturerDependencies } from '@/input/event_capturer'
@@ -22,10 +22,6 @@ const mocks = vi.hoisted(() => {
         hasGlobalBindings: vi.fn(() => false),
         setGlobalBindings: vi.fn(),
         createGlobalBindingsOfCanvas: vi.fn(() => []),
-        createViewport: vi.fn(),
-        followPan: vi.fn(),
-        beginPan: vi.fn(),
-        endPan: vi.fn(),
     }
 })
 
@@ -60,23 +56,6 @@ vi.mock('@/feature-tools/mediator', () => ({
     }),
 }))
 
-vi.mock('@/feature-tools/capabilities/viewport', () => ({
-    createViewport: mocks.createViewport,
-}))
-
-vi.mock('@/feature-tools/global_bindings_of_canvas', () => ({
-    createGlobalBindingsOfCanvas: mocks.createGlobalBindingsOfCanvas,
-}))
-
-/** 相机能力的假实例：只记录两个被接线的出口。 */
-const fakeViewport = {
-    getZoom: () => 1,
-    beginPan: mocks.beginPan,
-    followPan: mocks.followPan,
-    endPan: mocks.endPan,
-    zoomByDelta: vi.fn(),
-}
-
 beforeEach(() => {
     mocks.order.length = 0
     mocks.handles.length = 0
@@ -91,14 +70,8 @@ beforeEach(() => {
     mocks.activeBindings.mockReset()
     mocks.hasGlobalBindings.mockReset()
     mocks.setGlobalBindings.mockReset()
-    mocks.createGlobalBindingsOfCanvas.mockReset()
-    mocks.createViewport.mockReset()
-    mocks.followPan.mockReset()
 
     mocks.activeBindings.mockReturnValue([])
-    mocks.hasGlobalBindings.mockReturnValue(false)
-    mocks.createGlobalBindingsOfCanvas.mockReturnValue([])
-    mocks.createViewport.mockReturnValue(fakeViewport)
 
     mocks.clearModifiers.mockImplementation(() => mocks.order.push('clear-modifiers'))
     mocks.resetHit.mockImplementation(() => mocks.order.push('reset-hit'))
@@ -115,40 +88,23 @@ beforeEach(() => {
 })
 
 describe('useInputWiring', () => {
-    test('mount 顺序：清零输入状态 → 注册反馈 → 注入全局表 → 挂载捕获者', () => {
+    test('mount 顺序：清零输入状态 → 注册反馈 → 挂载捕获者', () => {
         createWiring().mount()
 
-        expect(mocks.order).toEqual([
-            'clear-modifiers',
-            'reset-hit',
-            'attach-feedback',
-            'set-global-bindings',
-            'attach-capturer',
-        ])
+        expect(mocks.order).toEqual(['clear-modifiers', 'reset-hit', 'attach-feedback', 'attach-capturer'])
     })
 
-    test('容器缺失：报告开发者通道，仍注册反馈、仍注入全局表，不挂载捕获者', () => {
+    test('容器缺失：报告开发者通道，仍注册反馈，不挂载捕获者', () => {
         const error = vi.spyOn(console, 'error').mockImplementation(() => {})
 
         createWiring({ container: () => null }).mount()
 
         expect(mocks.attachEventCapturer).not.toHaveBeenCalled()
         expect(error).toHaveBeenCalledWith(expect.stringContaining('[INPUT_REJECTED]'), expect.any(Error))
-        // 反馈与全局表都不依赖容器：容器缺失时仍然成立，由 dispose 注销反馈
+        // 反馈不依赖容器：容器缺失时仍然注册，由 dispose 注销
         expect(mocks.attachFlashFeedback).toHaveBeenCalledTimes(1)
-        expect(mocks.setGlobalBindings).toHaveBeenCalledTimes(1)
 
         error.mockRestore()
-    })
-
-    test('全局表只注入一次：已注入时重复挂载不再注入', () => {
-        mocks.hasGlobalBindings.mockReturnValue(true)
-        const wiring = createWiring()
-
-        wiring.mount()
-        wiring.mount()
-
-        expect(mocks.setGlobalBindings).not.toHaveBeenCalled()
     })
 
     test('重复 mount：先释放旧捕获者，只保留一个', () => {
@@ -189,16 +145,14 @@ describe('useInputWiring', () => {
         expect(mocks.activeBindings).toHaveBeenCalled()
     })
 
-    test('相机能力与全局表共用同一实例，移动出口接到相机跟手', () => {
-        createWiring().mount()
-
-        // 全局表拿到的是本模块创建的相机实例
-        expect(mocks.createGlobalBindingsOfCanvas).toHaveBeenCalledWith({ viewport: fakeViewport })
+    test('移动出口原样转给捕获者', () => {
+        const onPointerMove = vi.fn()
+        createWiring({ onPointerMove }).mount()
 
         const dependencies = mocks.attachEventCapturer.mock.calls[0]![0] as CapturerDependencies
         dependencies.onPointerMove?.({ x: 3, y: 4 })
 
-        expect(mocks.followPan).toHaveBeenCalledWith({ x: 3, y: 4 })
+        expect(onPointerMove).toHaveBeenCalledWith({ x: 3, y: 4 })
     })
 
     test('dispose 解绑捕获者后注销反馈', () => {
@@ -212,8 +166,11 @@ describe('useInputWiring', () => {
     })
 })
 
-function createWiring(overrides: { container?: () => HTMLElement | null } = {}) {
+function createWiring(
+    overrides: { container?: () => HTMLElement | null; onPointerMove?: (position: Point) => void } = {},
+) {
     return useInputWiring({
         container: overrides.container ?? (() => document.createElement('div')),
+        onPointerMove: overrides.onPointerMove ?? vi.fn(),
     })
 }

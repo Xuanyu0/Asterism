@@ -9,7 +9,7 @@
 import { createGlobalBindingsOfCanvas } from './global_bindings_of_canvas'
 
 import type { InputEvent, Point } from '@/input/types'
-import type { Viewport } from './capabilities/viewport'
+import type { Viewport } from '@/views/global-capabilities/viewport'
 
 const {
     fakePointerState,

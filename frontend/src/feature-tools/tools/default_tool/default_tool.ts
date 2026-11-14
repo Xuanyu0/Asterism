@@ -10,18 +10,46 @@ import { ref } from 'vue'
 
 import { useGraphStore } from '@/graph/graph_store'
 import { useGraphOperation } from '@/graph/use-case/useGraphOperation'
+import { reportToolHandlerRejection } from '@/graph/utils/data_integrity_reporter'
 import { useCanvasFocus } from '@/composables/useCanvasFocus'
 import { useFloatingWindow } from '@/composables/useFloatingWindow'
 import { useRenderer } from '@/cytoscape/useRenderer'
 import { useInputState } from '@/input/input_state'
 
 import type { NodeData, EdgeData, KnowledgeNodeData, NodeId, EdgeId } from '@my-project/graph-engine'
-import type { Tool, ToolId } from '../../types'
+import type { ToolHandler, ToolId } from '../../types'
 
-import { createDefaultToolBindings } from './bindings'
+/** 默认工具的对外 API：在 ToolHandler 契约上追加供绑定表使用的命令与视图消费成员。 */
+export interface DefaultToolAPI extends ToolHandler {
+    // ── 供绑定表使用 ──
+    /** 节点单击：打开该节点的浮空窗。 */
+    openNodeAtPointer(): void
+    /** 边单击：打开该边的浮空窗。 */
+    openEdgeAtPointer(): void
+    /** 节点双击：按引用节点优先、抽象节点次之的顺序导航到关联图谱。 */
+    navigateAtPointer(): void | Promise<void>
+    /** 声明标签聚焦的元素；传 null 表示清空。 */
+    declareFocus(elementId: string | null): void
 
-/** 创建默认工具 handler。 */
-export function useDefaultTool(): Tool {
+    // ── 视图消费 ──
+    /** 浮空窗当前展示的节点或边；null = 无浮空窗。 */
+    readonly floatingWindowData: NodeData | EdgeData | null
+    /** 浮空窗确认：写入 label（知识节点另写 summary），校验失败返回 false 并保留浮空窗。 */
+    onConfirmFloatingWindowEdit(label: string, summary: string): Promise<boolean>
+}
+
+let singleton: DefaultToolAPI | null = null
+
+/** 获取默认工具的全局懒单例，首次调用时经 createDefaultTool 创建。 */
+export function useDefaultTool(): DefaultToolAPI {
+    if (!singleton) {
+        singleton = createDefaultTool()
+    }
+    return singleton
+}
+
+/** 创建默认工具实例；工厂供测试与多实例使用。 */
+export function createDefaultTool(): DefaultToolAPI {
     const graphStore = useGraphStore()
     const operations = useGraphOperation()
     const canvasFocus = useCanvasFocus()
@@ -43,12 +71,32 @@ export function useDefaultTool(): Tool {
         isActive.value = false
     }
 
-    // ── 交互语义 ──
+    // ── 供绑定表使用 ──
 
-    /** 当前指针命中的元素 id；空白命中时为 null。 */
-    function currentTargetId(): string | null {
-        return inputState.pointerState().targetId ?? null
+    function openNodeAtPointer(): void {
+        const nodeId = targetIdAtPointer('node')
+        if (nodeId === null) return
+        openNodeWindow(nodeId)
     }
+
+    function openEdgeAtPointer(): void {
+        const edgeId = targetIdAtPointer('edge')
+        if (edgeId === null) return
+        openEdgeWindow(edgeId)
+    }
+
+    function navigateAtPointer(): void | Promise<void> {
+        const nodeId = targetIdAtPointer('node')
+        if (nodeId === null) return
+        return navigate(nodeId)
+    }
+
+    /** 声明标签聚焦：命中元素就声明它，否则清空。 */
+    function declareFocus(elementId: string | null): void {
+        setOwnerClasses('hover', elementId === null ? [] : [elementId], 'label-focus')
+    }
+
+    // ── 交互语义 ──
 
     function openNodeWindow(nodeId: NodeId): void {
         const node = graphStore.graphView?.nodes.find((n) => n.id === nodeId)
@@ -99,11 +147,6 @@ export function useDefaultTool(): Tool {
         if (focusNodeId) {
             canvasFocus.requestCanvasFocus(focusNodeId)
         }
-    }
-
-    /** 声明标签聚焦：命中元素就声明它，否则清空。 */
-    function declareFocus(elementId: string | null): void {
-        setOwnerClasses('hover', elementId === null ? [] : [elementId], 'label-focus')
     }
 
     // ── 浮空窗确认 ──
@@ -160,44 +203,49 @@ export function useDefaultTool(): Tool {
     }
 
     // ── 私有辅助 ──
+
     function isEdgeData(data: NodeData | EdgeData): data is EdgeData {
         return 'source' in data && 'target' in data
     }
 
-    // ── 绑定 ──
-
-    const bindings = createDefaultToolBindings({
-        currentTargetId,
-        openNodeWindow: (nodeId) => {
-            if (nodeId !== null) openNodeWindow(nodeId)
-        },
-        openEdgeWindow: (edgeId) => {
-            if (edgeId !== null) openEdgeWindow(edgeId)
-        },
-        navigate: (nodeId) => (nodeId === null ? undefined : navigate(nodeId)),
-        declareFocus,
-    })
+    // 命中种类不符或缺 id 时走开发者通道上报，不让命令静默失败
+    function targetIdAtPointer(expected: 'node' | 'edge'): string | null {
+        const { hit, targetId } = inputState.pointerState()
+        if (hit !== expected || !targetId) {
+            reportToolHandlerRejection(id, new Error(`命令需要命中 ${expected}，实际 hit=${hit}、id=${targetId}`))
+            return null
+        }
+        return targetId
+    }
 
     // ── 公开 API ──
 
     return {
+        // ── 生命周期 ──
         id,
         get isActive() {
             return isActive.value
         },
         activate,
         deactivate,
-        bindings,
         subTool,
-        onConfirmFloatingWindowEdit,
-        get floatingWindowData() {
-            return floatingWindow.floatingData.value
-        },
+
+        // ── 供绑定表使用 ──
+        openNodeAtPointer,
+        openEdgeAtPointer,
+        navigateAtPointer,
+        declareFocus,
+
+        // ── 视图消费 ──
         get cursorClass() {
             return null
         },
         get notification() {
             return null
         },
+        get floatingWindowData() {
+            return floatingWindow.floatingData.value
+        },
+        onConfirmFloatingWindowEdit,
     }
 }

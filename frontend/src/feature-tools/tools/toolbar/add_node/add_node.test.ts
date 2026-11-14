@@ -1,9 +1,8 @@
 /**
- * 添加节点工具（useAddNodeTool）的绑定与行为测试。
+ * 添加节点工具（createAddNodeTool）的命令与行为测试。
  *
  * @remarks
- * 工具不再暴露事件转发口，光标跟手改走移动绑定 + toModelPosition；
- * 测试按激活子工具组查表并执行绑定。
+ * 绑定表已归入族级 config，工具只暴露命令；测试直接调命令并断言其行为。
  */
 
 import { useGraphStore, resetGraphStoreForTests } from '@/graph/graph_store'
@@ -11,14 +10,11 @@ import { useLifecycle } from '@/graph/use-case/useLifecycle'
 import { commitGraphs } from '@/persistence'
 import * as medium from '@/persistence/medium/indexed_db'
 import { createGoldenTestGraphV2 } from '@/dev/test_case_factory'
-import { useAddNodeTool } from './add_node'
-import { matches } from '@/input/binding_match'
+import { createAddNodeTool, useAddNodeTool } from './add_node'
 import { useInputState } from '@/input/input_state'
 
 import type { NodeId } from '@my-project/graph-engine'
 import type { Hit, InputEvent, Point } from '@/input/types'
-import type { Tool } from '@/feature-tools/types'
-import { TOP_TOOL } from '../../../types'
 
 const { mockPreviewAddNode, mockSyncFromGraphData, mockSetOwnerClasses, mockClearAllPreviews, mockToModelPosition } =
     vi.hoisted(() => ({
@@ -43,18 +39,18 @@ vi.mock('@/feature-tools/preview/preview_engine', () => ({
     previewAddNode: mockPreviewAddNode,
 }))
 
-/** 按激活子工具组查表并执行第一条命中的绑定；同时把命中与位置写进输入状态。 */
+/** 按事件形态调对应命令；同时把命中与位置写进输入状态。 */
 function fire(
-    handler: Tool,
+    handler: ReturnType<typeof createAddNodeTool>,
     event: InputEvent,
     probe: { hit: Hit; targetId?: string; position?: Point },
 ): void | Promise<void> {
     useInputState().setPointerState(probe.position ?? { x: 0, y: 0 }, { hit: probe.hit, targetId: probe.targetId })
-    const group = handler.bindings.get(handler.subTool() ?? TOP_TOOL) ?? []
-    return group.find((binding) => matches(binding.when, event))?.run(event)
+    if (event.form === 'click') return handler.freezeDraftAtPointer()
+    return handler.previewDraftAtPointer()
 }
 
-function clickBlank(handler: Tool, position: Point): void | Promise<void> {
+function clickBlank(handler: ReturnType<typeof createAddNodeTool>, position: Point): void | Promise<void> {
     return fire(
         handler,
         { device: 'pointer', key: 'left', form: 'click', hit: 'none', modifiers: '' },
@@ -62,7 +58,7 @@ function clickBlank(handler: Tool, position: Point): void | Promise<void> {
     )
 }
 
-function move(handler: Tool, position: Point): void | Promise<void> {
+function move(handler: ReturnType<typeof createAddNodeTool>, position: Point): void | Promise<void> {
     return fire(handler, { device: 'pointer', form: 'move', modifiers: '' }, { hit: 'none', position })
 }
 
@@ -90,30 +86,11 @@ beforeEach(async () => {
     }))
 })
 
-describe('useAddNodeTool 绑定', () => {
-    test('bindings 只有 null 一组，声明空白单击与移动两条绑定', () => {
-        const handler = useAddNodeTool('real')
-
-        expect([...handler.bindings.keys()]).toEqual([TOP_TOOL])
-        expect(handler.subTool()).toBeNull()
-        const group = handler.bindings.get(TOP_TOOL)!
-        expect(group).toHaveLength(2)
-        expect(group[0]!.when).toMatchObject({
-            device: 'pointer',
-            key: 'left',
-            form: 'click',
-            hit: 'none',
-            modifiers: '',
-        })
-        expect(group[1]!.when).toMatchObject({ device: 'pointer', form: 'move', modifiers: '*' })
-    })
-})
-
-describe('useAddNodeTool 行为', () => {
-    let handler: ReturnType<typeof useAddNodeTool>
+describe('createAddNodeTool 行为', () => {
+    let handler: ReturnType<typeof createAddNodeTool>
 
     beforeEach(() => {
-        handler = useAddNodeTool('real')
+        handler = createAddNodeTool('real')
         handler.activate()
     })
 
@@ -169,11 +146,11 @@ describe('useAddNodeTool 行为', () => {
     })
 })
 
-describe('useAddNodeTool 实时预览', () => {
-    let handler: ReturnType<typeof useAddNodeTool>
+describe('createAddNodeTool 实时预览', () => {
+    let handler: ReturnType<typeof createAddNodeTool>
 
     beforeEach(() => {
-        handler = useAddNodeTool('real')
+        handler = createAddNodeTool('real')
         handler.activate()
     })
 
@@ -233,5 +210,34 @@ describe('useAddNodeTool 实时预览', () => {
 
         expect(mockPreviewAddNode).toHaveBeenCalledTimes(previewCallsBefore)
         expect(mockSyncFromGraphData).toHaveBeenCalledTimes(syncCallsBefore)
+    })
+})
+
+describe('createAddNodeTool 复位一致性', () => {
+    test('deactivate 后再次 activate 与新建实例一致：草稿清空', async () => {
+        const handler = createAddNodeTool('real')
+        handler.activate()
+        await clickBlank(handler, { x: 100, y: 200 })
+        expect(handler.draftNode).not.toBeNull()
+
+        handler.deactivate()
+        handler.activate()
+        const fresh = createAddNodeTool('real')
+        fresh.activate()
+
+        expect(handler.draftNode).toBeNull()
+        expect(fresh.draftNode).toBeNull()
+        expect(handler.isActive).toBe(fresh.isActive)
+        expect(handler.notification).toBeNull()
+    })
+})
+
+describe('useAddNodeTool 单例缓存', () => {
+    test('同参数两次调用返回同一对象', () => {
+        expect(useAddNodeTool('real')).toBe(useAddNodeTool('real'))
+    })
+
+    test('不同参数返回不同对象', () => {
+        expect(useAddNodeTool('real')).not.toBe(useAddNodeTool('virtual'))
     })
 })

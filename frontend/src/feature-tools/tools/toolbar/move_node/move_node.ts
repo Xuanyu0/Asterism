@@ -13,6 +13,7 @@ import { ref, computed } from 'vue'
 
 import { useGraphStore } from '@/graph/graph_store'
 import { useGraphOperation } from '@/graph/use-case/useGraphOperation'
+import { reportToolHandlerRejection } from '@/graph/utils/data_integrity_reporter'
 import { computeNodeRadiusOverrides } from '@/graph/utils/node_radius'
 import { hasErrors } from '@/graph/utils/issue_guard'
 import { moveNode } from '@my-project/graph-engine'
@@ -22,12 +23,31 @@ import { useInputState } from '@/input/input_state'
 
 import type { NodeId, NodePosition } from '@my-project/graph-engine'
 
-import type { ToolId, Tool, ToolNotification } from '../../../types'
+import type { ToolId, ToolHandler, ToolNotification } from '../../../types'
 
-import { createMoveNodeBindings } from './bindings'
+/** 移动节点工具的对外 API：在 ToolHandler 契约上追加供绑定表使用的命令。 */
+export interface MoveNodeToolAPI extends ToolHandler {
+    // ── 供绑定表使用 ──
+    /** 拾取指针下的节点，进入 picked 子工具；未命中节点则上报并保持原状。 */
+    pickAtPointer(): void
+    /** 已拾取时让节点跟随指针并刷新预览；未拾取时为空操作。 */
+    followPicked(): void
+    /** 尝试把已拾取节点落在当前位置：碰撞则提示并保持拾取，通过则写入图数据。 */
+    placeAttempt(): Promise<void>
+}
 
-/** 创建移动节点工具处理器。 */
-export function useMoveNodeTool(): Tool {
+let singleton: MoveNodeToolAPI | null = null
+
+/** 获取移动节点工具的全局懒单例，首次调用时经 createMoveNodeTool 创建。 */
+export function useMoveNodeTool(): MoveNodeToolAPI {
+    if (!singleton) {
+        singleton = createMoveNodeTool()
+    }
+    return singleton
+}
+
+/** 创建移动节点工具实例；工厂供测试与多实例使用。 */
+export function createMoveNodeTool(): MoveNodeToolAPI {
     const graphStore = useGraphStore()
     const operations = useGraphOperation()
     const { syncFromGraphData, getNodePosition, setOwnerClasses, toModelPosition } = useRenderer()
@@ -37,9 +57,6 @@ export function useMoveNodeTool(): Tool {
     // ── 命令式变量 ──
     /** 已拾取节点的 ID。 */
     let pickedNodeId: NodeId | null = null
-
-    /** 最后已知的模型坐标（用于点击拾取时立即吸附）。 */
-    let lastModelPos: NodePosition | null = null
 
     // ── 响应式状态 ──
     const isActive = ref(false)
@@ -69,7 +86,6 @@ export function useMoveNodeTool(): Tool {
         isPicked.value = false
         pickedNodeId = null
         collisionMessage.value = null
-        lastModelPos = null
     }
 
     function deactivate(): void {
@@ -82,64 +98,22 @@ export function useMoveNodeTool(): Tool {
         isPicked.value = false
         pickedNodeId = null
         collisionMessage.value = null
-        lastModelPos = null
     }
 
-    // ── 交互语义 ──
+    // ── 供绑定表使用 ──
 
-    /** 当前指针命中的节点 id；拾取绑定据此定位目标。 */
-    function currentTargetId(): string | null {
-        return inputState.pointerState().targetId ?? null
+    function pickAtPointer(): void {
+        const nodeId = targetIdAtPointer('node')
+        if (nodeId === null) return
+
+        // 点击当刻读指针位置：拾取即吸附到光标，不依赖之前的移动事件
+        pickNode(nodeId, toModelPosition(inputState.pointerState().position))
     }
 
-    /** 记录当前指针的模型坐标并返回；两组移动绑定共用。 */
-    function recordPointer(): NodePosition {
-        const modelPos = toModelPosition(inputState.pointerState().position)
-        lastModelPos = modelPos
-        return modelPos
-    }
-
-    function pickNode(nodeId: NodeId): void {
-        const pos = getNodePosition(nodeId)
-        if (!pos) return
-
-        pickedNodeId = nodeId
-        isPicked.value = true
-
-        // 立即将节点吸附至当前光标位置并渲染预览
-        if (lastModelPos) {
-            applyPreviewMove(lastModelPos)
-        } else {
-            declareMoveVisuals(pickedNodeId, false)
-        }
-    }
-
-    function applyPreviewMove(pos: NodePosition): void {
-        if (!graphStore.graphView || pickedNodeId === null) return
-
-        const { previewGraph, collides } = previewMoveNode(graphStore.graphView, pickedNodeId, pos)
-
-        syncFromGraphData(previewGraph)
-        declareMoveVisuals(pickedNodeId, collides)
-    }
-
-    // ── 取消拾取 ──
-
-    /** 取消当前拾取，弹回节点到真实图位置。 */
-    function cancelPick(): void {
+    function followPicked(): void {
         if (pickedNodeId === null) return
-
-        declareMoveVisuals(null, false)
-        if (graphStore.graphView) {
-            syncFromGraphData(graphStore.graphView)
-        }
-
-        pickedNodeId = null
-        isPicked.value = false
-        collisionMessage.value = null
+        applyPreviewMove(toModelPosition(inputState.pointerState().position))
     }
-
-    // ── 放置尝试 ──
 
     /** 在当前光标位置尝试放置节点。 */
     async function placeAttempt(): Promise<void> {
@@ -183,6 +157,44 @@ export function useMoveNodeTool(): Tool {
         }
     }
 
+    // ── 私有交互语义 ──
+
+    function pickNode(nodeId: NodeId, pointerModelPos: NodePosition): void {
+        const pos = getNodePosition(nodeId)
+        if (!pos) return
+
+        pickedNodeId = nodeId
+        isPicked.value = true
+
+        // 立即将节点吸附至当前光标位置并渲染预览
+        applyPreviewMove(pointerModelPos)
+    }
+
+    function applyPreviewMove(pos: NodePosition): void {
+        if (!graphStore.graphView || pickedNodeId === null) return
+
+        const { previewGraph, collides } = previewMoveNode(graphStore.graphView, pickedNodeId, pos)
+
+        syncFromGraphData(previewGraph)
+        declareMoveVisuals(pickedNodeId, collides)
+    }
+
+    // ── 取消拾取 ──
+
+    /** 取消当前拾取，弹回节点到真实图位置。 */
+    function cancelPick(): void {
+        if (pickedNodeId === null) return
+
+        declareMoveVisuals(null, false)
+        if (graphStore.graphView) {
+            syncFromGraphData(graphStore.graphView)
+        }
+
+        pickedNodeId = null
+        isPicked.value = false
+        collisionMessage.value = null
+    }
+
     // ── 私有辅助：视觉声明 ──
 
     /**
@@ -206,34 +218,36 @@ export function useMoveNodeTool(): Tool {
         return isPicked.value ? 'picked' : null
     }
 
-    // ── 绑定 ──
+    // ── 私有辅助 ──
 
-    const bindings = createMoveNodeBindings({
-        currentTargetId,
-        pickNode: (nodeId) => {
-            if (nodeId !== null) pickNode(nodeId)
-        },
-        recordPointer: () => {
-            recordPointer()
-        },
-        followPicked: () => {
-            const modelPos = recordPointer()
-            if (pickedNodeId !== null) applyPreviewMove(modelPos)
-        },
-        placeAttempt,
-    })
+    // 命中种类不符或缺 id 时走开发者通道上报，不让命令静默失败
+    function targetIdAtPointer(expected: 'node' | 'edge'): string | null {
+        const { hit, targetId } = inputState.pointerState()
+        if (hit !== expected || !targetId) {
+            reportToolHandlerRejection(id, new Error(`命令需要命中 ${expected}，实际 hit=${hit}、id=${targetId}`))
+            return null
+        }
+        return targetId
+    }
 
     // ── 公开 API ──
 
     return {
+        // ── 生命周期 ──
         id,
         get isActive() {
             return isActive.value
         },
         activate,
         deactivate,
-        bindings,
         subTool,
+
+        // ── 供绑定表使用 ──
+        pickAtPointer,
+        followPicked,
+        placeAttempt,
+
+        // ── 视图消费 ──
         get cursorClass() {
             return cursorClass.value
         },

@@ -5,3 +5,6 @@
 # 绑定表：刻意保持“一条绑定一行”，整张表可竖着扫；Prettier 会折行破坏这个形状。
 **/bindings.ts
 frontend/src/feature-tools/global_bindings_of_canvas.ts
+frontend/src/feature-tools/tools/config.ts
+frontend/src/feature-tools/tools/toolbar/config.ts
+frontend/src/feature-tools/tools/cognition/config.ts

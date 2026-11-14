@@ -1,10 +1,10 @@
 /**
- * 移动节点工具（useMoveNodeTool）的绑定与行为测试。
+ * 移动节点工具（createMoveNodeTool）的命令与行为测试。
  *
  * @remarks
- * 1. 光标跟手改走两组移动绑定 + toModelPosition；测试按激活子工具组查表并执行绑定。
+ * 1. 绑定表已归入族级 config，工具只暴露命令；测试按当前子工具直接调命令。
  * 2. syncFromGraphData mock 将图节点位置写回 nodePositionsMap，getNodePosition mock 从该表读取。
- * 3. `subTool()` 由拾取状态派生，故每次交互前都重新查当前组。
+ * 3. `subTool()` 由拾取状态派生，故每次交互前都重新判定当前子工具。
  */
 
 import { useGraphStore, resetGraphStoreForTests } from '@/graph/graph_store'
@@ -12,14 +12,11 @@ import { useLifecycle } from '@/graph/use-case/useLifecycle'
 import { commitGraphs } from '@/persistence'
 import * as medium from '@/persistence/medium/indexed_db'
 import { createGoldenTestGraphV2 } from '@/dev/test_case_factory'
-import { useMoveNodeTool } from './move_node'
+import { createMoveNodeTool } from './move_node'
 import { useRenderer } from '@/cytoscape/useRenderer'
-import { matches } from '@/input/binding_match'
 import { useInputState } from '@/input/input_state'
 
 import type { Hit, InputEvent, Point } from '@/input/types'
-import type { Tool } from '@/feature-tools/types'
-import { TOP_TOOL } from '../../../types'
 
 const { nodePositionsMap, mockToModelPosition } = vi.hoisted(() => {
     const nodePositionsMap = new Map<string, { x: number; y: number }>()
@@ -64,18 +61,24 @@ vi.mock('@/cytoscape/useRenderer', () => {
     }
 })
 
-/** 按激活子工具组查表并执行第一条命中的绑定；同时把命中与位置写进输入状态。 */
+/** 按当前子工具与事件形态调对应命令；同时把命中与位置写进输入状态。 */
 function fire(
-    handler: Tool,
+    handler: ReturnType<typeof createMoveNodeTool>,
     event: InputEvent,
     probe: { hit: Hit; targetId?: string; position?: Point },
 ): void | Promise<void> {
-    useInputState().setPointerState(probe.position ?? { x: 0, y: 0 }, { hit: probe.hit, targetId: probe.targetId })
-    const group = handler.bindings.get(handler.subTool() ?? TOP_TOOL) ?? []
-    return group.find((binding) => matches(binding.when, event))?.run(event)
+    // 未给位置时沿用当前指针位置：点击表示“就在此刻的位置按下”，不应把位置清零
+    const position = probe.position ?? useInputState().pointerState().position
+    useInputState().setPointerState(position, { hit: probe.hit, targetId: probe.targetId })
+    const picked = handler.subTool() === 'picked'
+    if (event.form === 'move') {
+        if (picked) return handler.followPicked()
+        return
+    }
+    return picked ? handler.placeAttempt() : handler.pickAtPointer()
 }
 
-function clickNode(handler: Tool, nodeId: string): void | Promise<void> {
+function clickNode(handler: ReturnType<typeof createMoveNodeTool>, nodeId: string): void | Promise<void> {
     return fire(
         handler,
         { device: 'pointer', key: 'left', form: 'click', hit: 'node', modifiers: '' },
@@ -84,7 +87,7 @@ function clickNode(handler: Tool, nodeId: string): void | Promise<void> {
 }
 
 /** 已拾取态的放置点击：命中任意都触发。 */
-function clickAny(handler: Tool, position: Point): void | Promise<void> {
+function clickAny(handler: ReturnType<typeof createMoveNodeTool>, position: Point): void | Promise<void> {
     return fire(
         handler,
         { device: 'pointer', key: 'left', form: 'click', hit: 'none', modifiers: '' },
@@ -92,7 +95,7 @@ function clickAny(handler: Tool, position: Point): void | Promise<void> {
     )
 }
 
-function move(handler: Tool, position: Point): void | Promise<void> {
+function move(handler: ReturnType<typeof createMoveNodeTool>, position: Point): void | Promise<void> {
     return fire(handler, { device: 'pointer', form: 'move', modifiers: '' }, { hit: 'none', position })
 }
 
@@ -123,24 +126,9 @@ beforeEach(async () => {
     resetNodePositionsToGolden()
 })
 
-describe('bindings', () => {
-    test('两组绑定：null 与 picked，各自含一条单击与一条移动绑定', () => {
-        const handler = useMoveNodeTool()
-
-        expect([...handler.bindings.keys()]).toEqual([TOP_TOOL, 'picked'])
-        expect(handler.subTool()).toBeNull()
-        expect(handler.bindings.get(TOP_TOOL)!.map((b) => b.when)).toEqual([
-            { device: 'pointer', key: 'left', form: 'click', hit: 'node', modifiers: '' },
-            { device: 'pointer', form: 'move', modifiers: '*' },
-        ])
-        expect(handler.bindings.get('picked')!.map((b) => b.when)).toEqual([
-            { device: 'pointer', key: 'left', form: 'click', hit: '*', modifiers: '' },
-            { device: 'pointer', form: 'move', modifiers: '*' },
-        ])
-    })
-
+describe('createMoveNodeTool 子工具', () => {
     test('subTool() 由拾取状态派生：拾取后变为 picked', async () => {
-        const handler = useMoveNodeTool()
+        const handler = createMoveNodeTool()
         handler.activate()
 
         await clickNode(handler, 'node-g1')
@@ -149,10 +137,10 @@ describe('bindings', () => {
 })
 
 describe('activate / deactivate 生命周期', () => {
-    let handler: ReturnType<typeof useMoveNodeTool>
+    let handler: ReturnType<typeof createMoveNodeTool>
 
     beforeEach(() => {
-        handler = useMoveNodeTool()
+        handler = createMoveNodeTool()
         handler.activate()
     })
 
@@ -179,13 +167,27 @@ describe('activate / deactivate 生命周期', () => {
         expect(handler.isActive).toBe(true)
         expect(handler.cursorClass).toBe('cursor-crosshair')
     })
+
+    test('deactivate 后再次 activate 与新建实例一致：拾取态清空', async () => {
+        await clickNode(handler, 'node-g1')
+        expect(handler.subTool()).toBe('picked')
+
+        handler.deactivate()
+        handler.activate()
+        const fresh = createMoveNodeTool()
+        fresh.activate()
+
+        expect(handler.subTool()).toBe(fresh.subTool())
+        expect(handler.cursorClass).toBe(fresh.cursorClass)
+        expect(handler.notification).toBeNull()
+    })
 })
 
 describe('idle → picked 状态转换', () => {
-    let handler: ReturnType<typeof useMoveNodeTool>
+    let handler: ReturnType<typeof createMoveNodeTool>
 
     beforeEach(() => {
-        handler = useMoveNodeTool()
+        handler = createMoveNodeTool()
         handler.activate()
     })
 
@@ -218,7 +220,8 @@ describe('idle → picked 状态转换', () => {
         move(handler, { x: 600, y: 350 })
 
         const syncMock = vi.mocked(renderer.syncFromGraphData)
-        expect(syncMock).toHaveBeenCalledTimes(2)
+        // 拾取当刻吸附一次，随后两次移动各刷新一次
+        expect(syncMock).toHaveBeenCalledTimes(3)
         const lastGraph = syncMock.mock.calls.at(-1)![0]
         const moved = lastGraph.nodes.find((node: { id: string }) => node.id === 'node-g1')!
         expect(moved.position).toEqual({ x: 600, y: 350 })
@@ -231,7 +234,8 @@ describe('idle → picked 状态转换', () => {
 
         move(handler, { x: 350, y: 200 })
 
-        expect(renderer.syncFromGraphData).toHaveBeenCalledTimes(1)
+        // 拾取当刻吸附一次，移动后再刷新一次
+        expect(renderer.syncFromGraphData).toHaveBeenCalledTimes(2)
         expect(renderer.setOwnerClasses).toHaveBeenCalledWith('move', ['node-g1'], 'preview-collision')
     })
 
@@ -269,10 +273,10 @@ describe('idle → picked 状态转换', () => {
 })
 
 describe('picked → idle 无碰撞放置', () => {
-    let handler: ReturnType<typeof useMoveNodeTool>
+    let handler: ReturnType<typeof createMoveNodeTool>
 
     beforeEach(async () => {
-        handler = useMoveNodeTool()
+        handler = createMoveNodeTool()
         handler.activate()
 
         move(handler, { x: 2000, y: 2000 })
@@ -308,10 +312,10 @@ describe('picked → idle 无碰撞放置', () => {
 })
 
 describe('cancelPick（弹回）', () => {
-    let handler: ReturnType<typeof useMoveNodeTool>
+    let handler: ReturnType<typeof createMoveNodeTool>
 
     beforeEach(async () => {
-        handler = useMoveNodeTool()
+        handler = createMoveNodeTool()
         handler.activate()
 
         move(handler, { x: 350, y: 200 })
@@ -359,13 +363,13 @@ describe('cancelPick（弹回）', () => {
 
 describe('cursorClass / notification 计算属性', () => {
     test('未激活时 cursorClass 与 notification 都为 null', () => {
-        const handler = useMoveNodeTool()
+        const handler = createMoveNodeTool()
         expect(handler.cursorClass).toBeNull()
         expect(handler.notification).toBeNull()
     })
 
     test('激活且未拾取时 cursorClass 为 cursor-crosshair、notification 为 null', () => {
-        const handler = useMoveNodeTool()
+        const handler = createMoveNodeTool()
         handler.activate()
         expect(handler.cursorClass).toBe('cursor-crosshair')
         expect(handler.notification).toBeNull()

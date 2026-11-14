@@ -24,9 +24,10 @@ import { useRenderer } from '@/cytoscape/useRenderer.ts'
 import { useCanvasFocus } from '@/composables/useCanvasFocus'
 
 import { useToolMediator } from '@/feature-tools/mediator'
-import { useDeconstructTool } from '@/feature-tools/tools/cognition/deconstruct/deconstruct'
-import { toolbarConfig } from '@/feature-tools/tools/toolbar/config'
+import { toolConfigs } from '@/feature-tools/tools/config'
+import { createGlobalBindingsOfCanvas } from '@/feature-tools/global_bindings_of_canvas'
 
+import { useCanvasViewport } from './global-capabilities/useCanvasViewport'
 import { useInputWiring } from './input_wiring'
 
 import GraphNodeWindow from '@/components/GraphFloatingWindow.vue'
@@ -41,9 +42,13 @@ const renderer = useRenderer(cyContainer)
 const canvasFocus = useCanvasFocus()
 const mediator = useToolMediator()
 
-/** 输入通路：容器由视图提供，相机能力与全局表由组合对象自己创建 */
+/** 相机能力：应用级单例，与全局绑定表共用同一份会话状态 */
+const viewport = useCanvasViewport()
+
+/** 输入通路：容器由视图提供，相机跟手经移动出口注入 */
 const inputWiring = useInputWiring({
     container: () => cyContainer.value,
+    onPointerMove: (position) => viewport.followPan(position),
 })
 
 /**
@@ -118,22 +123,21 @@ onMounted(async () => {
 
     // default 工具已由 mediator 初始激活（createMediator 创建即 default 工具），无需手动激活
 
-    // 注册认知工具 handler（deconstruct 作为原型进行测试）
-    mediator.register('deconstruct', useDeconstructTool())
+    // 一次性注册全部工具（常驻工具栏 + 认知）；默认工具由中介者构造期注册
+    mediator.registerAll(toolConfigs)
 
-    // 工具栏工具在此注册：视图持有工具栏配置，组件自己不再注册（依赖方向暂时倒置，先接受）
-    // TODO：与 deconstruct 的注册统一到同一个注册入口，去掉视图对具体工具的依赖
-    for (const config of toolbarConfig) {
-        mediator.register(config.id, config.useTool())
+    // 全局表只注入一次：重挂载（HMR / 路由重建）沿用已注入的那张
+    if (!mediator.hasGlobalBindings()) {
+        mediator.setGlobalBindings(createGlobalBindingsOfCanvas({ viewport }))
     }
-
-    renderer.mount()
-
-    // 挂载输入通路：捕获者 + 绑定反馈 + 全局表注入（重挂载沿用已注入的那张）
-    inputWiring.mount()
 
     // 全部工具与全局表都已就位：一次性做全量冲突校验，重叠即抛错，不静默
     mediator.assertBindingConflicts()
+
+    renderer.mount()
+
+    // 挂载输入通路：捕获者 + 绑定反馈
+    inputWiring.mount()
 
     if (graphStore.graphView) {
         renderer.syncFromGraphData(graphStore.graphView)

@@ -10,6 +10,7 @@ import { ref, computed } from 'vue'
 
 import { useGraphStore } from '@/graph/graph_store'
 import { useGraphOperation } from '@/graph/use-case/useGraphOperation'
+import { reportToolHandlerRejection } from '@/graph/utils/data_integrity_reporter'
 import { gateEdgeAddition } from '@/graph/use-case/semantic_gate'
 import { useRenderer } from '@/cytoscape/useRenderer'
 import { previewAddEdge } from '@/feature-tools/preview/preview_engine'
@@ -18,16 +19,50 @@ import { useInputState } from '@/input/input_state'
 
 import type { EdgeData, GraphData, NodeId } from '@my-project/graph-engine'
 
-import type { ToolId, Tool, ToolNotification } from '../../../types'
+import type { ToolId, ToolHandler, ToolNotification } from '../../../types'
 
-import { createAddEdgeBindings } from './bindings'
+/** 添加边工具的对外 API：在 ToolHandler 契约上追加供绑定表使用的命令。 */
+export interface AddEdgeToolAPI extends ToolHandler {
+    // ── 供绑定表使用 ──
+    /** 把指针下的节点选为端点；已有端点时尝试连边，失败则保留端点以便重试。 */
+    selectEndpointAtPointer(): void | Promise<void>
+    /** 悬停到候选目标时渲染加边预览；传 null、自身或不合法目标则清空预览。 */
+    previewTarget(nodeId: string | null): void
+    /** 清空预览并恢复真实图；已选端点的高亮保留。 */
+    clearHoverPreview(): void
+}
 
-export function useAddEdgeTool(kind: 'real' | 'virtual', direction: 'directed' | 'undirected'): Tool {
+/** 按 `kind:direction` 缓存的懒单例表；首次调用对应参数组合时才创建实例。 */
+const singletons = new Map<string, AddEdgeToolAPI>()
+
+/**
+ * 获取按 `kind` 与 `direction` 缓存的添加边工具懒单例。
+ *
+ * @param kind - 边种类（real / virtual）
+ * @param direction - 方向（directed / undirected）
+ */
+export function useAddEdgeTool(kind: 'real' | 'virtual', direction: 'directed' | 'undirected'): AddEdgeToolAPI {
+    const key = `${kind}:${direction}`
+    let instance = singletons.get(key)
+    if (!instance) {
+        instance = createAddEdgeTool(kind, direction)
+        singletons.set(key, instance)
+    }
+    return instance
+}
+
+/**
+ * 创建添加边工具实例；工厂供测试与多实例使用。
+ *
+ * @param kind - 边种类（real / virtual）
+ * @param direction - 方向（directed / undirected）
+ */
+export function createAddEdgeTool(kind: 'real' | 'virtual', direction: 'directed' | 'undirected'): AddEdgeToolAPI {
     const graphStore = useGraphStore()
     const operations = useGraphOperation()
     const { syncFromGraphData, setOwnerClasses, clearAllPreviews } = useRenderer()
     const inputState = useInputState()
-    const id: ToolId = `add-${kind}-${direction}`
+    const id: ToolId = `add-${kind}-${direction}-edge`
 
     const isActive = ref(false)
     const sourceNodeId = ref<NodeId | null>(null)
@@ -77,11 +112,12 @@ export function useAddEdgeTool(kind: 'real' | 'virtual', direction: 'directed' |
         isActive.value = false
     }
 
-    // ── 交互语义 ──
+    // ── 供绑定表使用 ──
 
-    /** 当前指针命中的节点 id；端点选择绑定据此定位目标。 */
-    function currentTargetId(): string | null {
-        return inputState.pointerState().targetId ?? null
+    function selectEndpointAtPointer(): void | Promise<void> {
+        const nodeId = targetIdAtPointer('node')
+        if (nodeId === null) return
+        return selectEndpoint(nodeId)
     }
 
     /** 清空预览并恢复真实图；source 高亮保留。没有预览态时为空操作。 */
@@ -119,6 +155,8 @@ export function useAddEdgeTool(kind: 'real' | 'virtual', direction: 'directed' |
 
         applyHoverPreview(previewGraph, nodeId, sourceCollides, targetCollides)
     }
+
+    // ── 交互语义 ──
 
     /**
      * 处理节点点击。第一次点击记录 source，第二次点击碰撞 + 语义校验通过后创建边。
@@ -231,26 +269,36 @@ export function useAddEdgeTool(kind: 'real' | 'virtual', direction: 'directed' |
         return null
     }
 
-    // ── 绑定 ──
+    // ── 私有辅助 ──
 
-    const bindings = createAddEdgeBindings({
-        currentTargetId,
-        selectEndpoint: (nodeId) => (nodeId === null ? undefined : selectEndpoint(nodeId)),
-        previewTarget,
-        clearHoverPreview,
-    })
+    // 命中种类不符或缺 id 时走开发者通道上报，不让命令静默失败
+    function targetIdAtPointer(expected: 'node' | 'edge'): string | null {
+        const { hit, targetId } = inputState.pointerState()
+        if (hit !== expected || !targetId) {
+            reportToolHandlerRejection(id, new Error(`命令需要命中 ${expected}，实际 hit=${hit}、id=${targetId}`))
+            return null
+        }
+        return targetId
+    }
 
     // ── 公开 API ──
 
-    const handler: Tool = {
+    return {
+        // ── 生命周期 ──
         id,
         get isActive() {
             return isActive.value
         },
         activate,
         deactivate,
-        bindings,
         subTool,
+
+        // ── 供绑定表使用 ──
+        selectEndpointAtPointer,
+        previewTarget,
+        clearHoverPreview,
+
+        // ── 视图消费 ──
         get cursorClass() {
             return cursorClass.value
         },
@@ -258,5 +306,4 @@ export function useAddEdgeTool(kind: 'real' | 'virtual', direction: 'directed' |
             return notification.value
         },
     }
-    return handler
 }

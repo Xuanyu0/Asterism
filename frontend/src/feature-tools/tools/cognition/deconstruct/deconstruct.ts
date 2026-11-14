@@ -8,29 +8,48 @@
 import { ref, computed } from 'vue'
 
 import { deconstruct } from '@my-project/graph-engine'
+import { useGraphStore } from '@/graph/graph_store'
+import { useGraphOperation } from '@/graph/use-case/useGraphOperation'
+import { reportToolHandlerRejection } from '@/graph/utils/data_integrity_reporter'
+import { useToolMediator } from '@/feature-tools/mediator'
 import { useInputState } from '@/input/input_state'
 
 import type { NodeId } from '@my-project/graph-engine'
 
-import { useGraphStore } from '@/graph/graph_store'
-import { useGraphOperation } from '@/graph/use-case/useGraphOperation'
-import { useToolMediator } from '@/feature-tools/mediator'
+import type { ToolHandler, ToolId } from '@/feature-tools/types'
 
-import type { Tool } from '@/feature-tools/types'
+/** 解构工具的对外 API：在 ToolHandler 契约上追加供绑定表使用的命令。 */
+export interface DeconstructToolAPI extends ToolHandler {
+    // ── 供绑定表使用 ──
+    /** 节点单击：解构该节点，提交完成后自动退出工具。 */
+    deconstructAtPointer(): void | Promise<void>
+}
 
-import { createDeconstructBindings } from './bindings'
+let singleton: DeconstructToolAPI | null = null
 
-export function useDeconstructTool(): Tool {
+/** 获取解构工具的全局懒单例，首次调用时经 createDeconstructTool 创建。 */
+export function useDeconstructTool(): DeconstructToolAPI {
+    if (!singleton) {
+        singleton = createDeconstructTool()
+    }
+    return singleton
+}
+
+/** 创建解构工具实例；工厂供测试与多实例使用。 */
+export function createDeconstructTool(): DeconstructToolAPI {
     const graphStore = useGraphStore()
     const operations = useGraphOperation()
     const mediator = useToolMediator()
     const inputState = useInputState()
+    const id: ToolId = 'deconstruct'
 
     const isActive = ref(false)
 
     const cursorClass = computed<string | null>(() => {
         return isActive.value ? 'cursor-deconstruct' : null
     })
+
+    // ── 生命周期 ──
 
     function activate(): void {
         isActive.value = true
@@ -40,10 +59,15 @@ export function useDeconstructTool(): Tool {
         isActive.value = false
     }
 
-    /** 当前指针命中的节点 id。 */
-    function currentTargetId(): string | null {
-        return inputState.pointerState().targetId ?? null
+    // ── 供绑定表使用 ──
+
+    function deconstructAtPointer(): void | Promise<void> {
+        const nodeId = targetIdAtPointer('node')
+        if (nodeId === null) return
+        return deconstructNode(nodeId)
     }
+
+    // ── 交互语义 ──
 
     /**
      * 执行解构操作（compose → 校验 → 用例层提交 → 自取消）。
@@ -68,7 +92,7 @@ export function useDeconstructTool(): Tool {
 
         // 批次判别联合经用例层提交（父图 update_node + 子图 add_node 填充 + 图级 add_graph）
         await operations.commitBatches(result.batches, {
-            source: 'deconstruct',
+            source: id,
         })
 
         // 单次操作完成后自动退出
@@ -79,24 +103,34 @@ export function useDeconstructTool(): Tool {
         return null
     }
 
-    // ── 绑定 ──
+    // ── 私有辅助 ──
 
-    const bindings = createDeconstructBindings({
-        currentTargetId,
-        deconstructNode: (nodeId) => (nodeId === null ? undefined : deconstructNode(nodeId)),
-    })
+    // 命中种类不符或缺 id 时走开发者通道上报，不让命令静默失败
+    function targetIdAtPointer(expected: 'node' | 'edge'): string | null {
+        const { hit, targetId } = inputState.pointerState()
+        if (hit !== expected || !targetId) {
+            reportToolHandlerRejection(id, new Error(`命令需要命中 ${expected}，实际 hit=${hit}、id=${targetId}`))
+            return null
+        }
+        return targetId
+    }
 
     // ── 公开 API ──
 
     return {
-        id: 'deconstruct',
+        // ── 生命周期 ──
+        id,
         get isActive() {
             return isActive.value
         },
         activate,
         deactivate,
-        bindings,
         subTool,
+
+        // ── 供绑定表使用 ──
+        deconstructAtPointer,
+
+        // ── 视图消费 ──
         get cursorClass() {
             return cursorClass.value
         },

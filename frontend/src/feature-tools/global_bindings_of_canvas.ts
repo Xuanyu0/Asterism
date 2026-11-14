@@ -18,7 +18,7 @@ import { useInputState } from '@/input/input_state'
 import { useToolMediator } from './mediator'
 import { showFlash } from './ui-feedback/flash_feedback'
 
-import type { Viewport } from './capabilities/viewport'
+import type { Viewport } from '@/views/global-capabilities/viewport'
 
 /** 全局绑定表的依赖。 */
 export interface GlobalBindingsOfCanvasDependencies {

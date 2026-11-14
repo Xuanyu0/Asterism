@@ -22,9 +22,7 @@ import { useInputState } from '@/input/input_state'
 
 import type { KnowledgeNodeData, KnowledgeNodeKind, NodeId, NodePosition } from '@my-project/graph-engine'
 
-import type { ToolId, Tool, ToolNotification } from '../../../types'
-
-import { createAddNodeBindings } from './bindings'
+import type { ToolId, ToolHandler, ToolNotification } from '../../../types'
 
 /**
  * 尚未提交到 GraphData 的节点草稿。
@@ -45,7 +43,48 @@ export interface DraftNode {
     summary: string
 }
 
-export function useAddNodeTool(kind: 'real' | 'virtual'): Tool {
+/** 添加节点工具的对外 API：在 ToolHandler 契约上追加供绑定表使用的命令与视图消费成员。 */
+export interface AddNodeToolAPI extends ToolHandler {
+    // ── 供绑定表使用 ──
+    /** 在指针处定格占位节点并生成草稿；位置碰撞则提示用户。 */
+    freezeDraftAtPointer(): void
+    /** 无草稿时刷新指针下的占位节点预览，有草稿时不动。 */
+    previewDraftAtPointer(): void
+
+    // ── 视图消费 ──
+    /** 浮空窗编辑的节点草稿；null = 无草稿、无浮空窗。 */
+    readonly draftNode: DraftNode | null
+    /** 把浮空窗字段的变更写回草稿。 */
+    updateDraftNode(patch: Partial<DraftNode>): void
+    /** 浮空窗确认：经语义 gate 后写入图数据；命中则保留草稿与浮空窗供就地修改。 */
+    onConfirmFloatingWindowEdit(label: string, summary: string): Promise<void>
+    /** 浮空窗取消：丢弃草稿并清掉画布上的占位节点。 */
+    onCancelFloatingWindowEdit(): void
+}
+
+/** 按 kind 缓存的懒单例表；首次调用对应 kind 时才创建实例。 */
+const singletons = new Map<'real' | 'virtual', AddNodeToolAPI>()
+
+/**
+ * 获取按 kind 缓存的添加节点工具懒单例。
+ *
+ * @param kind - 节点种类；不同 kind 返回不同实例
+ */
+export function useAddNodeTool(kind: 'real' | 'virtual'): AddNodeToolAPI {
+    let instance = singletons.get(kind)
+    if (!instance) {
+        instance = createAddNodeTool(kind)
+        singletons.set(kind, instance)
+    }
+    return instance
+}
+
+/**
+ * 创建添加节点工具实例；工厂供测试与多实例使用。
+ *
+ * @param kind - 节点种类（real / virtual）
+ */
+export function createAddNodeTool(kind: 'real' | 'virtual'): AddNodeToolAPI {
     const graphStore = useGraphStore()
     const operations = useGraphOperation()
     const { syncFromGraphData, setOwnerClasses, clearAllPreviews, toModelPosition } = useRenderer()
@@ -76,6 +115,8 @@ export function useAddNodeTool(kind: 'real' | 'virtual'): Tool {
         }
     })
 
+    // ── 生命周期 ──
+
     function activate(): void {
         isActive.value = true
     }
@@ -90,6 +131,17 @@ export function useAddNodeTool(kind: 'real' | 'virtual'): Tool {
         draftNode.value = null
         collisionMessage.value = null
         isActive.value = false
+    }
+
+    // ── 供绑定表使用 ──
+
+    function freezeDraftAtPointer(): void {
+        freezeDraft(currentModelPosition())
+    }
+
+    function previewDraftAtPointer(): void {
+        if (draftNode.value !== null) return
+        applyAddNodePreview(currentModelPosition())
     }
 
     // ── 交互语义 ──
@@ -228,29 +280,23 @@ export function useAddNodeTool(kind: 'real' | 'virtual'): Tool {
         return null
     }
 
-    // ── 绑定 ──
-
-    const bindings = createAddNodeBindings({
-        freezeDraftAtPointer: () => freezeDraft(currentModelPosition()),
-        previewDraftAtPointer: () => {
-            if (draftNode.value !== null) return
-            applyAddNodePreview(currentModelPosition())
-        },
-    })
-
     // ── 公开 API ──
 
     return {
+        // ── 生命周期 ──
         id,
         get isActive() {
             return isActive.value
         },
         activate,
         deactivate,
-        bindings,
         subTool,
-        onConfirmFloatingWindowEdit,
-        onCancelFloatingWindowEdit,
+
+        // ── 供绑定表使用 ──
+        freezeDraftAtPointer,
+        previewDraftAtPointer,
+
+        // ── 视图消费 ──
         get cursorClass() {
             return cursorClass.value
         },
@@ -261,5 +307,7 @@ export function useAddNodeTool(kind: 'real' | 'virtual'): Tool {
             return draftNode.value
         },
         updateDraftNode,
+        onConfirmFloatingWindowEdit,
+        onCancelFloatingWindowEdit,
     }
 }

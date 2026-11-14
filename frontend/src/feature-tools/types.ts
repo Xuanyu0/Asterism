@@ -2,7 +2,7 @@
  * 工具交互架构的共享类型定义。
  *
  * @remarks
- * 包含工具 ID 联合类型、工具通知模型、工具处理器契约与工具栏配置。
+ * 包含工具标识、工具通知模型、工具逻辑实现契约与工具注册项。
  */
 
 import type { Component } from 'vue'
@@ -13,51 +13,13 @@ import type { Binding } from '@/input/types'
 import type { DraftNode } from './tools/toolbar/add_node/add_node'
 
 /**
- * 定义常驻工具栏下平铺的 8 种原子工具。
- */
-export type OperationTool =
-    | 'add-real-node'
-    | 'add-virtual-node'
-    | 'add-real-directed'
-    | 'add-real-undirected'
-    | 'add-virtual-directed'
-    | 'add-virtual-undirected'
-    | 'delete'
-    | 'fold'
-
-/**
- * 定义 Cognition 模式下的认知演化操作。
+ * 工具标识。
  *
  * @remarks
- * 1. CognitionTool 不直接等于图 CRUD。
- * 2. 这些操作未来通常会进入 Graph Transform Runtime 或 AI Runtime。
+ * 取值是开放集合：由各族的配置表键决定，注册表据此查找与激活。
+ * 不在这里枚举具体工具——工具属于哪一族、叫什么，由那一族的 config 声明。
  */
-export type CognitionTool =
-    | 'explore' // 探索
-    | 'unearth' // 发掘
-    | 'deconstruct' // 解构
-    | 'induce' // 归纳
-    | 'internalize' // 内化 / 常识化
-    | 'diverge' // 发散
-
-/**
- * 定义 Arrangement 模式下的布局操作。
- *
- * @remarks
- * 1. 每种操作有独立的选择 → 预览 → 确认流程。
- * 2. move 为单节点拖拽，不需要多选。
- * 3. orbit / path 需要选择中心/轴心 + 多个目标节点。
- * 4. adjustDistance / adjustOrbit 为连续微调操作。
- */
-export type ArrangementTool =
-    | 'move' // 单节点移动
-    | 'orbit' // 环绕布局
-    | 'path' // 路径布局
-    | 'adjustDistance' // 调整距离
-    | 'adjustOrbit' // 调整轨道
-
-/** 全工具联合类型。包含所有可激活的工具 ID。 */
-export type ToolId = OperationTool | CognitionTool | ArrangementTool | 'default'
+export type ToolId = string
 
 /**
  * 顶层工具在 `ToolBindings` 里的键。
@@ -88,13 +50,13 @@ export interface ToolNotification {
 }
 
 /**
- * 工具的对外接口：
- * 工具标识 + 生命周期 + 绑定表 + 子工具声明 + 浮空窗编辑接口 + 多选意图 + 指针样式 + 通知。
+ * 工具的逻辑实现：标识 + 生命周期 + 子工具声明 + 浮空窗编辑 + 多选意图 + 指针样式 + 通知。
  *
  * @remarks
  * 1. `onConfirmSelection` / `onClearSelection` 为多选会话预留，当前无实现者。
+ * 2. 绑定表不挂在逻辑实现上，由注册项 {@link ToolEntry} 持有；两者合起来是一个 {@link Tool}。
  */
-export interface Tool {
+export interface ToolHandler {
     id: ToolId
     readonly isActive: boolean
 
@@ -104,17 +66,10 @@ export interface Tool {
     deactivate(): void
 
     /**
-     * 为用户交互提供的绑定表
-     *
-     * @remarks
-     * 按子工具名索引；顶层工具用 `TOP_TOOL`
-     */
-    bindings: ToolBindings
-    /**
      * 当前子工具名：由顶层工具的内部状态派生
      *
      * @remarks
-     * 返回 null 表示当前没有子工具，取顶层工具 `TOP_TOOL` 的绑定表；否则取同名子工具的绑定表。
+     * 返回 null 表示当前没有子工具，取 “顶层工具” `TOP_TOOL` 的绑定表；否则取同名子工具的绑定表。
      */
     subTool(): string | null
 
@@ -140,15 +95,46 @@ export interface Tool {
     readonly notification: ToolNotification | null
 }
 
+/**
+ * 一个工具：逻辑实现 + 它的完整绑定表。
+ *
+ * @remarks
+ * 注册时由 {@link ToolEntry} 解析一次，之后由中介者持有、不再变化。
+ */
+export interface Tool {
+    /** 工具的逻辑实现。 */
+    handler: ToolHandler
+    /** 完整绑定表；含 “顶层工具” 与各子工具的绑定表。 */
+    bindings: ToolBindings
+}
+
 /** 工具栏按钮的视觉分组。渲染层按组边界自动插入分隔线。 */
 export type ToolGroup = 'node' | 'edgeReal' | 'edgeVirtual' | 'otherTool'
 
-/** 注册表条目。描述按钮显示信息与处理器工厂。 */
-export interface ToolConfig {
-    id: ToolId
+/**
+ * 工具注册项：把一个工具与它的完整绑定表惰性绑定在一起。
+ *
+ * @remarks
+ * 两个取值函数都惰性：注册期才创建逻辑实现与绑定表，config 模块求值期不调用 `handler()`。
+ * `handler()` 只承担注册与激活；绑定表的命令直接调用对应工具的懒单例。
+ */
+export interface ToolEntry {
+    /** 取工具的逻辑实现；注册与激活时调用。 */
+    handler(): ToolHandler
+    /** 取完整绑定表；含 “顶层工具” 与各子工具对应的表。 */
+    bindings(): ToolBindings
+}
+
+/**
+ * 常驻工具栏的注册项：在 {@link ToolEntry} 上追加按钮展示字段。
+ */
+export interface ToolbarEntry extends ToolEntry {
+    /** 是否出现在工具栏；false 时仍注册与启用，只隐藏入口。缺省可见。 */
+    visible?: boolean
+    /** 视觉分组；渲染层按组边界插入分隔线。 */
     group: ToolGroup
+    /** 按钮图标组件。 */
     icon: Component
-    iconClass?: string
+    /** 悬浮提示文本。 */
     label: string
-    useTool(): Tool
 }

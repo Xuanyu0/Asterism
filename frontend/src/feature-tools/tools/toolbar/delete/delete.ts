@@ -12,6 +12,7 @@ import { ref, computed } from 'vue'
 
 import { useGraphStore } from '@/graph/graph_store'
 import { useGraphOperation } from '@/graph/use-case/useGraphOperation'
+import { reportToolHandlerRejection } from '@/graph/utils/data_integrity_reporter'
 import { useRenderer } from '@/cytoscape/useRenderer'
 import { useInputState } from '@/input/input_state'
 
@@ -19,11 +20,29 @@ import { deleteAbstractNode, deriveNodeForm } from '@my-project/graph-engine'
 
 import type { NodeId, EdgeId } from '@my-project/graph-engine'
 
-import type { ToolId, Tool, ToolNotification } from '../../../types'
+import type { ToolId, ToolHandler, ToolNotification } from '../../../types'
 
-import { createDeleteBindings } from './bindings'
+/** 删除工具的对外 API：在 ToolHandler 契约上追加供绑定表使用的命令。 */
+export interface DeleteToolAPI extends ToolHandler {
+    // ── 供绑定表使用 ──
+    /** 节点单击：未标记则标记待删；再次单击同一节点才执行删除。 */
+    selectNodeAtPointer(): void | Promise<void>
+    /** 边单击：未标记则标记待删；再次单击同一边才执行删除。 */
+    selectEdgeAtPointer(): void | Promise<void>
+}
 
-export function useDeleteTool(): Tool {
+let singleton: DeleteToolAPI | null = null
+
+/** 获取删除工具的全局懒单例，首次调用时经 createDeleteTool 创建。 */
+export function useDeleteTool(): DeleteToolAPI {
+    if (!singleton) {
+        singleton = createDeleteTool()
+    }
+    return singleton
+}
+
+/** 创建删除工具实例；工厂供测试与多实例使用。 */
+export function createDeleteTool(): DeleteToolAPI {
     const graphStore = useGraphStore()
     const operations = useGraphOperation()
     const { setOwnerClasses } = useRenderer()
@@ -74,12 +93,21 @@ export function useDeleteTool(): Tool {
         isActive.value = false
     }
 
-    // ── 交互语义 ──
+    // ── 供绑定表使用 ──
 
-    /** 当前指针命中的元素 id；点击绑定据此定位待定目标。 */
-    function currentTargetId(): string | null {
-        return inputState.pointerState().targetId ?? null
+    function selectNodeAtPointer(): void | Promise<void> {
+        const nodeId = targetIdAtPointer('node')
+        if (nodeId === null) return
+        return selectNode(nodeId)
     }
+
+    function selectEdgeAtPointer(): void | Promise<void> {
+        const edgeId = targetIdAtPointer('edge')
+        if (edgeId === null) return
+        return selectEdge(edgeId)
+    }
+
+    // ── 交互语义 ──
 
     async function selectNode(nodeId: NodeId): Promise<void> {
         const current = pendingDeleteNodeId.value
@@ -176,25 +204,35 @@ export function useDeleteTool(): Tool {
         return null
     }
 
-    // ── 绑定 ──
+    // ── 私有辅助 ──
 
-    const bindings = createDeleteBindings({
-        currentTargetId,
-        selectNode: (nodeId) => (nodeId === null ? undefined : selectNode(nodeId)),
-        selectEdge: (edgeId) => (edgeId === null ? undefined : selectEdge(edgeId)),
-    })
+    // 命中种类不符或缺 id 时走开发者通道上报，不让命令静默失败
+    function targetIdAtPointer(expected: 'node' | 'edge'): string | null {
+        const { hit, targetId } = inputState.pointerState()
+        if (hit !== expected || !targetId) {
+            reportToolHandlerRejection(id, new Error(`命令需要命中 ${expected}，实际 hit=${hit}、id=${targetId}`))
+            return null
+        }
+        return targetId
+    }
 
     // ── 公开 API ──
 
     return {
+        // ── 生命周期 ──
         id,
         get isActive() {
             return isActive.value
         },
         activate,
         deactivate,
-        bindings,
         subTool,
+
+        // ── 供绑定表使用 ──
+        selectNodeAtPointer,
+        selectEdgeAtPointer,
+
+        // ── 视图消费 ──
         get cursorClass() {
             return cursorClass.value
         },
