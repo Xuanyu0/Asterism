@@ -2,7 +2,8 @@
  * 添加节点工具（createAddNodeTool）的命令与行为测试。
  *
  * @remarks
- * 绑定表已归入族级 config，工具只暴露命令；测试直接调命令并断言其行为。
+ * 绑定表已归入族级 config，工具只暴露命令；测试直接构造观测传给命令并断言其行为。
+ * 渲染坐标与模型坐标同值（换算按恒等处理），不再铺垫输入状态或 mock 坐标换算。
  */
 
 import { useGraphStore, resetGraphStoreForTests } from '@/graph/graph_store'
@@ -11,19 +12,16 @@ import { commitGraphs } from '@/persistence'
 import * as medium from '@/persistence/medium/indexed_db'
 import { createGoldenTestGraphV2 } from '@/dev/test_case_factory'
 import { createAddNodeTool, useAddNodeTool } from './add_node'
-import { useInputState } from '@/input/input_state'
 
 import type { NodeId } from '@my-project/graph-engine'
-import type { Hit, InputEvent, Point } from '@/input/types'
+import type { Point, EventRuntimeData } from '@/input/types'
 
-const { mockPreviewAddNode, mockSyncFromGraphData, mockSetOwnerClasses, mockClearAllPreviews, mockToModelPosition } =
-    vi.hoisted(() => ({
-        mockPreviewAddNode: vi.fn(),
-        mockSyncFromGraphData: vi.fn(),
-        mockSetOwnerClasses: vi.fn(),
-        mockClearAllPreviews: vi.fn(),
-        mockToModelPosition: vi.fn((position: Point) => position),
-    }))
+const { mockPreviewAddNode, mockSyncFromGraphData, mockSetOwnerClasses, mockClearAllPreviews } = vi.hoisted(() => ({
+    mockPreviewAddNode: vi.fn(),
+    mockSyncFromGraphData: vi.fn(),
+    mockSetOwnerClasses: vi.fn(),
+    mockClearAllPreviews: vi.fn(),
+}))
 
 // Cytoscape 需要 Canvas API，jsdom 不支持。唯一需要 mock 的边界。
 vi.mock('@/cytoscape/useRenderer', () => ({
@@ -31,7 +29,6 @@ vi.mock('@/cytoscape/useRenderer', () => ({
         syncFromGraphData: mockSyncFromGraphData,
         setOwnerClasses: mockSetOwnerClasses,
         clearAllPreviews: mockClearAllPreviews,
-        toModelPosition: mockToModelPosition,
     }),
 }))
 
@@ -39,27 +36,25 @@ vi.mock('@/feature-tools/preview/preview_engine', () => ({
     previewAddNode: mockPreviewAddNode,
 }))
 
-/** 按事件形态调对应命令；同时把命中与位置写进输入状态。 */
-function fire(
-    handler: ReturnType<typeof createAddNodeTool>,
-    event: InputEvent,
-    probe: { hit: Hit; targetId?: string; position?: Point },
-): void | Promise<void> {
-    useInputState().setPointerState(probe.position ?? { x: 0, y: 0 }, { hit: probe.hit, targetId: probe.targetId })
-    if (event.form === 'click') return handler.freezeDraftAtPointer()
-    return handler.previewDraftAtPointer()
+/** 由位置构造观测；未识别命中，渲染坐标与模型坐标同值。 */
+function observe(position: Point): EventRuntimeData {
+    return {
+        pointer: {
+            renderedPosition: position,
+            modelPosition: position,
+            hit: { kind: 'unknown' },
+            delta: 0,
+        },
+        key: { key: '', modifiers: '' },
+    }
 }
 
-function clickBlank(handler: ReturnType<typeof createAddNodeTool>, position: Point): void | Promise<void> {
-    return fire(
-        handler,
-        { device: 'pointer', key: 'left', form: 'click', hit: 'none', modifiers: '' },
-        { hit: 'none', position },
-    )
+function clickBlank(handler: ReturnType<typeof createAddNodeTool>, position: Point): void {
+    handler.freezeDraftAtPointer(observe(position))
 }
 
-function move(handler: ReturnType<typeof createAddNodeTool>, position: Point): void | Promise<void> {
-    return fire(handler, { device: 'pointer', form: 'move', modifiers: '' }, { hit: 'none', position })
+function move(handler: ReturnType<typeof createAddNodeTool>, position: Point): void {
+    handler.previewDraftAtPointer(observe(position))
 }
 
 beforeEach(async () => {
@@ -72,10 +67,7 @@ beforeEach(async () => {
     const store = useGraphStore()
     await store.loadGraphToView(golden.id)
 
-    useInputState().clearModifiers()
-    useInputState().resetHit()
     vi.clearAllMocks()
-    mockToModelPosition.mockImplementation((position: Point) => position)
 
     // 默认预览结果：有效、无碰撞
     mockPreviewAddNode.mockImplementation(() => ({

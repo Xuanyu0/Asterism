@@ -45,10 +45,11 @@ const mediator = useToolMediator()
 /** 相机能力：应用级单例，与全局绑定表共用同一份会话状态 */
 const viewport = useCanvasViewport()
 
-/** 输入通路：容器由视图提供，相机跟手经移动出口注入 */
+/** 输入通路：容器由视图提供，相机跟手经移动出口注入，坐标换算取渲染层原语 */
 const inputWiring = useInputWiring({
     container: () => cyContainer.value,
     onPointerMove: (position) => viewport.followPan(position),
+    toModelPosition: (position) => renderer.toModelPosition(position),
 })
 
 /**

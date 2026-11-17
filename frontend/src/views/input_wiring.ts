@@ -5,6 +5,7 @@
  * 视图拿到 `mount` / `dispose` 两个出口，挂载与释放顺序固定在本模块内部。
  * 本模块不认识相机能力与全局绑定表：移动出口由视图注入回调，
  * 相机跟手在哪实现、全局表由谁构建与注入，都留在装配层。
+ * 命中查询取自渲染层单例，坐标换算由视图注入后透传给捕获者。
  * 渲染层与工具层直接取单例：本模块只服务这一个视图，不再把它们作为参数转发。
  */
 
@@ -25,6 +26,8 @@ interface InputWiringDependencies {
     container(): HTMLElement | null
     /** 无条件执行出口：每次移动在分派之后调用，指针在容器外时同样调用。 */
     onPointerMove(position: Point): void
+    /** 渲染坐标 → 模型坐标；由视图注入渲染层原语，透传给捕获者。 */
+    toModelPosition(position: Point): Point
 }
 
 /** 输入通路的两个出口。 */
@@ -43,7 +46,7 @@ interface InputWiring {
  * 重复 `mount()` 先解绑旧捕获者再挂新的，同一时刻只有一个捕获者。
  * 容器缺失时只走开发者通道报告，不挂载捕获者。
  *
- * @param dependencies - 画布容器与移动出口
+ * @param dependencies - 画布容器、移动出口与坐标换算
  * @returns `mount` 挂载，`dispose` 释放
  */
 export function useInputWiring(dependencies: InputWiringDependencies): InputWiring {
@@ -74,8 +77,9 @@ export function useInputWiring(dependencies: InputWiringDependencies): InputWiri
         capturer?.detach()
         capturer = attachEventCapturer({
             container,
-            resolveHit: (position) => renderer.resolveHit(position),
-            dispatch: (event) => dispatcher.dispatch(event),
+            resolveHit: (modelPosition) => renderer.resolveHit(modelPosition),
+            toModelPosition: dependencies.toModelPosition,
+            dispatch: (dispatched) => dispatcher.dispatch(dispatched),
             onPointerMove: dependencies.onPointerMove,
         })
     }

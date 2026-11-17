@@ -1,14 +1,30 @@
 /**
  * binding_dispatcher 的单元测试：首命中即返回、只查不执行、异步拒绝上报一次、执行后失效一次、
+ * 观测原样交给回调。
  */
 
 import { onKey } from './binding_builders'
 import { createDispatcher } from './binding_dispatcher'
 import { useInputState } from './input_state'
-import type { Dispatcher } from './binding_dispatcher'
-import type { Binding, InputEvent } from './types'
 
-const pressA: InputEvent = { device: 'key', key: 'a', form: 'press', hit: '*', modifiers: '' }
+import type { Dispatcher } from './binding_dispatcher'
+import type { Binding, DispatchedInput, EventPattern, EventRuntimeData } from './types'
+
+const pressA: EventPattern = { device: 'key', key: 'a', form: 'press', hitKind: 'unknown', modifiers: '' }
+
+const observation: EventRuntimeData = {
+    pointer: {
+        renderedPosition: { x: 1, y: 2 },
+        modelPosition: { x: 3, y: 4 },
+        hit: { kind: 'node', id: 'n1' },
+        delta: 0,
+    },
+    key: { key: '', modifiers: '' },
+}
+
+function dispatched(pattern: EventPattern = pressA, data: EventRuntimeData = observation): DispatchedInput {
+    return { pattern, data }
+}
 
 function makeDispatcher(
     bindings: readonly Binding[],
@@ -41,7 +57,7 @@ describe('binding_dispatcher', () => {
             reportRejection,
         )
 
-        expect(dispatcher.dispatch(pressA)).toBe(true)
+        expect(dispatcher.dispatch(dispatched())).toBe(true)
         expect(first).toHaveBeenCalledTimes(1)
         expect(second).not.toHaveBeenCalled()
         expect(reportRejection).not.toHaveBeenCalled()
@@ -50,14 +66,14 @@ describe('binding_dispatcher', () => {
     test('未命中：返回 false，不发失效通知', () => {
         const dispatcher = makeDispatcher([onKey('a', 'press', { run: vi.fn() })])
 
-        expect(dispatcher.dispatch({ ...pressA, key: 'b' })).toBe(false)
+        expect(dispatcher.dispatch(dispatched({ ...pressA, key: 'b' }))).toBe(false)
         expect(invalidations).toBe(0)
     })
 
     test('执行后发一次失效通知', () => {
         const dispatcher = makeDispatcher([onKey('a', 'press', { run: vi.fn() })])
 
-        dispatcher.dispatch(pressA)
+        dispatcher.dispatch(dispatched())
         expect(invalidations).toBe(1)
     })
 
@@ -69,6 +85,16 @@ describe('binding_dispatcher', () => {
         expect(dispatcher.findBinding(pressA)).toBe(binding)
         expect(dispatcher.findBinding({ ...pressA, key: 'b' })).toBeUndefined()
         expect(run).not.toHaveBeenCalled()
+    })
+
+    test('分派器把观测原样交给回调', () => {
+        const run = vi.fn()
+        const dispatcher = makeDispatcher([onKey('a', 'press', { run })])
+
+        dispatcher.dispatch(dispatched())
+
+        expect(run).toHaveBeenCalledTimes(1)
+        expect(run).toHaveBeenCalledWith(observation)
     })
 
     test('同步抛出：走同一上报出口一次，并照常发一次失效通知', () => {
@@ -85,7 +111,7 @@ describe('binding_dispatcher', () => {
             reportRejection,
         )
 
-        expect(dispatcher.dispatch(pressA)).toBe(true)
+        expect(dispatcher.dispatch(dispatched())).toBe(true)
         expect(reportRejection).toHaveBeenCalledTimes(1)
         expect(reportRejection).toHaveBeenCalledWith(failure)
         expect(invalidations).toBe(1)
@@ -105,7 +131,7 @@ describe('binding_dispatcher', () => {
             reportRejection,
         )
 
-        expect(dispatcher.dispatch(pressA)).toBe(true)
+        expect(dispatcher.dispatch(dispatched())).toBe(true)
         await new Promise((resolve) => setTimeout(resolve, 0))
 
         expect(reportRejection).toHaveBeenCalledTimes(1)
@@ -116,7 +142,7 @@ describe('binding_dispatcher', () => {
         const flash = vi.fn()
         const dispatcher = makeDispatcher([onKey('a', 'press', { run: vi.fn(), ui: { flash } })])
 
-        dispatcher.dispatch(pressA)
+        dispatcher.dispatch(dispatched())
         await new Promise((resolve) => setTimeout(resolve, 0))
 
         expect(flash).toHaveBeenCalledTimes(1)
@@ -139,7 +165,7 @@ describe('binding_dispatcher', () => {
             }),
         ])
 
-        dispatcher.dispatch(pressA)
+        dispatcher.dispatch(dispatched())
         await new Promise((resolve) => setTimeout(resolve, 20))
 
         expect(order).toEqual(['run', 'flash'])
@@ -159,7 +185,7 @@ describe('binding_dispatcher', () => {
             vi.fn(),
         )
 
-        dispatcher.dispatch(pressA)
+        dispatcher.dispatch(dispatched())
         await new Promise((resolve) => setTimeout(resolve, 0))
 
         expect(flash).not.toHaveBeenCalled()

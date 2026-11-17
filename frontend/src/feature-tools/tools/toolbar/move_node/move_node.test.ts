@@ -2,9 +2,10 @@
  * 移动节点工具（createMoveNodeTool）的命令与行为测试。
  *
  * @remarks
- * 1. 绑定表已归入族级 config，工具只暴露命令；测试按当前子工具直接调命令。
+ * 1. 绑定表已归入族级 config，工具只暴露命令；测试直接构造观测传给命令。
  * 2. syncFromGraphData mock 将图节点位置写回 nodePositionsMap，getNodePosition mock 从该表读取。
  * 3. `subTool()` 由拾取状态派生，故每次交互前都重新判定当前子工具。
+ * 4. 渲染坐标与模型坐标同值（换算按恒等处理）；未给位置的单击沿用上一次的位置。
  */
 
 import { useGraphStore, resetGraphStoreForTests } from '@/graph/graph_store'
@@ -14,13 +15,11 @@ import * as medium from '@/persistence/medium/indexed_db'
 import { createGoldenTestGraphV2 } from '@/dev/test_case_factory'
 import { createMoveNodeTool } from './move_node'
 import { useRenderer } from '@/cytoscape/useRenderer'
-import { useInputState } from '@/input/input_state'
 
-import type { Hit, InputEvent, Point } from '@/input/types'
+import type { Hit, Point, EventRuntimeData } from '@/input/types'
 
-const { nodePositionsMap, mockToModelPosition } = vi.hoisted(() => {
+const { nodePositionsMap } = vi.hoisted(() => {
     const nodePositionsMap = new Map<string, { x: number; y: number }>()
-    const mockToModelPosition = vi.fn((position: { x: number; y: number }) => position)
 
     nodePositionsMap.set('node-g1', { x: 50, y: 200 })
     nodePositionsMap.set('node-g2', { x: 350, y: 200 })
@@ -29,7 +28,7 @@ const { nodePositionsMap, mockToModelPosition } = vi.hoisted(() => {
     nodePositionsMap.set('node-g5', { x: 50, y: 500 })
     nodePositionsMap.set('node-g6', { x: 350, y: 500 })
 
-    return { nodePositionsMap, mockToModelPosition }
+    return { nodePositionsMap }
 })
 
 // Cytoscape 需要 Canvas API，jsdom 不支持。唯一需要 mock 的边界。
@@ -56,47 +55,54 @@ vi.mock('@/cytoscape/useRenderer', () => {
             getNodePosition: mockGetNodePosition,
             setOwnerClasses: mockSetOwnerClasses,
             clearAllPreviews: mockClearAllPreviews,
-            toModelPosition: mockToModelPosition,
         }),
     }
 })
 
-/** 按当前子工具与事件形态调对应命令；同时把命中与位置写进输入状态。 */
+/** 最近一次观测的位置；未给位置的单击沿用它，模拟"就在此刻的位置按下"。 */
+let currentPosition: Point = { x: 0, y: 0 }
+
+/** 由命中与位置构造观测；渲染坐标与模型坐标同值。 */
+function observe(hit: Hit, position: Point): EventRuntimeData {
+    return {
+        pointer: {
+            renderedPosition: position,
+            modelPosition: position,
+            hit,
+            delta: 0,
+        },
+        key: { key: '', modifiers: '' },
+    }
+}
+
+/** 按当前子工具与形态调对应命令；观测直接构造，不再铺垫输入状态。 */
 function fire(
     handler: ReturnType<typeof createMoveNodeTool>,
-    event: InputEvent,
-    probe: { hit: Hit; targetId?: string; position?: Point },
+    form: 'click' | 'move',
+    probe: { hit: Hit; position?: Point },
 ): void | Promise<void> {
-    // 未给位置时沿用当前指针位置：点击表示“就在此刻的位置按下”，不应把位置清零
-    const position = probe.position ?? useInputState().pointerState().position
-    useInputState().setPointerState(position, { hit: probe.hit, targetId: probe.targetId })
+    const position = probe.position ?? currentPosition
+    currentPosition = position
+    const data = observe(probe.hit, position)
     const picked = handler.subTool() === 'picked'
-    if (event.form === 'move') {
-        if (picked) return handler.followPicked()
+    if (form === 'move') {
+        if (picked) return handler.followPicked(data)
         return
     }
-    return picked ? handler.placeAttempt() : handler.pickAtPointer()
+    return picked ? handler.placeAttempt() : handler.pickAtPointer(data)
 }
 
 function clickNode(handler: ReturnType<typeof createMoveNodeTool>, nodeId: string): void | Promise<void> {
-    return fire(
-        handler,
-        { device: 'pointer', key: 'left', form: 'click', hit: 'node', modifiers: '' },
-        { hit: 'node', targetId: nodeId },
-    )
+    return fire(handler, 'click', { hit: { kind: 'node', id: nodeId } })
 }
 
 /** 已拾取态的放置点击：命中任意都触发。 */
 function clickAny(handler: ReturnType<typeof createMoveNodeTool>, position: Point): void | Promise<void> {
-    return fire(
-        handler,
-        { device: 'pointer', key: 'left', form: 'click', hit: 'none', modifiers: '' },
-        { hit: 'none', position },
-    )
+    return fire(handler, 'click', { hit: { kind: 'unknown' }, position })
 }
 
 function move(handler: ReturnType<typeof createMoveNodeTool>, position: Point): void | Promise<void> {
-    return fire(handler, { device: 'pointer', form: 'move', modifiers: '' }, { hit: 'none', position })
+    return fire(handler, 'move', { hit: { kind: 'unknown' }, position })
 }
 
 function resetNodePositionsToGolden(): void {
@@ -119,10 +125,8 @@ beforeEach(async () => {
     const store = useGraphStore()
     await store.loadGraphToView(golden.id)
 
-    useInputState().clearModifiers()
-    useInputState().resetHit()
+    currentPosition = { x: 0, y: 0 }
     vi.clearAllMocks()
-    mockToModelPosition.mockImplementation((position) => position)
     resetNodePositionsToGolden()
 })
 

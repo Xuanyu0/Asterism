@@ -3,7 +3,7 @@
  */
 
 import type { CapturerDependencies } from '@/input/event_capturer'
-import type { HitProbe, InputEvent, Point } from '@/input/types'
+import type { DispatchedInput, Hit, Point } from '@/input/types'
 
 import { useInputWiring } from './input_wiring'
 
@@ -17,7 +17,7 @@ const mocks = vi.hoisted(() => {
         attachFlashFeedback: vi.fn(),
         detachFlashFeedback: vi.fn(),
         attachEventCapturer: vi.fn(),
-        resolveHit: vi.fn(() => ({ hit: 'none' }) as HitProbe),
+        resolveHit: vi.fn(() => ({ kind: 'unknown' }) as Hit),
         activeBindings: vi.fn(() => []),
         hasGlobalBindings: vi.fn(() => false),
         setGlobalBindings: vi.fn(),
@@ -140,9 +140,21 @@ describe('useInputWiring', () => {
         dependencies.resolveHit(position)
         expect(mocks.resolveHit).toHaveBeenCalledWith(position)
 
-        const event: InputEvent = { device: 'key', key: 'a', form: 'press', hit: '*', modifiers: '' }
-        expect(dependencies.dispatch(event)).toBe(false)
+        const dispatched: DispatchedInput = {
+            pattern: { device: 'key', key: 'a', form: 'press', hitKind: 'unknown', modifiers: '' },
+            data: {
+                pointer: {
+                    renderedPosition: { x: 0, y: 0 },
+                    modelPosition: { x: 0, y: 0 },
+                    hit: { kind: 'unknown' },
+                    delta: 0,
+                },
+                key: { key: '', modifiers: '' },
+            },
+        }
+        expect(dependencies.dispatch(dispatched)).toBe(false)
         expect(mocks.activeBindings).toHaveBeenCalled()
+        expect(dependencies.toModelPosition(position)).toBe(position)
     })
 
     test('移动出口原样转给捕获者', () => {
@@ -172,5 +184,6 @@ function createWiring(
     return useInputWiring({
         container: overrides.container ?? (() => document.createElement('div')),
         onPointerMove: overrides.onPointerMove ?? vi.fn(),
+        toModelPosition: (position) => position,
     })
 }

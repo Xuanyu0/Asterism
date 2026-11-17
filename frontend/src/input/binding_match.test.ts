@@ -3,29 +3,36 @@
  */
 
 import { matches, overlaps } from './binding_match'
-import type { InputEvent } from './types'
 
-const keyA: InputEvent = { device: 'key', key: 'a', form: 'press', hit: '*', modifiers: '' }
+import type { EventPattern } from './types'
+
+const keyA: EventPattern = { device: 'key', key: 'a', form: 'press', hitKind: '*', modifiers: '' }
 
 describe('binding_match', () => {
-    test('匹配：命中与修饰键通配放行，否则相等', () => {
-        const pattern: InputEvent = { device: 'pointer', key: 'left', form: 'press', hit: 'node', modifiers: 'ctrl' }
+    test('匹配：命中种类与修饰键通配放行，否则相等', () => {
+        const pattern: EventPattern = {
+            device: 'pointer',
+            key: 'left',
+            form: 'press',
+            hitKind: 'node',
+            modifiers: 'ctrl',
+        }
 
         expect(
-            matches(pattern, { device: 'pointer', key: 'left', form: 'press', hit: 'node', modifiers: 'ctrl' }),
+            matches(pattern, { device: 'pointer', key: 'left', form: 'press', hitKind: 'node', modifiers: 'ctrl' }),
         ).toBe(true)
         expect(
-            matches(pattern, { device: 'pointer', key: 'left', form: 'press', hit: 'edge', modifiers: 'ctrl' }),
+            matches(pattern, { device: 'pointer', key: 'left', form: 'press', hitKind: 'edge', modifiers: 'ctrl' }),
         ).toBe(false)
-        expect(matches(pattern, { device: 'pointer', key: 'left', form: 'press', hit: 'node', modifiers: 'alt' })).toBe(
-            false,
-        )
-        expect(matches(pattern, { device: 'pointer', key: 'left', form: 'press', hit: 'node', modifiers: '' })).toBe(
-            false,
-        )
+        expect(
+            matches(pattern, { device: 'pointer', key: 'left', form: 'press', hitKind: 'node', modifiers: 'alt' }),
+        ).toBe(false)
+        expect(
+            matches(pattern, { device: 'pointer', key: 'left', form: 'press', hitKind: 'node', modifiers: '' }),
+        ).toBe(false)
 
-        const wildcard: InputEvent = { device: 'pointer', form: 'wheel', hit: '*', modifiers: '*' }
-        expect(matches(wildcard, { device: 'pointer', form: 'wheel', hit: 'edge', modifiers: 'shift' })).toBe(true)
+        const wildcard: EventPattern = { device: 'pointer', form: 'wheel', hitKind: '*', modifiers: '*' }
+        expect(matches(wildcard, { device: 'pointer', form: 'wheel', hitKind: 'edge', modifiers: 'shift' })).toBe(true)
     })
 
     test('匹配：带按键的变体必须按键相等', () => {
@@ -33,27 +40,29 @@ describe('binding_match', () => {
         expect(matches(keyA, { ...keyA, key: 'b' })).toBe(false)
         // 设备 / 形态不同也一律不匹配
         expect(matches(keyA, { ...keyA, form: 'release' })).toBe(false)
-        expect(matches(keyA, { device: 'pointer', key: 'left', form: 'press', hit: '*', modifiers: '' })).toBe(false)
+        expect(matches(keyA, { device: 'pointer', key: 'left', form: 'press', hitKind: '*', modifiers: '' })).toBe(
+            false,
+        )
     })
 
     test('重叠：两个通配互相重叠', () => {
-        const a: InputEvent = { device: 'key', key: 'a', form: 'press', hit: '*', modifiers: '*' }
-        const b: InputEvent = { device: 'key', key: 'a', form: 'press', hit: '*', modifiers: '*' }
+        const a: EventPattern = { device: 'key', key: 'a', form: 'press', hitKind: '*', modifiers: '*' }
+        const b: EventPattern = { device: 'key', key: 'a', form: 'press', hitKind: '*', modifiers: '*' }
 
         expect(overlaps(a, b)).toBe(true)
     })
 
     test('重叠：通配与具体重叠，具体值不同则不重叠', () => {
-        const wildcard: InputEvent = { device: 'pointer', form: 'hover', hit: '*', modifiers: '*' }
-        const concrete: InputEvent = { device: 'pointer', form: 'hover', hit: 'node', modifiers: 'ctrl' }
+        const wildcard: EventPattern = { device: 'pointer', form: 'hover', hitKind: '*', modifiers: '*' }
+        const concrete: EventPattern = { device: 'pointer', form: 'hover', hitKind: 'node', modifiers: 'ctrl' }
 
         expect(overlaps(wildcard, concrete)).toBe(true)
         expect(overlaps(concrete, wildcard)).toBe(true)
 
-        const otherModifiers: InputEvent = { ...concrete, modifiers: 'alt' }
+        const otherModifiers: EventPattern = { ...concrete, modifiers: 'alt' }
         expect(overlaps(concrete, otherModifiers)).toBe(false)
 
-        const otherHit: InputEvent = { ...concrete, hit: 'edge' }
+        const otherHit: EventPattern = { ...concrete, hitKind: 'edge' }
         expect(overlaps(concrete, otherHit)).toBe(false)
     })
 
@@ -64,12 +73,18 @@ describe('binding_match', () => {
 
     test('重叠：两个维度各自通配的交叉组合仍重叠', () => {
         // 互为反例：a 命中具体、修饰键通配；b 命中通配、修饰键具体——两个方向都不 matches，却实际重叠
-        const hitConcrete: InputEvent = { device: 'pointer', key: 'left', form: 'press', hit: 'node', modifiers: '*' }
-        const modifiersConcrete: InputEvent = {
+        const hitConcrete: EventPattern = {
             device: 'pointer',
             key: 'left',
             form: 'press',
-            hit: '*',
+            hitKind: 'node',
+            modifiers: '*',
+        }
+        const modifiersConcrete: EventPattern = {
+            device: 'pointer',
+            key: 'left',
+            form: 'press',
+            hitKind: '*',
             modifiers: 'ctrl',
         }
 
@@ -81,14 +96,14 @@ describe('binding_match', () => {
         expect(
             overlaps(
                 { device: 'pointer', form: 'move', modifiers: '*' },
-                { device: 'pointer', form: 'wheel', hit: '*', modifiers: '*' },
+                { device: 'pointer', form: 'wheel', hitKind: '*', modifiers: '*' },
             ),
         ).toBe(false)
     })
 
     test('移动没有命中维度：不与悬停重叠，也不因命中而失去匹配', () => {
-        const move: InputEvent = { device: 'pointer', form: 'move', modifiers: '*' }
-        const hover: InputEvent = { device: 'pointer', form: 'hover', hit: 'node', modifiers: '*' }
+        const move: EventPattern = { device: 'pointer', form: 'move', modifiers: '*' }
+        const hover: EventPattern = { device: 'pointer', form: 'hover', hitKind: 'node', modifiers: '*' }
 
         expect(overlaps(move, hover)).toBe(false)
         expect(matches(move, { device: 'pointer', form: 'move', modifiers: '' })).toBe(true)
@@ -97,10 +112,10 @@ describe('binding_match', () => {
     })
 
     test('重叠：设备或形态不同不重叠', () => {
-        const press: InputEvent = { device: 'pointer', key: 'left', form: 'press', hit: '*', modifiers: '*' }
-        const release: InputEvent = { ...press, form: 'release' }
+        const press: EventPattern = { device: 'pointer', key: 'left', form: 'press', hitKind: '*', modifiers: '*' }
+        const release: EventPattern = { ...press, form: 'release' }
 
         expect(overlaps(press, release)).toBe(false)
-        expect(overlaps(press, { device: 'key', key: 'left', form: 'press', hit: '*', modifiers: '*' })).toBe(false)
+        expect(overlaps(press, { device: 'key', key: 'left', form: 'press', hitKind: '*', modifiers: '*' })).toBe(false)
     })
 })

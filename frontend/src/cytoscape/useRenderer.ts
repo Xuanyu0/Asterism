@@ -19,7 +19,7 @@ import type { Ref } from 'vue'
 import type { GraphData, NodePosition } from '@my-project/graph-engine'
 import { DEFAULT_LAYOUT_PARAMETERS } from '@my-project/graph-engine'
 
-import type { HitProbe, Point } from '@/input/types'
+import type { Hit, Point } from '@/input/types'
 
 import * as cyCoords from './utils/cy_coords'
 import { mapGraphDataToCyElements } from './utils/mapper-utils/cy_element_mapper'
@@ -121,7 +121,7 @@ interface RendererAPI {
     getNodePosition(nodeId: string): NodePosition | null
 
     /**
-     * 把「该 owner 的这一类视觉当前就该是这些元素」写入元素 class 表，与元素 class 表现状 diff 后增删 class。
+     * 把“该 owner 的这一类视觉当前就该是这些元素”写入元素 class 表，与元素 class 表现状 diff 后增删 class。
      *
      * @remarks
      * 1. 只管理 class，不操作 position。
@@ -167,24 +167,24 @@ interface RendererAPI {
     attachPopper(elementId: string, contentEl: HTMLElement, options?: PopperAnchorOptions): PopperAnchorHandle
 
     /**
-     * 查询容器局部坐标下方的最近元素。
+     * 查询模型坐标处的最近元素。
      *
      * @remarks
-     * 坐标先经 {@link toModelPosition} 逆变换再交给 Cytoscape 的命中算法——它按元素模型位置比较距离。
+     * 入参已是模型坐标，直接交给 Cytoscape 的命中算法——它按元素模型位置比较距离。
      * 渲染器或其命中方法不可用时按空白处理，不抛错。
      *
-     * @param position - 容器局部像素坐标
-     * @returns 命中的节点 / 边与其 ID；无命中时为 `{ hit: 'none' }`
+     * @param modelPosition - 模型坐标
+     * @returns 命中的节点 / 边（种类与 id 成对）；无命中时为 `{ kind: 'unknown' }`
      */
-    resolveHit(position: Point): HitProbe
+    resolveHit(modelPosition: Point): Hit
 
     /**
-     * 把容器局部坐标换算为模型坐标。
+     * 把渲染坐标换算为模型坐标。
      *
      * @remarks
      * 读取当前 pan / zoom 求逆变换；与 {@link getZoom} / {@link panBy} / {@link zoomTo} 同为挂载后可用的相机原语，由工具层在挂载后取用。
      *
-     * @param position - 容器局部像素坐标
+     * @param position - 渲染坐标
      * @returns 同一位置在模型坐标系下的取值
      */
     toModelPosition(position: Point): Point
@@ -197,9 +197,9 @@ interface RendererAPI {
     getZoom(): number
 
     /**
-     * 按容器局部位移平移视口。
+     * 按渲染坐标位移平移视口。
      *
-     * @param delta - 容器局部像素位移；未挂载时静默忽略
+     * @param delta - 渲染坐标位移；未挂载时静默忽略
      */
     panBy(delta: Point): void
 
@@ -207,7 +207,7 @@ interface RendererAPI {
      * 缩放到指定级别。
      *
      * @param level - 目标级别，超出 Cytoscape 构造配置的范围时被截断
-     * @param anchor - 缩放锚点（容器局部坐标）；未挂载时静默忽略
+     * @param anchor - 缩放锚点（渲染坐标）；未挂载时静默忽略
      */
     zoomTo(level: number, anchor: Point): void
 }
@@ -221,7 +221,7 @@ interface RendererAPI {
  *
  *     1. 首次调用必须传入 containerRef，后续调用可不传。
  *     2. mount() 必须在 onMounted 内显式调用，不在创建时自动挂载。
- *     3. class 只有元素 class 表一套机制：调用方声明「当前该带这个 class 的元素集合」，
+ *     3. class 只有元素 class 表一套机制：调用方声明“当前该带这个 class 的元素集合”，
  *        syncFromGraphData 末尾按元素 class 表重放。
  *
  * 参数：
@@ -444,24 +444,23 @@ export function useRenderer(containerRef?: Ref<HTMLElement | null>): RendererAPI
 
     // ── 相机原语 ──
 
-    function resolveHit(position: Point): HitProbe {
+    function resolveHit(modelPosition: Point): Hit {
         const currentCy = cy
         if (!currentCy) {
-            return { hit: 'none' }
+            return { kind: 'unknown' }
         }
 
         const renderer = (currentCy as Core & { renderer?(): CyRendererHitTest | undefined }).renderer?.()
         if (!renderer || typeof renderer.findNearestElement !== 'function') {
-            return { hit: 'none' }
+            return { kind: 'unknown' }
         }
 
-        const model = cyCoords.toModelPosition(position, currentCy.pan(), currentCy.zoom())
-        const element = renderer.findNearestElement(model.x, model.y, true, false)
+        const element = renderer.findNearestElement(modelPosition.x, modelPosition.y, true, false)
         if (!element) {
-            return { hit: 'none' }
+            return { kind: 'unknown' }
         }
 
-        return element.isNode() ? { hit: 'node', targetId: element.id() } : { hit: 'edge', targetId: element.id() }
+        return element.isNode() ? { kind: 'node', id: element.id() } : { kind: 'edge', id: element.id() }
     }
 
     function toModelPosition(position: Point): Point {

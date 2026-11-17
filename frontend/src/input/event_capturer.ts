@@ -3,7 +3,8 @@
  *
  * @remarks
  * 把容器（按下 / 双击 / 滚轮 / 离开）与 window（移动 / 松开 / 中止 / 键盘）的原生事件
- * 收成同一族五维事件，经 `dispatch` 交给分派器。
+ * 收成同一族五维事件骨架，补全条件后与运行期观测组装成分派载体，经 `dispatch` 交给分派器。
+ * 模型坐标只在采样时按当刻相机换算一次，随采样结果供本帧的全部分派复用；换算函数由装配层注入。
  * 移动另有 `onPointerMove` 这条不查表的无条件出口：相机跟手之类的连续消费方接在这里。
  * 移动挂在 window 上、离开仍挂容器：拖出画布要能继续采位，容器的边界只用来判命中。
  * 命中变化单独合成一条悬停事件：移动只表达位移，两者因此不共用一条查表。
@@ -14,9 +15,10 @@
  * 要支持多指，掩码得改成按 `pointerId` 分组，持有者也随之变成集合。
  */
 
-import type { EventSkeleton, Hit, HitProbe, InputEvent, PointerKey, PointerSnapshot, Point } from './types'
+import type { DispatchedInput, EventSkeleton, Hit, PointerKey, Point, EventRuntimeData } from './types'
 
 import { useInputState } from './input_state'
+import { hitsEqual } from './utils'
 
 /** 按声明顺序排列：位掩码差分与投递都用它（左 → 中 → 右）。 */
 const BUTTON_ORDER: readonly PointerKey[] = ['left', 'middle', 'right']
@@ -25,18 +27,20 @@ const BUTTON_BITS: Readonly<Record<PointerKey, number>> = { left: 1, middle: 4, 
 /** 三个按钮位的并集：每次写掩码都只保留这三位，侧键等无关位直接丢弃。 */
 const BUTTON_MASK_ALL = BUTTON_BITS.left | BUTTON_BITS.middle | BUTTON_BITS.right
 
-/** 判定单击的最大位移（容器局部 px）；“拖着节点绕一圈再松手”不算点击。 */
+/** 判定单击的最大位移（渲染坐标 px）；“拖着节点绕一圈再松手”不算点击。 */
 const CLICK_MAX_MOVE = 8
 
 /** 外部依赖：本模块对外部世界的全部要求。 */
 export interface CapturerDependencies {
     /** 监听挂载的元素；其边界也用来判定坐标是否落在画布内。 */
     container: HTMLElement
-    /** 命中求值：只拿到坐标，不知道容器有多大；画布外由捕获者按空白处理。 */
-    resolveHit(position: Point): HitProbe
-    /** 分派一条事件；返回是否被接住（键盘据此决定要不要拦浏览器默认）。 */
-    dispatch(event: InputEvent): boolean
-    /** 针对于平移的无条件执行出口：每次移动在本次事件分派之后调用一次；位置为容器局部坐标（容器外可为负），不查表、不参与冲突判定。 */
+    /** 命中求值：按模型坐标查询，不知道容器有多大；画布外由捕获者按“未识别”处理。 */
+    resolveHit(modelPosition: Point): Hit
+    /** 渲染坐标 → 模型坐标：按采样当刻的相机换算，由装配层注入渲染层原语。 */
+    toModelPosition(position: Point): Point
+    /** 分派一条载体；返回是否被接住（键盘据此决定要不要拦浏览器默认）。 */
+    dispatch(dispatched: DispatchedInput): boolean
+    /** 针对于平移的无条件执行出口：每次移动在本次事件分派之后调用一次；位置为渲染坐标（容器外可为负），不查表、不参与冲突判定。 */
     onPointerMove?(position: Point): void
 }
 
@@ -58,10 +62,17 @@ interface ButtonDiff {
     pressed: PointerKey[]
 }
 
+/** 一次指针采样的结果：渲染坐标、模型坐标与命中。模型坐标只在采样时换算一次。 */
+interface PointerSample {
+    renderedPosition: Point
+    modelPosition: Point
+    hit: Hit
+}
+
 /**
  * 在容器上挂载唯一的输入监听。
  *
- * @param dependencies - 容器、命中求值、分派与移动出口
+ * @param dependencies - 容器、命中求值、坐标换算、分派与移动出口
  * @returns 句柄：`detach` 解除监听，`capturePointer` 供外部申请指针捕获，`recomputeHit` 供图同步后重算命中
  */
 export function attachEventCapturer(dependencies: CapturerDependencies): CapturerHandle {
@@ -71,8 +82,8 @@ export function attachEventCapturer(dependencies: CapturerDependencies): Capture
     /** 上一次采样的按钮位掩码：按钮在位状态的唯一依据。 */
     let buttonMask = 0
 
-    /** 每个按钮按下那一刻的快照，只服务单击合成；没有记录的按钮不产单击。 */
-    const presses = new Map<PointerKey, PointerSnapshot>()
+    /** 每个按钮按下那一刻的采样结果，只服务单击合成；没有记录的按钮不产单击。 */
+    const presses = new Map<PointerKey, PointerSample>()
 
     /** 当前占住指针的 id；捕获丢失只认这一个，别人的捕获事件忽略。 */
     let holderPointerId: number | null = null
@@ -113,7 +124,7 @@ export function attachEventCapturer(dependencies: CapturerDependencies): Capture
         // 和弦里的后续按下只表现为带合并掩码的 pointermove，这里必须补投，否则 press / release 不成对
         if (!wasIdle) deliverPresses(diff.pressed, probe)
 
-        completeSkeletonAndDispatch({ device: 'pointer', form: 'move' })
+        completeSkeletonAndDispatch({ device: 'pointer', form: 'move' }, probe)
 
         // 出口排在分派之后：位置取本次事件已写入输入状态的值，且不追加一条查表
         dependencies.onPointerMove?.(inputState.pointerState().position)
@@ -138,14 +149,14 @@ export function attachEventCapturer(dependencies: CapturerDependencies): Capture
 
     function handleDoubleClick(event: MouseEvent): void {
         // 原生双击的时间与位移阈值由系统给，这里只补命中与修饰键
-        samplePointer(event)
-        completeSkeletonAndDispatch({ device: 'pointer', key: 'left', form: 'double-click' })
+        const probe = samplePointer(event)
+        completeSkeletonAndDispatch({ device: 'pointer', key: 'left', form: 'double-click' }, probe)
     }
 
     function handleWheel(event: WheelEvent): void {
         event.preventDefault()
-        samplePointer(event)
-        completeSkeletonAndDispatch({ device: 'pointer', form: 'wheel', delta: normalizeWheelDelta(event) })
+        const probe = samplePointer(event)
+        completeSkeletonAndDispatch({ device: 'pointer', form: 'wheel' }, probe, normalizeWheelDelta(event))
     }
 
     function handleKeyDown(event: KeyboardEvent): void {
@@ -160,7 +171,9 @@ export function attachEventCapturer(dependencies: CapturerDependencies): Capture
 
         if (isModifierKey(key)) inputState.pressModifier(key)
 
-        if (completeSkeletonAndDispatch({ device: 'key', key, form: 'press' })) event.preventDefault()
+        // 键盘没有新的指针采样：用输入状态里最后已知的渲染坐标换算一次
+        const sample = sampleFromState()
+        if (completeSkeletonAndDispatch({ device: 'key', key, form: 'press' }, sample)) event.preventDefault()
     }
 
     function handleKeyUp(event: KeyboardEvent): void {
@@ -170,7 +183,8 @@ export function attachEventCapturer(dependencies: CapturerDependencies): Capture
         if (isModifierKey(key)) inputState.releaseModifier(key)
         if (isControlTarget(event.target)) return
 
-        completeSkeletonAndDispatch({ device: 'key', key, form: 'release' })
+        const sample = sampleFromState()
+        completeSkeletonAndDispatch({ device: 'key', key, form: 'release' }, sample)
     }
 
     function handleLostPointerCapture(event: PointerEvent): void {
@@ -190,16 +204,19 @@ export function attachEventCapturer(dependencies: CapturerDependencies): Capture
     /** 指针离开容器：命中归零、位置保留；回到容器内由后续采样恢复。 */
     function handlePointerLeave(): void {
         pointerOutside = true
-        resetHitAndEmitHover()
+        resetHitAndEmitHover(sampleFromState())
     }
 
     /** 三个收尾源（指针被系统中止、捕获丢失、窗口失焦）共用：每个仍按住的按钮各投一条中止。 */
     function handleAbort(): void {
         const held = BUTTON_ORDER.filter((button) => isButtonHeld(buttonMask, button))
+        const sample = sampleFromState()
 
         // 没有采样过：只清状态，不投递——否则会凭空造出一次终结
         if (lastHit !== null) {
-            for (const button of held) completeSkeletonAndDispatch({ device: 'pointer', key: button, form: 'abort' })
+            for (const button of held) {
+                completeSkeletonAndDispatch({ device: 'pointer', key: button, form: 'abort' }, sample)
+            }
         }
 
         buttonMask = 0
@@ -209,91 +226,108 @@ export function attachEventCapturer(dependencies: CapturerDependencies): Capture
         lastHit = null
 
         inputState.clearModifiers()
-        resetHitAndEmitHover()
+        resetHitAndEmitHover(sample)
     }
 
     // ── 私有函数 ──
 
     /**
-     * 一条事件骨架补上此刻的命中与修饰键后投递。
+     * 补全条件侧、组装运行期观测，一并投出分派载体。
+     *
+     * @remarks
+     * 条件来自输入状态对骨架的补全。观测由采样结果（渲染坐标、模型坐标、命中）与本次滚动量构成：
+     * 模型坐标取自采样结果，不再在此处换算。滚动量是本次事件专属：只有滚轮传入非 0，其余形态恒为 0。
+     * 键盘分支的 `key` 取骨架里的键（非键盘事件为空串），`modifiers` 取输入状态补全后的修饰键。
      *
      * @returns 分派结果：true 表示被某条绑定接住
      */
-    function completeSkeletonAndDispatch(skeleton: EventSkeleton): boolean {
-        return dependencies.dispatch(inputState.completeEvent(skeleton))
+    function completeSkeletonAndDispatch(skeleton: EventSkeleton, sample: PointerSample, delta = 0): boolean {
+        const pattern = inputState.completePattern(skeleton)
+        const data: EventRuntimeData = {
+            pointer: { ...sample, delta },
+            key: {
+                key: skeleton.device === 'key' ? skeleton.key : '',
+                modifiers: inputState.modifiersOf(skeleton),
+            },
+        }
+        return dependencies.dispatch({ pattern, data })
     }
 
     /**
      * 采样指针位置与命中并写进输入状态；键盘事件不经过这里。
      *
      * @remarks
-     * 每次鼠标事件都被调用，保证输入状态的命中与位置总是最新的。
+     * 每次鼠标事件都被调用，保证输入状态的命中与位置总是最新的；模型坐标在此按当刻相机换算一次。
+     * 输入状态只收渲染坐标与命中，模型坐标随采样结果交给本帧的全部分派复用。
      * 命中变化时先补投一条悬停，再让调用方投递本次事件。
      */
-    function samplePointer(event: MouseEvent): PointerSnapshot {
+    function samplePointer(event: MouseEvent): PointerSample {
         const bounds = container.getBoundingClientRect()
-        // 视口 → 容器局部：不做 CSS 变换校正，与 Cytoscape 渲染坐标同尺度
-        const position = { x: event.clientX - bounds.left, y: event.clientY - bounds.top }
-        const inside = isInsideContainer(position, bounds)
+        // 视口坐标 → 渲染坐标：不做 CSS 变换校正，与 Cytoscape 的坐标尺度一致
+        const renderedPosition = { x: event.clientX - bounds.left, y: event.clientY - bounds.top }
+        const modelPosition = dependencies.toModelPosition(renderedPosition)
+        const inside = isInsideContainer(renderedPosition, bounds)
         pointerOutside = !inside
 
-        const probe: HitProbe = inside ? dependencies.resolveHit(position) : { hit: 'none' }
+        const hit: Hit = inside ? dependencies.resolveHit(modelPosition) : { kind: 'unknown' }
         const previous = inputState.pointerState()
-        inputState.setPointerState(position, probe)
-        lastHit = probe.hit
+        inputState.setPointerState(renderedPosition, hit)
+        lastHit = hit
 
-        emitHoverIfChanged(previous.hit, previous.targetId)
+        const sample: PointerSample = { renderedPosition, modelPosition, hit }
+        emitHoverIfChanged(previous.hit, sample)
 
-        return { position, ...probe }
+        return sample
+    }
+
+    /** 由输入状态的最后已知状态构造采样结果，模型坐标按当刻相机换算一次；无新采样的分派共用。 */
+    function sampleFromState(): PointerSample {
+        const { position, hit } = inputState.pointerState()
+        return { renderedPosition: position, modelPosition: dependencies.toModelPosition(position), hit }
     }
 
     /** 命中归零并补投悬停：指示器已经不指向任何元素。 */
-    function resetHitAndEmitHover(): void {
+    function resetHitAndEmitHover(sample: PointerSample): void {
         const previous = inputState.pointerState()
         inputState.resetHit()
 
-        emitHoverIfChanged(previous.hit, previous.targetId)
+        emitHoverIfChanged(previous.hit, { ...sample, hit: { kind: 'unknown' } })
     }
 
-    /** 与上一份命中比较，变了就投一条悬停——事件读的是刚写入输入状态的新值。 */
-    function emitHoverIfChanged(previousHit: Hit, previousTargetId: string | undefined): void {
-        const { hit, targetId } = inputState.pointerState()
-        if (hit === previousHit && targetId === previousTargetId) return
+    /** 与上一份命中比较，变了就投一条悬停——观测取采样结果当刻的命中。 */
+    function emitHoverIfChanged(previousHit: Hit, sample: PointerSample): void {
+        if (hitsEqual(previousHit, sample.hit)) return
 
-        completeSkeletonAndDispatch({ device: 'pointer', form: 'hover' })
+        completeSkeletonAndDispatch({ device: 'pointer', form: 'hover' }, sample)
     }
 
-    /** 逐个投递按下；`deliverPress` 同时写下单击所需的快照。 */
-    function deliverPresses(buttons: readonly PointerKey[], probe: PointerSnapshot): void {
+    /** 逐个投递按下；同时记下单击所需的采样结果。 */
+    function deliverPresses(buttons: readonly PointerKey[], probe: PointerSample): void {
         for (const button of buttons) {
             presses.set(button, probe)
-            completeSkeletonAndDispatch({ device: 'pointer', key: button, form: 'press' })
+            completeSkeletonAndDispatch({ device: 'pointer', key: button, form: 'press' }, probe)
         }
     }
 
     /** 先投松开；同一按钮满足单击判据时，随后再投一条单击。 */
-    function deliverReleases(buttons: readonly PointerKey[], probe: PointerSnapshot): void {
+    function deliverReleases(buttons: readonly PointerKey[], probe: PointerSample): void {
         for (const button of buttons) {
             const press = presses.get(button)
             presses.delete(button)
 
-            completeSkeletonAndDispatch({ device: 'pointer', key: button, form: 'release' })
+            completeSkeletonAndDispatch({ device: 'pointer', key: button, form: 'release' }, probe)
 
             if (press === undefined || !isClick(press, probe)) continue
-            completeSkeletonAndDispatch({ device: 'pointer', key: button, form: 'click' })
+            completeSkeletonAndDispatch({ device: 'pointer', key: button, form: 'click' }, probe)
         }
     }
 
-    /** 按下与松开是否算同一次单击：元素相同（命中种类 + id）且位移小于阈值。 */
-    function isClick(pressed: PointerSnapshot, released: PointerSnapshot): boolean {
-        if (pressed.hit !== released.hit) return false
-        if (pressed.targetId !== released.targetId) return false
+    /** 按下与松开是否算同一次单击：元素相同（命中相等）且位移小于阈值。 */
+    function isClick(pressed: PointerSample, released: PointerSample): boolean {
+        if (!hitsEqual(pressed.hit, released.hit)) return false
 
-        // 非空白命中必须两侧都有 id；缺失 id 不能与另一个缺失 id 混为同一元素
-        if (pressed.hit !== 'none' && (pressed.targetId === undefined || released.targetId === undefined)) return false
-
-        const dx = released.position.x - pressed.position.x
-        const dy = released.position.y - pressed.position.y
+        const dx = released.renderedPosition.x - pressed.renderedPosition.x
+        const dy = released.renderedPosition.y - pressed.renderedPosition.y
         return Math.hypot(dx, dy) < CLICK_MAX_MOVE
     }
 
@@ -382,13 +416,13 @@ export function attachEventCapturer(dependencies: CapturerDependencies): Capture
         // 从未采样、或指针在容器外：没有可信坐标，不得凭空造出命中
         if (lastHit === null || pointerOutside) return
 
-        const { position, hit, targetId } = inputState.pointerState()
-        const probe = dependencies.resolveHit(position)
+        const sample = sampleFromState()
+        const probe = dependencies.resolveHit(sample.modelPosition)
 
         // 重算并比较：命中没变就不广播，图同步后的大多数重算都落在这里
-        if (probe.hit === hit && probe.targetId === targetId) return
-        inputState.setPointerState(position, probe)
-        completeSkeletonAndDispatch({ device: 'pointer', form: 'hover' })
+        if (hitsEqual(probe, sample.hit)) return
+        inputState.setPointerState(sample.renderedPosition, probe)
+        completeSkeletonAndDispatch({ device: 'pointer', form: 'hover' }, { ...sample, hit: probe })
     }
 
     return { detach, capturePointer, recomputeHit }

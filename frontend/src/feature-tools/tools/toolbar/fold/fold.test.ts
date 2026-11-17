@@ -2,7 +2,7 @@
  * 折叠/展开工具（createFoldTool）的命令与行为测试。
  *
  * @remarks
- * 绑定表已归入族级 config，工具只暴露命令；测试直接调命令并断言其行为。
+ * 绑定表已归入族级 config，工具只暴露命令；测试直接构造观测传给命令并断言其行为。
  */
 
 import { useGraphStore, resetGraphStoreForTests } from '@/graph/graph_store'
@@ -11,26 +11,24 @@ import { commitGraphs } from '@/persistence'
 import * as medium from '@/persistence/medium/indexed_db'
 import { createGoldenTestGraphV2 } from '@/dev/test_case_factory'
 import { createFoldTool } from './fold'
-import { useInputState } from '@/input/input_state'
 
-import type { Hit, InputEvent, Point } from '@/input/types'
+import type { Hit, Point, EventRuntimeData } from '@/input/types'
 
-/** 调折叠命令；同时把命中与位置写进输入状态。 */
-function fire(
-    handler: ReturnType<typeof createFoldTool>,
-    event: InputEvent,
-    probe: { hit: Hit; targetId?: string; position?: Point },
-): void | Promise<void> {
-    useInputState().setPointerState(probe.position ?? { x: 0, y: 0 }, { hit: probe.hit, targetId: probe.targetId })
-    return handler.toggleFoldAtPointer()
+/** 由命中构造观测；渲染坐标与模型坐标同值。 */
+function observe(hit: Hit, position: Point = { x: 0, y: 0 }): EventRuntimeData {
+    return {
+        pointer: {
+            renderedPosition: position,
+            modelPosition: position,
+            hit,
+            delta: 0,
+        },
+        key: { key: '', modifiers: '' },
+    }
 }
 
 function clickNode(handler: ReturnType<typeof createFoldTool>, nodeId: string): void | Promise<void> {
-    return fire(
-        handler,
-        { device: 'pointer', key: 'left', form: 'click', hit: 'node', modifiers: '' },
-        { hit: 'node', targetId: nodeId },
-    )
+    return handler.toggleFoldAtPointer(observe({ kind: 'node', id: nodeId }))
 }
 
 beforeEach(async () => {
@@ -42,9 +40,6 @@ beforeEach(async () => {
     await useLifecycle().registerAllGraphs()
     const store = useGraphStore()
     await store.loadGraphToView(golden.id)
-
-    useInputState().clearModifiers()
-    useInputState().resetHit()
 })
 
 describe('createFoldTool 行为', () => {

@@ -16,9 +16,9 @@ const ZOOM_PER_DELTA = 0.0014
 export interface ViewportPrimitives {
     /** 当前缩放级别 */
     getZoom(): number
-    /** 按容器局部像素位移平移视口 */
+    /** 按渲染坐标位移平移视口 */
     panBy(delta: Point): void
-    /** 缩放到指定级别，锚点为容器局部坐标 */
+    /** 缩放到指定级别，锚点为渲染坐标 */
     zoomTo(level: number, anchor: Point): void
 }
 

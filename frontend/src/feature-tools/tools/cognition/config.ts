@@ -19,7 +19,7 @@ export const cognitionConfig: ReadonlyMap<ToolId, ToolEntry> = new Map<ToolId, T
         bindings: () => new Map<string, readonly Binding[]>([
             [TOP_TOOL, [
                 // 节点单击：解构该节点并退出工具
-                onPointer('left', 'click', { hit: 'node', run: () => useDeconstructTool().deconstructAtPointer() }),
+                onPointer('left', 'click', { hitKind: 'node', run: (data) => useDeconstructTool().deconstructAtPointer(data) }),
             ]],
         ]),
     }],

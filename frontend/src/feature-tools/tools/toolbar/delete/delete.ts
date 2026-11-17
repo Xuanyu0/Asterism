@@ -12,12 +12,11 @@ import { ref, computed } from 'vue'
 
 import { useGraphStore } from '@/graph/graph_store'
 import { useGraphOperation } from '@/graph/use-case/useGraphOperation'
-import { reportToolHandlerRejection } from '@/graph/utils/data_integrity_reporter'
 import { useRenderer } from '@/cytoscape/useRenderer'
-import { useInputState } from '@/input/input_state'
 
 import { deleteAbstractNode, deriveNodeForm } from '@my-project/graph-engine'
 
+import type { EventRuntimeData } from '@/input/types'
 import type { NodeId, EdgeId } from '@my-project/graph-engine'
 
 import type { ToolId, ToolHandler, ToolNotification } from '../../../types'
@@ -26,9 +25,9 @@ import type { ToolId, ToolHandler, ToolNotification } from '../../../types'
 export interface DeleteToolAPI extends ToolHandler {
     // ── 供绑定表使用 ──
     /** 节点单击：未标记则标记待删；再次单击同一节点才执行删除。 */
-    selectNodeAtPointer(): void | Promise<void>
+    selectNodeAtPointer(data: EventRuntimeData): void | Promise<void>
     /** 边单击：未标记则标记待删；再次单击同一边才执行删除。 */
-    selectEdgeAtPointer(): void | Promise<void>
+    selectEdgeAtPointer(data: EventRuntimeData): void | Promise<void>
 }
 
 let singleton: DeleteToolAPI | null = null
@@ -46,7 +45,6 @@ export function createDeleteTool(): DeleteToolAPI {
     const graphStore = useGraphStore()
     const operations = useGraphOperation()
     const { setOwnerClasses } = useRenderer()
-    const inputState = useInputState()
     const id: ToolId = 'delete'
 
     const isActive = ref(false)
@@ -95,16 +93,16 @@ export function createDeleteTool(): DeleteToolAPI {
 
     // ── 供绑定表使用 ──
 
-    function selectNodeAtPointer(): void | Promise<void> {
-        const nodeId = targetIdAtPointer('node')
-        if (nodeId === null) return
-        return selectNode(nodeId)
+    function selectNodeAtPointer(data: EventRuntimeData): void | Promise<void> {
+        const hit = data.pointer.hit
+        if (hit.kind !== 'node') return
+        return selectNode(hit.id)
     }
 
-    function selectEdgeAtPointer(): void | Promise<void> {
-        const edgeId = targetIdAtPointer('edge')
-        if (edgeId === null) return
-        return selectEdge(edgeId)
+    function selectEdgeAtPointer(data: EventRuntimeData): void | Promise<void> {
+        const hit = data.pointer.hit
+        if (hit.kind !== 'edge') return
+        return selectEdge(hit.id)
     }
 
     // ── 交互语义 ──
@@ -202,18 +200,6 @@ export function createDeleteTool(): DeleteToolAPI {
 
     function subTool(): string | null {
         return null
-    }
-
-    // ── 私有辅助 ──
-
-    // 命中种类不符或缺 id 时走开发者通道上报，不让命令静默失败
-    function targetIdAtPointer(expected: 'node' | 'edge'): string | null {
-        const { hit, targetId } = inputState.pointerState()
-        if (hit !== expected || !targetId) {
-            reportToolHandlerRejection(id, new Error(`命令需要命中 ${expected}，实际 hit=${hit}、id=${targetId}`))
-            return null
-        }
-        return targetId
     }
 
     // ── 公开 API ──

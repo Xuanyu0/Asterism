@@ -10,13 +10,12 @@ import { ref, computed } from 'vue'
 
 import { useGraphStore } from '@/graph/graph_store'
 import { useGraphOperation } from '@/graph/use-case/useGraphOperation'
-import { reportToolHandlerRejection } from '@/graph/utils/data_integrity_reporter'
 import { gateEdgeAddition } from '@/graph/use-case/semantic_gate'
 import { useRenderer } from '@/cytoscape/useRenderer'
 import { previewAddEdge } from '@/feature-tools/preview/preview_engine'
 import { generateEdgeId } from '@my-project/graph-engine'
-import { useInputState } from '@/input/input_state'
 
+import type { EventRuntimeData } from '@/input/types'
 import type { EdgeData, GraphData, NodeId } from '@my-project/graph-engine'
 
 import type { ToolId, ToolHandler, ToolNotification } from '../../../types'
@@ -24,10 +23,10 @@ import type { ToolId, ToolHandler, ToolNotification } from '../../../types'
 /** 添加边工具的对外 API：在 ToolHandler 契约上追加供绑定表使用的命令。 */
 export interface AddEdgeToolAPI extends ToolHandler {
     // ── 供绑定表使用 ──
-    /** 把指针下的节点选为端点；已有端点时尝试连边，失败则保留端点以便重试。 */
-    selectEndpointAtPointer(): void | Promise<void>
-    /** 悬停到候选目标时渲染加边预览；传 null、自身或不合法目标则清空预览。 */
-    previewTarget(nodeId: string | null): void
+    /** 把观测命中的节点选为端点；已有端点时尝试连边，失败则保留端点以便重试。 */
+    selectEndpointAtPointer(data: EventRuntimeData): void | Promise<void>
+    /** 按悬停命中渲染加边预览；未命中节点、命中自身或不合法目标则清空预览。 */
+    previewTarget(data: EventRuntimeData): void
     /** 清空预览并恢复真实图；已选端点的高亮保留。 */
     clearHoverPreview(): void
 }
@@ -61,7 +60,6 @@ export function createAddEdgeTool(kind: 'real' | 'virtual', direction: 'directed
     const graphStore = useGraphStore()
     const operations = useGraphOperation()
     const { syncFromGraphData, setOwnerClasses, clearAllPreviews } = useRenderer()
-    const inputState = useInputState()
     const id: ToolId = `add-${kind}-${direction}-edge`
 
     const isActive = ref(false)
@@ -114,10 +112,10 @@ export function createAddEdgeTool(kind: 'real' | 'virtual', direction: 'directed
 
     // ── 供绑定表使用 ──
 
-    function selectEndpointAtPointer(): void | Promise<void> {
-        const nodeId = targetIdAtPointer('node')
-        if (nodeId === null) return
-        return selectEndpoint(nodeId)
+    function selectEndpointAtPointer(data: EventRuntimeData): void | Promise<void> {
+        const hit = data.pointer.hit
+        if (hit.kind !== 'node') return
+        return selectEndpoint(hit.id)
     }
 
     /** 清空预览并恢复真实图；source 高亮保留。没有预览态时为空操作。 */
@@ -134,8 +132,10 @@ export function createAddEdgeTool(kind: 'real' | 'virtual', direction: 'directed
         hoverTargetId.value = null
     }
 
-    /** 悬停节点：source 已选中且悬停到非自身、合法目标时渲染加边预览；否则清空预览。 */
-    function previewTarget(nodeId: NodeId | null): void {
+    /** 按悬停命中渲染加边预览：命中节点且为合法目标时预览，其余（边 / 未识别 / 自身）清空。 */
+    function previewTarget(data: EventRuntimeData): void {
+        const hit = data.pointer.hit
+        const nodeId = hit.kind === 'node' ? hit.id : null
         if (nodeId === null || sourceNodeId.value === null || nodeId === sourceNodeId.value || !graphStore.graphView) {
             clearHoverPreview()
             return
@@ -267,18 +267,6 @@ export function createAddEdgeTool(kind: 'real' | 'virtual', direction: 'directed
 
     function subTool(): string | null {
         return null
-    }
-
-    // ── 私有辅助 ──
-
-    // 命中种类不符或缺 id 时走开发者通道上报，不让命令静默失败
-    function targetIdAtPointer(expected: 'node' | 'edge'): string | null {
-        const { hit, targetId } = inputState.pointerState()
-        if (hit !== expected || !targetId) {
-            reportToolHandlerRejection(id, new Error(`命令需要命中 ${expected}，实际 hit=${hit}、id=${targetId}`))
-            return null
-        }
-        return targetId
     }
 
     // ── 公开 API ──

@@ -4,23 +4,22 @@
  * @remarks
  * 1. 两种子工具：`null`（待拾取）与 `picked`（已拾取）；`subTool()` 由 `isPicked` 派生。
  * 2. 待拾取单击节点 → 拾取，节点跟随光标；已拾取单击（任意命中）→ 放置尝试。
- * 3. 跟手来自移动绑定：指针位置经 `useRenderer().toModelPosition` 换算为模型坐标。
+ * 3. 跟手用的模型坐标直接读观测里的 `modelPosition`，不再回读输入状态或调渲染层换算。
  * 4. 放置碰撞 → 红色高亮 + notification，保持已拾取；中间位置不写 GraphData，走 preview_engine 整图 sync 预览。
- * 5. 两组都声明移动绑定：空闲时也要记录指针模型坐标，拾取瞬间才能立即吸附。
+ * 5. 拾取当刻直接读事件携带的模型坐标，不依赖此前的移动事件。
  */
 
 import { ref, computed } from 'vue'
 
 import { useGraphStore } from '@/graph/graph_store'
 import { useGraphOperation } from '@/graph/use-case/useGraphOperation'
-import { reportToolHandlerRejection } from '@/graph/utils/data_integrity_reporter'
 import { computeNodeRadiusOverrides } from '@/graph/utils/node_radius'
 import { hasErrors } from '@/graph/utils/issue_guard'
 import { moveNode } from '@my-project/graph-engine'
 import { useRenderer } from '@/cytoscape/useRenderer'
 import { previewMoveNode } from '@/feature-tools/preview/preview_engine'
-import { useInputState } from '@/input/input_state'
 
+import type { EventRuntimeData } from '@/input/types'
 import type { NodeId, NodePosition } from '@my-project/graph-engine'
 
 import type { ToolId, ToolHandler, ToolNotification } from '../../../types'
@@ -28,10 +27,10 @@ import type { ToolId, ToolHandler, ToolNotification } from '../../../types'
 /** 移动节点工具的对外 API：在 ToolHandler 契约上追加供绑定表使用的命令。 */
 export interface MoveNodeToolAPI extends ToolHandler {
     // ── 供绑定表使用 ──
-    /** 拾取指针下的节点，进入 picked 子工具；未命中节点则上报并保持原状。 */
-    pickAtPointer(): void
-    /** 已拾取时让节点跟随指针并刷新预览；未拾取时为空操作。 */
-    followPicked(): void
+    /** 拾取观测命中的节点，进入 picked 子工具；未命中节点则上报并保持原状。 */
+    pickAtPointer(data: EventRuntimeData): void
+    /** 已拾取时让节点跟随观测的模型坐标并刷新预览；未拾取时为空操作。 */
+    followPicked(data: EventRuntimeData): void
     /** 尝试把已拾取节点落在当前位置：碰撞则提示并保持拾取，通过则写入图数据。 */
     placeAttempt(): Promise<void>
 }
@@ -50,8 +49,7 @@ export function useMoveNodeTool(): MoveNodeToolAPI {
 export function createMoveNodeTool(): MoveNodeToolAPI {
     const graphStore = useGraphStore()
     const operations = useGraphOperation()
-    const { syncFromGraphData, getNodePosition, setOwnerClasses, toModelPosition } = useRenderer()
-    const inputState = useInputState()
+    const { syncFromGraphData, getNodePosition, setOwnerClasses } = useRenderer()
     const id: ToolId = 'move'
 
     // ── 命令式变量 ──
@@ -102,17 +100,17 @@ export function createMoveNodeTool(): MoveNodeToolAPI {
 
     // ── 供绑定表使用 ──
 
-    function pickAtPointer(): void {
-        const nodeId = targetIdAtPointer('node')
-        if (nodeId === null) return
+    function pickAtPointer(data: EventRuntimeData): void {
+        const hit = data.pointer.hit
+        if (hit.kind !== 'node') return
 
-        // 点击当刻读指针位置：拾取即吸附到光标，不依赖之前的移动事件
-        pickNode(nodeId, toModelPosition(inputState.pointerState().position))
+        // 点击当刻读观测的模型坐标：拾取即吸附到光标，不依赖之前的移动事件
+        pickNode(hit.id, data.pointer.modelPosition)
     }
 
-    function followPicked(): void {
+    function followPicked(data: EventRuntimeData): void {
         if (pickedNodeId === null) return
-        applyPreviewMove(toModelPosition(inputState.pointerState().position))
+        applyPreviewMove(data.pointer.modelPosition)
     }
 
     /** 在当前光标位置尝试放置节点。 */
@@ -216,18 +214,6 @@ export function createMoveNodeTool(): MoveNodeToolAPI {
     /** 当前子工具名：拾取状态是它的派生来源。 */
     function subTool(): string | null {
         return isPicked.value ? 'picked' : null
-    }
-
-    // ── 私有辅助 ──
-
-    // 命中种类不符或缺 id 时走开发者通道上报，不让命令静默失败
-    function targetIdAtPointer(expected: 'node' | 'edge'): string | null {
-        const { hit, targetId } = inputState.pointerState()
-        if (hit !== expected || !targetId) {
-            reportToolHandlerRejection(id, new Error(`命令需要命中 ${expected}，实际 hit=${hit}、id=${targetId}`))
-            return null
-        }
-        return targetId
     }
 
     // ── 公开 API ──

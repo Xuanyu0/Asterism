@@ -2,7 +2,7 @@
  * 删除工具（createDeleteTool）的命令与行为测试。
  *
  * @remarks
- * 绑定表已归入族级 config，工具只暴露命令；测试直接调命令并断言其行为。
+ * 绑定表已归入族级 config，工具只暴露命令；测试直接构造观测传给命令并断言其行为。
  */
 
 import { useGraphStore, resetGraphStoreForTests } from '@/graph/graph_store'
@@ -11,10 +11,9 @@ import { commitGraphs } from '@/persistence'
 import * as medium from '@/persistence/medium/indexed_db'
 import { createGoldenTestGraphV2 } from '@/dev/test_case_factory'
 import { createDeleteTool } from './delete'
-import { useInputState } from '@/input/input_state'
 
 import type { GraphId } from '@my-project/graph-engine'
-import type { Hit, InputEvent, Point } from '@/input/types'
+import type { Hit, Point, EventRuntimeData } from '@/input/types'
 
 const { mockSetOwnerClasses } = vi.hoisted(() => ({
     mockSetOwnerClasses: vi.fn(),
@@ -26,31 +25,25 @@ vi.mock('@/cytoscape/useRenderer', () => ({
     }),
 }))
 
-/** 按命中种类调对应命令；同时把命中与位置写进输入状态。 */
-function fire(
-    handler: ReturnType<typeof createDeleteTool>,
-    event: InputEvent,
-    probe: { hit: Hit; targetId?: string; position?: Point },
-): void | Promise<void> {
-    useInputState().setPointerState(probe.position ?? { x: 0, y: 0 }, { hit: probe.hit, targetId: probe.targetId })
-    if (probe.hit === 'node') return handler.selectNodeAtPointer()
-    return handler.selectEdgeAtPointer()
+/** 由命中构造观测；渲染坐标与模型坐标同值。 */
+function observe(hit: Hit, position: Point = { x: 0, y: 0 }): EventRuntimeData {
+    return {
+        pointer: {
+            renderedPosition: position,
+            modelPosition: position,
+            hit,
+            delta: 0,
+        },
+        key: { key: '', modifiers: '' },
+    }
 }
 
 function clickNode(handler: ReturnType<typeof createDeleteTool>, nodeId: string): void | Promise<void> {
-    return fire(
-        handler,
-        { device: 'pointer', key: 'left', form: 'click', hit: 'node', modifiers: '' },
-        { hit: 'node', targetId: nodeId },
-    )
+    return handler.selectNodeAtPointer(observe({ kind: 'node', id: nodeId }))
 }
 
 function clickEdge(handler: ReturnType<typeof createDeleteTool>, edgeId: string): void | Promise<void> {
-    return fire(
-        handler,
-        { device: 'pointer', key: 'left', form: 'click', hit: 'edge', modifiers: '' },
-        { hit: 'edge', targetId: edgeId },
-    )
+    return handler.selectEdgeAtPointer(observe({ kind: 'edge', id: edgeId }))
 }
 
 beforeEach(async () => {
@@ -63,9 +56,18 @@ beforeEach(async () => {
     const store = useGraphStore()
     await store.loadGraphToView(golden.id)
 
-    useInputState().clearModifiers()
-    useInputState().resetHit()
     vi.clearAllMocks()
+})
+
+test('命中种类不符：命令空返回，不上报', () => {
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const tool = createDeleteTool()
+
+    expect(tool.selectNodeAtPointer(observe({ kind: 'edge', id: 'edge-g12' }))).toBeUndefined()
+    expect(tool.selectEdgeAtPointer(observe({ kind: 'unknown' }))).toBeUndefined()
+    expect(errorSpy).not.toHaveBeenCalled()
+
+    errorSpy.mockRestore()
 })
 
 describe('createDeleteTool 行为', () => {

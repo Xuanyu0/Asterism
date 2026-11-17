@@ -1,20 +1,30 @@
 /**
- * binding_builders 的单元测试：五类事件的缺省值与反馈透传。
+ * binding_builders 的单元测试：五类事件的缺省值、回调接收观测与反馈透传。
  */
 
 import { onHover, onKey, onMove, onPointer, onWheel } from './binding_builders'
 
-import type { BindingUi } from './types'
+import type { BindingUi, EventRuntimeData } from './types'
 
 const run = (): void => {}
 
+const observation: EventRuntimeData = {
+    pointer: {
+        renderedPosition: { x: 1, y: 2 },
+        modelPosition: { x: 3, y: 4 },
+        hit: { kind: 'node', id: 'n1' },
+        delta: 0,
+    },
+    key: { key: '', modifiers: '' },
+}
+
 describe('binding_builders', () => {
-    test('键盘：修饰键缺省「不按」、命中缺省「任意」', () => {
+    test('键盘：修饰键缺省“不按”、命中种类缺省“任意”', () => {
         expect(onKey('a', 'press', { run }).when).toEqual({
             device: 'key',
             key: 'a',
             form: 'press',
-            hit: '*',
+            hitKind: '*',
             modifiers: '',
         })
     })
@@ -24,40 +34,41 @@ describe('binding_builders', () => {
             device: 'pointer',
             key: 'left',
             form: 'click',
-            hit: '*',
+            hitKind: '*',
             modifiers: '',
         })
         expect(onPointer('right', 'abort', { run }).when).toMatchObject({ key: 'right', form: 'abort' })
     })
 
-    test('移动、悬停与滚轮：修饰键缺省「任意」', () => {
+    test('移动、悬停与滚轮：修饰键缺省“任意”', () => {
         expect(onMove({ run }).when).toEqual({ device: 'pointer', form: 'move', modifiers: '*' })
-        expect(onHover({ run }).when).toEqual({ device: 'pointer', form: 'hover', hit: '*', modifiers: '*' })
-        expect(onWheel({ run }).when).toEqual({ device: 'pointer', form: 'wheel', hit: '*', modifiers: '*' })
+        expect(onHover({ run }).when).toEqual({ device: 'pointer', form: 'hover', hitKind: '*', modifiers: '*' })
+        expect(onWheel({ run }).when).toEqual({ device: 'pointer', form: 'wheel', hitKind: '*', modifiers: '*' })
     })
 
-    test('显式修饰键与命中覆盖缺省；滚轮模式不带 delta', () => {
-        expect(onKey('q', 'press', { run, modifiers: '*', hit: 'node' }).when).toEqual({
+    test('显式修饰键与命中种类覆盖缺省；滚轮声明不带 delta', () => {
+        expect(onKey('q', 'press', { run, modifiers: '*', hitKind: 'node' }).when).toEqual({
             device: 'key',
             key: 'q',
             form: 'press',
-            hit: 'node',
+            hitKind: 'node',
             modifiers: '*',
         })
         expect(onMove({ run, modifiers: 'ctrl' }).when).toMatchObject({ modifiers: 'ctrl' })
-        expect(onHover({ run, hit: 'node' }).when).toMatchObject({ hit: 'node' })
+        expect(onHover({ run, hitKind: 'node' }).when).toMatchObject({ hitKind: 'node' })
         expect(onWheel({ run }).when).not.toHaveProperty('delta')
     })
 
-    test('反馈与回调原样透传', () => {
+    test('反馈与回调原样透传：回调收到观测', () => {
         const ui: BindingUi = { badge: { glyph: '⌫', tone: 'invalid' } }
         const callback = vi.fn()
         const binding = onKey('delete', 'press', { run: callback, ui })
 
         expect(binding.ui).toBe(ui)
 
-        binding.run({ device: 'key', key: 'delete', form: 'press', hit: 'none', modifiers: '' })
+        binding.run(observation)
         expect(callback).toHaveBeenCalledTimes(1)
+        expect(callback).toHaveBeenCalledWith(observation)
     })
 
     test('不给反馈时 ui 为 undefined', () => {

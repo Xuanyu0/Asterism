@@ -2,7 +2,8 @@
  * 添加边工具（createAddEdgeTool）的命令与行为测试。
  *
  * @remarks
- * 绑定表已归入族级 config，工具只暴露命令；测试直接调命令并断言其行为。
+ * 绑定表已归入族级 config，工具只暴露命令；测试直接构造观测传给命令并断言其行为。
+ * 悬停命中在工具内部收窄，故节点悬停传节点观测，其余走清空预览命令。
  */
 
 import { useGraphStore, resetGraphStoreForTests } from '@/graph/graph_store'
@@ -11,9 +12,8 @@ import { commitGraphs } from '@/persistence'
 import * as medium from '@/persistence/medium/indexed_db'
 import { createGoldenTestGraphV2 } from '@/dev/test_case_factory'
 import { createAddEdgeTool, useAddEdgeTool } from './add_edge'
-import { useInputState } from '@/input/input_state'
 
-import type { Hit, InputEvent, Point } from '@/input/types'
+import type { Hit, Point, EventRuntimeData } from '@/input/types'
 
 const { mockPreviewAddEdge, mockSyncFromGraphData, mockSetOwnerClasses, mockClearAllPreviews } = vi.hoisted(() => ({
     mockPreviewAddEdge: vi.fn(),
@@ -34,44 +34,33 @@ vi.mock('@/feature-tools/preview/preview_engine', () => ({
     previewAddEdge: mockPreviewAddEdge,
 }))
 
-/** 按事件形态与命中调对应命令；同时把命中与位置写进输入状态。 */
-function fire(
-    handler: ReturnType<typeof createAddEdgeTool>,
-    event: InputEvent,
-    probe: { hit: Hit; targetId?: string; position?: Point },
-): void | Promise<void> {
-    useInputState().setPointerState(probe.position ?? { x: 0, y: 0 }, { hit: probe.hit, targetId: probe.targetId })
-    if (event.form === 'click') return handler.selectEndpointAtPointer()
-    if (probe.hit === 'node') return handler.previewTarget(probe.targetId ?? null)
-    return handler.clearHoverPreview()
+/** 由命中构造观测；渲染坐标与模型坐标同值。 */
+function observe(hit: Hit, position: Point = { x: 0, y: 0 }): EventRuntimeData {
+    return {
+        pointer: {
+            renderedPosition: position,
+            modelPosition: position,
+            hit,
+            delta: 0,
+        },
+        key: { key: '', modifiers: '' },
+    }
 }
 
 function clickNode(handler: ReturnType<typeof createAddEdgeTool>, nodeId: string): void | Promise<void> {
-    return fire(
-        handler,
-        { device: 'pointer', key: 'left', form: 'click', hit: 'node', modifiers: '' },
-        { hit: 'node', targetId: nodeId },
-    )
+    return handler.selectEndpointAtPointer(observe({ kind: 'node', id: nodeId }))
 }
 
-function hoverNode(handler: ReturnType<typeof createAddEdgeTool>, nodeId: string): void | Promise<void> {
-    return fire(
-        handler,
-        { device: 'pointer', form: 'hover', hit: 'node', id: nodeId, modifiers: '' },
-        { hit: 'node', targetId: nodeId },
-    )
+function hoverNode(handler: ReturnType<typeof createAddEdgeTool>, nodeId: string): void {
+    handler.previewTarget(observe({ kind: 'node', id: nodeId }))
 }
 
-function hoverEdge(handler: ReturnType<typeof createAddEdgeTool>, edgeId: string): void | Promise<void> {
-    return fire(
-        handler,
-        { device: 'pointer', form: 'hover', hit: 'edge', id: edgeId, modifiers: '' },
-        { hit: 'edge', targetId: edgeId },
-    )
+function hoverEdge(handler: ReturnType<typeof createAddEdgeTool>, _edgeId: string): void {
+    handler.clearHoverPreview()
 }
 
-function hoverNone(handler: ReturnType<typeof createAddEdgeTool>): void | Promise<void> {
-    return fire(handler, { device: 'pointer', form: 'hover', hit: 'none', modifiers: '' }, { hit: 'none' })
+function hoverNone(handler: ReturnType<typeof createAddEdgeTool>): void {
+    handler.clearHoverPreview()
 }
 
 beforeEach(async () => {
@@ -84,8 +73,6 @@ beforeEach(async () => {
     const store = useGraphStore()
     await store.loadGraphToView(golden.id)
 
-    useInputState().clearModifiers()
-    useInputState().resetHit()
     vi.clearAllMocks()
 
     mockPreviewAddEdge.mockImplementation(() => ({

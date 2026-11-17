@@ -34,9 +34,9 @@ export const toolbarConfig: ReadonlyMap<ToolId, ToolbarEntry> = new Map<ToolId, 
         bindings: () => new Map<string, readonly Binding[]>([
             [TOP_TOOL, [
                 // 空白单击：在指针处定格草稿
-                onPointer('left', 'click', { hit: 'none', run: () => useAddNodeTool('real').freezeDraftAtPointer() }),
+                onPointer('left', 'click', { hitKind: 'unknown', run: (data) => useAddNodeTool('real').freezeDraftAtPointer(data) }),
                 // 移动：没有草稿时刷新光标下的占位预览
-                onMove({ run: () => useAddNodeTool('real').previewDraftAtPointer() }),
+                onMove({ run: (data) => useAddNodeTool('real').previewDraftAtPointer(data) }),
             ]],
         ]),
     }],
@@ -48,9 +48,9 @@ export const toolbarConfig: ReadonlyMap<ToolId, ToolbarEntry> = new Map<ToolId, 
         bindings: () => new Map<string, readonly Binding[]>([
             [TOP_TOOL, [
                 // 空白单击：在指针处定格草稿
-                onPointer('left', 'click', { hit: 'none', run: () => useAddNodeTool('virtual').freezeDraftAtPointer() }),
+                onPointer('left', 'click', { hitKind: 'unknown', run: (data) => useAddNodeTool('virtual').freezeDraftAtPointer(data) }),
                 // 移动：没有草稿时刷新光标下的占位预览
-                onMove({ run: () => useAddNodeTool('virtual').previewDraftAtPointer() }),
+                onMove({ run: (data) => useAddNodeTool('virtual').previewDraftAtPointer(data) }),
             ]],
         ]),
     }],
@@ -63,13 +63,13 @@ export const toolbarConfig: ReadonlyMap<ToolId, ToolbarEntry> = new Map<ToolId, 
         bindings: () => new Map<string, readonly Binding[]>([
             [TOP_TOOL, [
                 // 节点单击：选为端点，等下一次单击连边
-                onPointer('left', 'click', { hit: 'node', run: () => useAddEdgeTool('real', 'directed').selectEndpointAtPointer() }),
+                onPointer('left', 'click', { hitKind: 'node', run: (data) => useAddEdgeTool('real', 'directed').selectEndpointAtPointer(data) }),
                 // 悬停节点：预览到该节点的边
-                onHover({ hit: 'node', run: (event) => useAddEdgeTool('real', 'directed').previewTarget(event.id ?? null) }),
+                onHover({ hitKind: 'node', run: (data) => useAddEdgeTool('real', 'directed').previewTarget(data) }),
                 // 悬停边：清空预览，恢复真实图
-                onHover({ hit: 'edge', run: () => useAddEdgeTool('real', 'directed').clearHoverPreview() }),
+                onHover({ hitKind: 'edge', run: () => useAddEdgeTool('real', 'directed').clearHoverPreview() }),
                 // 悬停空白：清空预览，恢复真实图
-                onHover({ hit: 'none', run: () => useAddEdgeTool('real', 'directed').clearHoverPreview() }),
+                onHover({ hitKind: 'unknown', run: () => useAddEdgeTool('real', 'directed').clearHoverPreview() }),
             ]],
         ]),
     }],
@@ -81,13 +81,13 @@ export const toolbarConfig: ReadonlyMap<ToolId, ToolbarEntry> = new Map<ToolId, 
         bindings: () => new Map<string, readonly Binding[]>([
             [TOP_TOOL, [
                 // 节点单击：选为端点，等下一次单击连边
-                onPointer('left', 'click', { hit: 'node', run: () => useAddEdgeTool('real', 'undirected').selectEndpointAtPointer() }),
+                onPointer('left', 'click', { hitKind: 'node', run: (data) => useAddEdgeTool('real', 'undirected').selectEndpointAtPointer(data) }),
                 // 悬停节点：预览到该节点的边
-                onHover({ hit: 'node', run: (event) => useAddEdgeTool('real', 'undirected').previewTarget(event.id ?? null) }),
+                onHover({ hitKind: 'node', run: (data) => useAddEdgeTool('real', 'undirected').previewTarget(data) }),
                 // 悬停边：清空预览，恢复真实图
-                onHover({ hit: 'edge', run: () => useAddEdgeTool('real', 'undirected').clearHoverPreview() }),
+                onHover({ hitKind: 'edge', run: () => useAddEdgeTool('real', 'undirected').clearHoverPreview() }),
                 // 悬停空白：清空预览，恢复真实图
-                onHover({ hit: 'none', run: () => useAddEdgeTool('real', 'undirected').clearHoverPreview() }),
+                onHover({ hitKind: 'unknown', run: () => useAddEdgeTool('real', 'undirected').clearHoverPreview() }),
             ]],
         ]),
     }],
@@ -99,13 +99,13 @@ export const toolbarConfig: ReadonlyMap<ToolId, ToolbarEntry> = new Map<ToolId, 
         bindings: () => new Map<string, readonly Binding[]>([
             [TOP_TOOL, [
                 // 节点单击：选为端点，等下一次单击连边
-                onPointer('left', 'click', { hit: 'node', run: () => useAddEdgeTool('virtual', 'directed').selectEndpointAtPointer() }),
+                onPointer('left', 'click', { hitKind: 'node', run: (data) => useAddEdgeTool('virtual', 'directed').selectEndpointAtPointer(data) }),
                 // 悬停节点：预览到该节点的边
-                onHover({ hit: 'node', run: (event) => useAddEdgeTool('virtual', 'directed').previewTarget(event.id ?? null) }),
+                onHover({ hitKind: 'node', run: (data) => useAddEdgeTool('virtual', 'directed').previewTarget(data) }),
                 // 悬停边：清空预览，恢复真实图
-                onHover({ hit: 'edge', run: () => useAddEdgeTool('virtual', 'directed').clearHoverPreview() }),
+                onHover({ hitKind: 'edge', run: () => useAddEdgeTool('virtual', 'directed').clearHoverPreview() }),
                 // 悬停空白：清空预览，恢复真实图
-                onHover({ hit: 'none', run: () => useAddEdgeTool('virtual', 'directed').clearHoverPreview() }),
+                onHover({ hitKind: 'unknown', run: () => useAddEdgeTool('virtual', 'directed').clearHoverPreview() }),
             ]],
         ]),
     }],
@@ -117,13 +117,13 @@ export const toolbarConfig: ReadonlyMap<ToolId, ToolbarEntry> = new Map<ToolId, 
         bindings: () => new Map<string, readonly Binding[]>([
             [TOP_TOOL, [
                 // 节点单击：选为端点，等下一次单击连边
-                onPointer('left', 'click', { hit: 'node', run: () => useAddEdgeTool('virtual', 'undirected').selectEndpointAtPointer() }),
+                onPointer('left', 'click', { hitKind: 'node', run: (data) => useAddEdgeTool('virtual', 'undirected').selectEndpointAtPointer(data) }),
                 // 悬停节点：预览到该节点的边
-                onHover({ hit: 'node', run: (event) => useAddEdgeTool('virtual', 'undirected').previewTarget(event.id ?? null) }),
+                onHover({ hitKind: 'node', run: (data) => useAddEdgeTool('virtual', 'undirected').previewTarget(data) }),
                 // 悬停边：清空预览，恢复真实图
-                onHover({ hit: 'edge', run: () => useAddEdgeTool('virtual', 'undirected').clearHoverPreview() }),
+                onHover({ hitKind: 'edge', run: () => useAddEdgeTool('virtual', 'undirected').clearHoverPreview() }),
                 // 悬停空白：清空预览，恢复真实图
-                onHover({ hit: 'none', run: () => useAddEdgeTool('virtual', 'undirected').clearHoverPreview() }),
+                onHover({ hitKind: 'unknown', run: () => useAddEdgeTool('virtual', 'undirected').clearHoverPreview() }),
             ]],
         ]),
     }],
@@ -136,9 +136,9 @@ export const toolbarConfig: ReadonlyMap<ToolId, ToolbarEntry> = new Map<ToolId, 
         bindings: () => new Map<string, readonly Binding[]>([
             [TOP_TOOL, [
                 // 节点单击：标记待删，再点同一节点才删除
-                onPointer('left', 'click', { hit: 'node', run: () => useDeleteTool().selectNodeAtPointer() }),
+                onPointer('left', 'click', { hitKind: 'node', run: (data) => useDeleteTool().selectNodeAtPointer(data) }),
                 // 边单击：标记待删，再点同一边才删除
-                onPointer('left', 'click', { hit: 'edge', run: () => useDeleteTool().selectEdgeAtPointer() }),
+                onPointer('left', 'click', { hitKind: 'edge', run: (data) => useDeleteTool().selectEdgeAtPointer(data) }),
             ]],
         ]),
     }],
@@ -150,13 +150,13 @@ export const toolbarConfig: ReadonlyMap<ToolId, ToolbarEntry> = new Map<ToolId, 
         bindings: () => new Map<string, readonly Binding[]>([
             [TOP_TOOL, [
                 // 节点单击：拾取，进入 picked 子工具；节点在点击当刻吸附到光标
-                onPointer('left', 'click', { hit: 'node', run: () => useMoveNodeTool().pickAtPointer() }),
+                onPointer('left', 'click', { hitKind: 'node', run: (data) => useMoveNodeTool().pickAtPointer(data) }),
             ]],
             ['picked', [
                 // 任意单击：尝试放置，失败时保留拾取
                 onPointer('left', 'click', { run: () => useMoveNodeTool().placeAttempt() }),
                 // 移动：跟随指针刷新预览
-                onMove({ run: () => useMoveNodeTool().followPicked() }),
+                onMove({ run: (data) => useMoveNodeTool().followPicked(data) }),
             ]],
         ]),
     }],
@@ -170,7 +170,7 @@ export const toolbarConfig: ReadonlyMap<ToolId, ToolbarEntry> = new Map<ToolId, 
         bindings: () => new Map<string, readonly Binding[]>([
             [TOP_TOOL, [
                 // 节点单击：折叠或展开该节点的子图
-                onPointer('left', 'click', { hit: 'node', run: () => useFoldTool().toggleFoldAtPointer() }),
+                onPointer('left', 'click', { hitKind: 'node', run: (data) => useFoldTool().toggleFoldAtPointer(data) }),
             ]],
         ]),
     }],

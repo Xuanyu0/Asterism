@@ -12,10 +12,9 @@ import { ref, computed } from 'vue'
 
 import { useGraphStore } from '@/graph/graph_store'
 import { useGraphOperation } from '@/graph/use-case/useGraphOperation'
-import { reportToolHandlerRejection } from '@/graph/utils/data_integrity_reporter'
 import { gateDependencyCollapse } from '@/graph/use-case/semantic_gate'
-import { useInputState } from '@/input/input_state'
 
+import type { EventRuntimeData } from '@/input/types'
 import type { NodeId } from '@my-project/graph-engine'
 
 import type { ToolId, ToolHandler, ToolNotification } from '../../../types'
@@ -24,7 +23,7 @@ import type { ToolId, ToolHandler, ToolNotification } from '../../../types'
 export interface FoldToolAPI extends ToolHandler {
     // ── 供绑定表使用 ──
     /** 节点单击：按该节点当前折叠状态折叠或展开。 */
-    toggleFoldAtPointer(): void | Promise<void>
+    toggleFoldAtPointer(data: EventRuntimeData): void | Promise<void>
 }
 
 let singleton: FoldToolAPI | null = null
@@ -41,7 +40,6 @@ export function useFoldTool(): FoldToolAPI {
 export function createFoldTool(): FoldToolAPI {
     const graphStore = useGraphStore()
     const operations = useGraphOperation()
-    const inputState = useInputState()
     const id: ToolId = 'fold'
 
     const isActive = ref(false)
@@ -78,10 +76,10 @@ export function createFoldTool(): FoldToolAPI {
 
     // ── 供绑定表使用 ──
 
-    function toggleFoldAtPointer(): void | Promise<void> {
-        const nodeId = targetIdAtPointer('node')
-        if (nodeId === null) return
-        return toggleFold(nodeId)
+    function toggleFoldAtPointer(data: EventRuntimeData): void | Promise<void> {
+        const hit = data.pointer.hit
+        if (hit.kind !== 'node') return
+        return toggleFold(hit.id)
     }
 
     // ── 交互语义 ──
@@ -120,18 +118,6 @@ export function createFoldTool(): FoldToolAPI {
 
     function subTool(): string | null {
         return null
-    }
-
-    // ── 私有辅助 ──
-
-    // 命中种类不符或缺 id 时走开发者通道上报，不让命令静默失败
-    function targetIdAtPointer(expected: 'node' | 'edge'): string | null {
-        const { hit, targetId } = inputState.pointerState()
-        if (hit !== expected || !targetId) {
-            reportToolHandlerRejection(id, new Error(`命令需要命中 ${expected}，实际 hit=${hit}、id=${targetId}`))
-            return null
-        }
-        return targetId
     }
 
     // ── 公开 API ──

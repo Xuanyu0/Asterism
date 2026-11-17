@@ -1,8 +1,9 @@
 /**
- * input_state 的单元测试：修饰键规范顺序、命中变化通道、假设帧与重置命中。
+ * input_state 的单元测试：修饰键规范顺序、命中变化通道、条件补全与重置命中。
  */
 
 import { createInputState, useInputState } from './input_state'
+
 import type { HitChange } from './input_state'
 
 describe('input_state', () => {
@@ -53,90 +54,87 @@ describe('input_state', () => {
         const changes: HitChange[] = []
         state.subscribeHit((change) => changes.push(change))
 
-        state.setPointerState({ x: 1, y: 2 }, { hit: 'node', targetId: 'n1' })
+        state.setPointerState({ x: 1, y: 2 }, { kind: 'node', id: 'n1' })
         expect(changes).toHaveLength(1)
         expect(changes[0]).toEqual({
-            previous: { hit: 'none', targetId: undefined },
-            current: { hit: 'node', targetId: 'n1' },
+            previous: { kind: 'unknown' },
+            current: { kind: 'node', id: 'n1' },
         })
 
         // 位置变了、命中没变：不走命中通道
-        state.setPointerState({ x: 5, y: 6 }, { hit: 'node', targetId: 'n1' })
+        state.setPointerState({ x: 5, y: 6 }, { kind: 'node', id: 'n1' })
         expect(changes).toHaveLength(1)
 
-        state.setPointerState({ x: 5, y: 6 }, { hit: 'edge', targetId: 'e1' })
+        state.setPointerState({ x: 5, y: 6 }, { kind: 'edge', id: 'e1' })
         expect(changes).toHaveLength(2)
-        expect(changes[1]?.previous).toEqual({ hit: 'node', targetId: 'n1' })
-        expect(changes[1]?.current).toEqual({ hit: 'edge', targetId: 'e1' })
+        expect(changes[1]?.previous).toEqual({ kind: 'node', id: 'n1' })
+        expect(changes[1]?.current).toEqual({ kind: 'edge', id: 'e1' })
     })
 
-    test('指针状态：三个字段都同值时不发通用通知', () => {
+    test('指针状态：位置与命中都同值时不发通用通知', () => {
         const state = createInputState()
         let invalidations = 0
         state.subscribe(() => {
             invalidations += 1
         })
 
-        state.setPointerState({ x: 1, y: 2 }, { hit: 'node', targetId: 'n1' })
-        state.setPointerState({ x: 1, y: 2 }, { hit: 'node', targetId: 'n1' })
+        state.setPointerState({ x: 1, y: 2 }, { kind: 'node', id: 'n1' })
+        state.setPointerState({ x: 1, y: 2 }, { kind: 'node', id: 'n1' })
         expect(invalidations).toBe(1)
 
-        state.setPointerState({ x: 2, y: 2 }, { hit: 'node', targetId: 'n1' })
+        state.setPointerState({ x: 2, y: 2 }, { kind: 'node', id: 'n1' })
         expect(invalidations).toBe(2)
 
-        state.setPointerState({ x: 2, y: 2 }, { hit: 'edge', targetId: 'n1' })
+        state.setPointerState({ x: 2, y: 2 }, { kind: 'edge', id: 'n1' })
         expect(invalidations).toBe(3)
     })
 
     test('重置命中保留位置', () => {
         const state = createInputState()
-        state.setPointerState({ x: 10, y: 20 }, { hit: 'node', targetId: 'n1' })
+        state.setPointerState({ x: 10, y: 20 }, { kind: 'node', id: 'n1' })
 
         state.resetHit()
 
         expect(state.pointerState()).toEqual({
             position: { x: 10, y: 20 },
-            hit: 'none',
-            targetId: undefined,
+            hit: { kind: 'unknown' },
         })
     })
 
-    test('假设帧：补全此刻的命中与修饰键，键盘清掉自身那一位', () => {
+    test('条件补全：命中种类取自已持有的命中，键盘清掉自身那一位', () => {
         const state = createInputState()
         state.pressModifier('ctrl')
-        state.setPointerState({ x: 0, y: 0 }, { hit: 'node', targetId: 'n1' })
+        state.setPointerState({ x: 0, y: 0 }, { kind: 'node', id: 'n1' })
 
-        expect(state.completeEvent({ device: 'pointer', key: 'left', form: 'press' })).toEqual({
+        expect(state.completePattern({ device: 'pointer', key: 'left', form: 'press' })).toEqual({
             device: 'pointer',
             key: 'left',
             form: 'press',
-            hit: 'node',
+            hitKind: 'node',
             modifiers: 'ctrl',
         })
-        expect(state.completeEvent({ device: 'pointer', form: 'move' })).toEqual({
+        expect(state.completePattern({ device: 'pointer', form: 'move' })).toEqual({
             device: 'pointer',
             form: 'move',
             modifiers: 'ctrl',
         })
-        expect(state.completeEvent({ device: 'pointer', form: 'hover' })).toEqual({
+        expect(state.completePattern({ device: 'pointer', form: 'hover' })).toEqual({
             device: 'pointer',
             form: 'hover',
-            hit: 'node',
-            id: 'n1',
+            hitKind: 'node',
             modifiers: 'ctrl',
         })
-        expect(state.completeEvent({ device: 'pointer', form: 'wheel', delta: 16 })).toEqual({
+        expect(state.completePattern({ device: 'pointer', form: 'wheel' })).toEqual({
             device: 'pointer',
             form: 'wheel',
-            hit: 'node',
+            hitKind: 'node',
             modifiers: 'ctrl',
-            delta: 16,
         })
-        expect(state.completeEvent({ device: 'key', key: 'ctrl', form: 'press' })).toEqual({
+        expect(state.completePattern({ device: 'key', key: 'ctrl', form: 'press' })).toEqual({
             device: 'key',
             key: 'ctrl',
             form: 'press',
-            hit: 'node',
+            hitKind: 'node',
             modifiers: '',
         })
     })

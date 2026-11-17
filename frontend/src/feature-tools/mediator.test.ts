@@ -208,7 +208,7 @@ describe('useToolMediator 注册与 activeBindings', () => {
         const globalBinding = onWheel({ run: vi.fn() })
         mediator.setGlobalBindings([globalBinding])
 
-        const toolBinding = onPointer('left', 'click', { hit: 'node', run: vi.fn() })
+        const toolBinding = onPointer('left', 'click', { hitKind: 'node', run: vi.fn() })
         mediator.register(
             'add-real-node',
             makeEntry(makeHandler('add-real-node'), new Map<string, readonly Binding[]>([[TOP_TOOL, [toolBinding]]])),

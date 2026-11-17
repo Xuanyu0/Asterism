@@ -2,36 +2,24 @@
  * 画布级全局绑定表（`createGlobalBindingsOfCanvas`）的单元测试。
  *
  * @remarks
- * 输入状态、反馈呈现、中介者与图操作用例以假实现替换，
- * 用于分辨锚点来源、反馈文本与键盘 / 右键的落点。悬停三行已下沉到默认工具，本表不再有悬停。
+ * 反馈呈现、中介者与图操作用例以假实现替换；命中与位置直接构造观测传给命令，
+ * 不再铺垫输入状态 mock。用于分辨相机锚点来源、反馈文本与键盘 / 右键的落点。悬停三行已下沉到默认工具，本表不再有悬停。
  */
 
 import { createGlobalBindingsOfCanvas } from './global_bindings_of_canvas'
 
-import type { InputEvent, Point } from '@/input/types'
+import type { PointerRuntimeData, Point, EventRuntimeData } from '@/input/types'
 import type { Viewport } from '@/views/global-capabilities/viewport'
 
-const {
-    fakePointerState,
-    fakeShowFlash,
-    fakeOnRightClick,
-    fakeOnClearSelection,
-    fakeOnConfirmSelection,
-    fakeUndo,
-    fakeRedo,
-} = vi.hoisted(() => ({
-    fakePointerState: vi.fn(),
-    fakeShowFlash: vi.fn(),
-    fakeOnRightClick: vi.fn(),
-    fakeOnClearSelection: vi.fn(),
-    fakeOnConfirmSelection: vi.fn(),
-    fakeUndo: vi.fn(),
-    fakeRedo: vi.fn(),
-}))
-
-vi.mock('@/input/input_state', () => ({
-    useInputState: () => ({ pointerState: fakePointerState }),
-}))
+const { fakeShowFlash, fakeOnRightClick, fakeOnClearSelection, fakeOnConfirmSelection, fakeUndo, fakeRedo } =
+    vi.hoisted(() => ({
+        fakeShowFlash: vi.fn(),
+        fakeOnRightClick: vi.fn(),
+        fakeOnClearSelection: vi.fn(),
+        fakeOnConfirmSelection: vi.fn(),
+        fakeUndo: vi.fn(),
+        fakeRedo: vi.fn(),
+    }))
 
 vi.mock('./ui-feedback/flash_feedback', () => ({
     showFlash: fakeShowFlash,
@@ -49,8 +37,21 @@ vi.mock('@/graph/use-case/useGraphOperation', () => ({
     useGraphOperation: () => ({ undo: fakeUndo, redo: fakeRedo }),
 }))
 
+/** 由观测字段覆盖项构造运行期观测；缺省为未识别命中、零滚动、原点。 */
+function observe(overrides: Partial<PointerRuntimeData> = {}): EventRuntimeData {
+    return {
+        pointer: {
+            renderedPosition: { x: 0, y: 0 },
+            modelPosition: { x: 0, y: 0 },
+            hit: { kind: 'unknown' },
+            delta: 0,
+            ...overrides,
+        },
+        key: { key: '', modifiers: '' },
+    }
+}
+
 beforeEach(() => {
-    fakePointerState.mockReset()
     fakeShowFlash.mockReset()
     fakeOnRightClick.mockReset()
     fakeOnClearSelection.mockReset()
@@ -115,12 +116,11 @@ test('产出十条绑定：相机三条、缩放一条、右键一条、键盘�
     expect(bindings.slice(5).map((binding) => binding.when.modifiers)).toEqual(['*', '*', '*', 'ctrl', 'ctrl'])
 })
 
-test('中键按下：以输入状态的指针位置开始平移会话', () => {
+test('中键按下：以观测的渲染坐标开始平移会话', () => {
     const { viewport, beginPan } = fakeViewport()
-    fakePointerState.mockReturnValue({ position: { x: 12, y: 34 }, hit: 'none' })
     const [middlePress] = createGlobalBindingsOfCanvas({ viewport })
 
-    middlePress?.run({ device: 'pointer', key: 'middle', form: 'press', hit: 'none', modifiers: '' })
+    middlePress?.run(observe({ renderedPosition: { x: 12, y: 34 } }))
 
     expect(beginPan).toHaveBeenCalledWith({ x: 12, y: 34 })
 })
@@ -129,38 +129,27 @@ test('中键松开与中止：都结束平移会话', () => {
     const { viewport, endPan } = fakeViewport()
     const [, middleRelease, middleAbort] = createGlobalBindingsOfCanvas({ viewport })
 
-    middleRelease?.run({ device: 'pointer', key: 'middle', form: 'release', hit: 'none', modifiers: '' })
-    middleAbort?.run({ device: 'pointer', key: 'middle', form: 'abort', hit: 'none', modifiers: '' })
+    middleRelease?.run(observe())
+    middleAbort?.run(observe())
 
     expect(endPan).toHaveBeenCalledTimes(2)
 })
 
 test('滚轮绑定：滚动量原样交给相机能力', () => {
     const { viewport, zoomByDelta } = fakeViewport()
-    fakePointerState.mockReturnValue({ position: { x: 42, y: 17 }, hit: 'none' })
     const [, , , wheel] = createGlobalBindingsOfCanvas({ viewport })
 
-    wheel?.run({ device: 'pointer', form: 'wheel', hit: 'none', modifiers: '', delta: -120 })
+    wheel?.run(observe({ renderedPosition: { x: 42, y: 17 }, delta: -120 }))
 
     expect(zoomByDelta).toHaveBeenCalledTimes(1)
     expect(zoomByDelta).toHaveBeenCalledWith(-120, { x: 42, y: 17 })
 })
 
-test('滚轮绑定：锚点取自输入状态，事件上另带的位置字段被忽略', () => {
+test('滚轮绑定：锚点取自观测的渲染坐标，模型坐标不参与', () => {
     const { viewport, zoomByDelta } = fakeViewport()
-    fakePointerState.mockReturnValue({ position: { x: 7, y: 9 }, hit: 'edge', targetId: 'edge-ab' })
     const [, , , wheel] = createGlobalBindingsOfCanvas({ viewport })
 
-    const eventWithPosition = {
-        device: 'pointer',
-        form: 'wheel',
-        hit: 'none',
-        modifiers: '',
-        delta: 100,
-        position: { x: 500, y: 500 },
-    } as unknown as InputEvent
-
-    wheel?.run(eventWithPosition)
+    wheel?.run(observe({ renderedPosition: { x: 7, y: 9 }, modelPosition: { x: 500, y: 500 }, delta: 100 }))
 
     expect(zoomByDelta).toHaveBeenCalledWith(100, { x: 7, y: 9 })
 })
@@ -180,7 +169,7 @@ test('右键单击：节点上的单击也退出工具，一次单击只退出�
     const { viewport } = fakeViewport()
     const [, , , , rightClick] = createGlobalBindingsOfCanvas({ viewport })
 
-    rightClick?.run({ device: 'pointer', key: 'right', form: 'click', hit: 'node', modifiers: 'shift' })
+    rightClick?.run(observe({ hit: { kind: 'node', id: 'n1' } }))
 
     expect(fakeOnRightClick).toHaveBeenCalledTimes(1)
 })
@@ -189,9 +178,9 @@ test('Esc 清空选中，Space 与 Enter 各确认一次，均不看修饰键', 
     const { viewport } = fakeViewport()
     const [, , , , , escape, space, enter] = createGlobalBindingsOfCanvas({ viewport })
 
-    escape?.run({ device: 'key', key: 'escape', form: 'press', hit: 'none', modifiers: 'shift' })
-    space?.run({ device: 'key', key: 'space', form: 'press', hit: 'none', modifiers: 'ctrl+shift' })
-    enter?.run({ device: 'key', key: 'enter', form: 'press', hit: 'none', modifiers: '' })
+    escape?.run(observe())
+    space?.run(observe())
+    enter?.run(observe())
 
     expect(fakeOnClearSelection).toHaveBeenCalledTimes(1)
     expect(fakeOnConfirmSelection).toHaveBeenCalledTimes(2)
@@ -201,8 +190,8 @@ test('Ctrl+Z 撤销、Ctrl+Y 重做：各触发一次', async () => {
     const { viewport } = fakeViewport()
     const [, , , , , , , , undoBinding, redoBinding] = createGlobalBindingsOfCanvas({ viewport })
 
-    await undoBinding?.run({ device: 'key', key: 'z', form: 'press', hit: 'none', modifiers: 'ctrl' })
-    await redoBinding?.run({ device: 'key', key: 'y', form: 'press', hit: 'none', modifiers: 'ctrl' })
+    await undoBinding?.run(observe())
+    await redoBinding?.run(observe())
 
     expect(fakeUndo).toHaveBeenCalledTimes(1)
     expect(fakeRedo).toHaveBeenCalledTimes(1)

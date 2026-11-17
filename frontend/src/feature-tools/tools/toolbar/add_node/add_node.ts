@@ -6,7 +6,7 @@
  * 2. 占位节点必须带 add-node-preview class（events: 'no'），否则指针下方的命中会被占位节点污染，空白单击再也收不到。
  * 3. 空白单击将预览节点定格在模型位置并创建 DraftNode；confirm 前画布保留预览节点，提交后无缝替换为真实节点。
  * 4. onConfirmFloatingWindowEdit 先经 semantic_gate.gateNodeAddition（空标签 / 碰撞）→ 通过才写入；命中则保留 draft。
- * 5. 跟手来自移动绑定加 `useRenderer().toModelPosition`。
+ * 5. 跟手用的模型坐标直接读观测里的 `modelPosition`，不再回读输入状态或调渲染层换算。
  */
 
 import { ref, computed } from 'vue'
@@ -18,8 +18,8 @@ import { computeNodeRadiusOverrides } from '@/graph/utils/node_radius'
 import { generateNodeId } from '@my-project/graph-engine'
 import { useRenderer } from '@/cytoscape/useRenderer'
 import { previewAddNode } from '@/feature-tools/preview/preview_engine'
-import { useInputState } from '@/input/input_state'
 
+import type { EventRuntimeData } from '@/input/types'
 import type { KnowledgeNodeData, KnowledgeNodeKind, NodeId, NodePosition } from '@my-project/graph-engine'
 
 import type { ToolId, ToolHandler, ToolNotification } from '../../../types'
@@ -46,10 +46,10 @@ export interface DraftNode {
 /** 添加节点工具的对外 API：在 ToolHandler 契约上追加供绑定表使用的命令与视图消费成员。 */
 export interface AddNodeToolAPI extends ToolHandler {
     // ── 供绑定表使用 ──
-    /** 在指针处定格占位节点并生成草稿；位置碰撞则提示用户。 */
-    freezeDraftAtPointer(): void
-    /** 无草稿时刷新指针下的占位节点预览，有草稿时不动。 */
-    previewDraftAtPointer(): void
+    /** 在观测的模型坐标处定格占位节点并生成草稿；位置碰撞则提示用户。 */
+    freezeDraftAtPointer(data: EventRuntimeData): void
+    /** 无草稿时刷新观测模型坐标下的占位节点预览，有草稿时不动。 */
+    previewDraftAtPointer(data: EventRuntimeData): void
 
     // ── 视图消费 ──
     /** 浮空窗编辑的节点草稿；null = 无草稿、无浮空窗。 */
@@ -87,8 +87,7 @@ export function useAddNodeTool(kind: 'real' | 'virtual'): AddNodeToolAPI {
 export function createAddNodeTool(kind: 'real' | 'virtual'): AddNodeToolAPI {
     const graphStore = useGraphStore()
     const operations = useGraphOperation()
-    const { syncFromGraphData, setOwnerClasses, clearAllPreviews, toModelPosition } = useRenderer()
-    const inputState = useInputState()
+    const { syncFromGraphData, setOwnerClasses, clearAllPreviews } = useRenderer()
 
     const id: ToolId = kind === 'real' ? 'add-real-node' : 'add-virtual-node'
 
@@ -135,21 +134,16 @@ export function createAddNodeTool(kind: 'real' | 'virtual'): AddNodeToolAPI {
 
     // ── 供绑定表使用 ──
 
-    function freezeDraftAtPointer(): void {
-        freezeDraft(currentModelPosition())
+    function freezeDraftAtPointer(data: EventRuntimeData): void {
+        freezeDraft(data.pointer.modelPosition)
     }
 
-    function previewDraftAtPointer(): void {
+    function previewDraftAtPointer(data: EventRuntimeData): void {
         if (draftNode.value !== null) return
-        applyAddNodePreview(currentModelPosition())
+        applyAddNodePreview(data.pointer.modelPosition)
     }
 
     // ── 交互语义 ──
-
-    /** 当前指针的模型坐标；点击定格与移动预览共用。 */
-    function currentModelPosition(): NodePosition {
-        return toModelPosition(inputState.pointerState().position)
-    }
 
     function freezeDraft(pos: NodePosition): void {
         // 点击落定：定格预览节点在点击位置。若该位置碰撞，直接报错拒绝，不进入浮空窗编辑。

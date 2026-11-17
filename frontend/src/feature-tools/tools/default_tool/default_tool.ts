@@ -10,12 +10,11 @@ import { ref } from 'vue'
 
 import { useGraphStore } from '@/graph/graph_store'
 import { useGraphOperation } from '@/graph/use-case/useGraphOperation'
-import { reportToolHandlerRejection } from '@/graph/utils/data_integrity_reporter'
 import { useCanvasFocus } from '@/composables/useCanvasFocus'
 import { useFloatingWindow } from '@/composables/useFloatingWindow'
 import { useRenderer } from '@/cytoscape/useRenderer'
-import { useInputState } from '@/input/input_state'
 
+import type { EventRuntimeData } from '@/input/types'
 import type { NodeData, EdgeData, KnowledgeNodeData, NodeId, EdgeId } from '@my-project/graph-engine'
 import type { ToolHandler, ToolId } from '../../types'
 
@@ -23,13 +22,13 @@ import type { ToolHandler, ToolId } from '../../types'
 export interface DefaultToolAPI extends ToolHandler {
     // ── 供绑定表使用 ──
     /** 节点单击：打开该节点的浮空窗。 */
-    openNodeAtPointer(): void
+    openNodeAtPointer(data: EventRuntimeData): void
     /** 边单击：打开该边的浮空窗。 */
-    openEdgeAtPointer(): void
+    openEdgeAtPointer(data: EventRuntimeData): void
     /** 节点双击：按引用节点优先、抽象节点次之的顺序导航到关联图谱。 */
-    navigateAtPointer(): void | Promise<void>
-    /** 声明标签聚焦的元素；传 null 表示清空。 */
-    declareFocus(elementId: string | null): void
+    navigateAtPointer(data: EventRuntimeData): void | Promise<void>
+    /** 按悬停命中声明标签聚焦：命中节点则聚焦，其余清空。 */
+    declareFocus(data: EventRuntimeData): void
 
     // ── 视图消费 ──
     /** 浮空窗当前展示的节点或边；null = 无浮空窗。 */
@@ -55,7 +54,6 @@ export function createDefaultTool(): DefaultToolAPI {
     const canvasFocus = useCanvasFocus()
     const floatingWindow = useFloatingWindow()
     const { setOwnerClasses } = useRenderer()
-    const inputState = useInputState()
     const id: ToolId = 'default'
 
     const isActive = ref(false)
@@ -67,33 +65,34 @@ export function createDefaultTool(): DefaultToolAPI {
     }
 
     function deactivate(): void {
-        declareFocus(null)
+        applyFocus(null)
         isActive.value = false
     }
 
     // ── 供绑定表使用 ──
 
-    function openNodeAtPointer(): void {
-        const nodeId = targetIdAtPointer('node')
-        if (nodeId === null) return
-        openNodeWindow(nodeId)
+    function openNodeAtPointer(data: EventRuntimeData): void {
+        const hit = data.pointer.hit
+        if (hit.kind !== 'node') return
+        openNodeWindow(hit.id)
     }
 
-    function openEdgeAtPointer(): void {
-        const edgeId = targetIdAtPointer('edge')
-        if (edgeId === null) return
-        openEdgeWindow(edgeId)
+    function openEdgeAtPointer(data: EventRuntimeData): void {
+        const hit = data.pointer.hit
+        if (hit.kind !== 'edge') return
+        openEdgeWindow(hit.id)
     }
 
-    function navigateAtPointer(): void | Promise<void> {
-        const nodeId = targetIdAtPointer('node')
-        if (nodeId === null) return
-        return navigate(nodeId)
+    function navigateAtPointer(data: EventRuntimeData): void | Promise<void> {
+        const hit = data.pointer.hit
+        if (hit.kind !== 'node') return
+        return navigate(hit.id)
     }
 
-    /** 声明标签聚焦：命中元素就声明它，否则清空。 */
-    function declareFocus(elementId: string | null): void {
-        setOwnerClasses('hover', elementId === null ? [] : [elementId], 'label-focus')
+    /** 按悬停命中声明标签聚焦：命中节点就聚焦它，其余（边 / 未识别）清空。 */
+    function declareFocus(data: EventRuntimeData): void {
+        const hit = data.pointer.hit
+        applyFocus(hit.kind === 'node' ? hit.id : null)
     }
 
     // ── 交互语义 ──
@@ -208,14 +207,8 @@ export function createDefaultTool(): DefaultToolAPI {
         return 'source' in data && 'target' in data
     }
 
-    // 命中种类不符或缺 id 时走开发者通道上报，不让命令静默失败
-    function targetIdAtPointer(expected: 'node' | 'edge'): string | null {
-        const { hit, targetId } = inputState.pointerState()
-        if (hit !== expected || !targetId) {
-            reportToolHandlerRejection(id, new Error(`命令需要命中 ${expected}，实际 hit=${hit}、id=${targetId}`))
-            return null
-        }
-        return targetId
+    function applyFocus(elementId: string | null): void {
+        setOwnerClasses('hover', elementId === null ? [] : [elementId], 'label-focus')
     }
 
     // ── 公开 API ──

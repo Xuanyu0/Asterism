@@ -4,24 +4,26 @@
  * @remarks
  * jsdom 26 没有 `PointerEvent` 构造器与指针捕获 API：用例用 `MouseEvent` 补 `pointerId`
  * 与假容器驱动，捕获入口只验证“缺 API 时安全跳过”。
+ * 分派载体同时带条件侧与观测侧；坐标换算在测试里按恒等注入。
  */
 
-import type { CapturerHandle } from './event_capturer'
 import { attachEventCapturer } from './event_capturer'
 import { useInputState } from './input_state'
-import type { HitProbe, InputEvent, Point } from './types'
+
+import type { CapturerHandle } from './event_capturer'
+import type { DispatchedInput, EventPattern, Hit, Point } from './types'
 
 const CONTAINER_SIZE = 200
 
 interface Harness {
     container: HTMLDivElement
-    events: InputEvent[]
+    events: DispatchedInput[]
     /** 无条件出口每次收到的位置，按调用顺序。 */
     moves: Point[]
     /** 分派与出口的调用顺序，用来验证出口排在分派之后。 */
     order: string[]
     handle: CapturerHandle
-    setHit(probe: HitProbe): void
+    setHit(hit: Hit): void
     setAccepted(accepted: boolean): void
 }
 
@@ -51,16 +53,17 @@ function createHarness(): Harness {
             toJSON: () => ({}),
         }) as DOMRect
 
-    let hit: HitProbe = { hit: 'none' }
+    let hit: Hit = { kind: 'unknown' }
     let accepted = true
-    const events: InputEvent[] = []
+    const events: DispatchedInput[] = []
     const moves: Point[] = []
     const order: string[] = []
     const handle = attachEventCapturer({
         container,
         resolveHit: () => hit,
-        dispatch: (event) => {
-            events.push(event)
+        toModelPosition: (position) => position,
+        dispatch: (dispatched) => {
+            events.push(dispatched)
             order.push('dispatch')
             return accepted
         },
@@ -76,8 +79,8 @@ function createHarness(): Harness {
         moves,
         order,
         handle,
-        setHit: (probe) => {
-            hit = probe
+        setHit: (next) => {
+            hit = next
         },
         setAccepted: (next) => {
             accepted = next
@@ -108,24 +111,28 @@ function wheelEvent(options: WheelEventInit): WheelEvent {
     return new WheelEvent('wheel', { bubbles: true, cancelable: true, ...options })
 }
 
-function forms(events: readonly InputEvent[]): string[] {
-    return events.map((event) => event.form)
+function forms(events: readonly DispatchedInput[]): string[] {
+    return events.map((dispatched) => dispatched.pattern.form)
 }
 
-function keys(events: readonly InputEvent[]): (string | undefined)[] {
-    return events.map((event) => ('key' in event ? event.key : undefined))
+function keys(events: readonly DispatchedInput[]): (string | undefined)[] {
+    return events.map((dispatched) => ('key' in dispatched.pattern ? dispatched.pattern.key : undefined))
 }
 
-function eventsOfForm(form: InputEvent['form']): InputEvent[] {
-    return harness.events.filter((event) => event.form === form)
+function hitKinds(events: readonly DispatchedInput[]): (string | undefined)[] {
+    return events.map((dispatched) => ('hitKind' in dispatched.pattern ? dispatched.pattern.hitKind : undefined))
+}
+
+function eventsOfForm(form: EventPattern['form']): DispatchedInput[] {
+    return harness.events.filter((dispatched) => dispatched.pattern.form === form)
 }
 
 describe('event_capturer', () => {
     beforeEach(() => {
         const state = useInputState()
         state.clearModifiers()
-        // 位置与命中一次写全，setPointerState 已经清掉上一次用例残留的 targetId
-        state.setPointerState({ x: 0, y: 0 }, { hit: 'none' })
+        // 位置与命中一次写全，setPointerState 已经清掉上一次用例残留的命中
+        state.setPointerState({ x: 0, y: 0 }, { kind: 'unknown' })
         harness = createHarness()
     })
 
@@ -151,7 +158,7 @@ describe('event_capturer', () => {
 
         const releases = eventsOfForm('release')
         expect(releases).toHaveLength(1)
-        expect(releases[0]).toMatchObject({ key: 'left' })
+        expect(releases[0]?.pattern).toMatchObject({ key: 'left' })
     })
 
     test('画布外按下后拖入：只采纳掩码，不伪造按下', () => {
@@ -229,7 +236,7 @@ describe('event_capturer', () => {
     test('正常松开后的隐式捕获丢失不当中止，修饰键与命中保留', () => {
         const state = useInputState()
         state.pressModifier('ctrl')
-        harness.setHit({ hit: 'node', targetId: 'n1' })
+        harness.setHit({ kind: 'node', id: 'n1' })
 
         harness.container.dispatchEvent(pointerEvent('pointerdown', { button: 0, buttons: 1 }))
         harness.container.dispatchEvent(pointerEvent('pointerup', { button: 0, buttons: 0 }))
@@ -237,92 +244,103 @@ describe('event_capturer', () => {
 
         expect(eventsOfForm('abort')).toHaveLength(0)
         expect(state.modifierState()).toBe('ctrl')
-        expect(state.pointerState()).toMatchObject({ hit: 'node', targetId: 'n1' })
+        expect(state.pointerState().hit).toEqual({ kind: 'node', id: 'n1' })
     })
 
     test('指针离开容器：命中归零，重算命中不复活', () => {
-        harness.setHit({ hit: 'node', targetId: 'n1' })
+        harness.setHit({ kind: 'node', id: 'n1' })
         harness.container.dispatchEvent(pointerEvent('pointermove', { clientX: 10, clientY: 10 }))
-        expect(useInputState().pointerState().hit).toBe('node')
+        expect(useInputState().pointerState().hit).toEqual({ kind: 'node', id: 'n1' })
 
         harness.container.dispatchEvent(new MouseEvent('pointerleave'))
 
-        expect(useInputState().pointerState()).toMatchObject({ hit: 'none', position: { x: 10, y: 10 } })
-        expect(eventsOfForm('hover').map((event) => (event.form === 'hover' ? event.hit : undefined))).toEqual([
-            'node',
-            'none',
-        ])
+        expect(useInputState().pointerState()).toMatchObject({ hit: { kind: 'unknown' }, position: { x: 10, y: 10 } })
+        expect(hitKinds(eventsOfForm('hover'))).toEqual(['node', 'unknown'])
 
         harness.handle.recomputeHit()
-        expect(useInputState().pointerState().hit).toBe('none')
+        expect(useInputState().pointerState().hit).toEqual({ kind: 'unknown' })
     })
 
     test('单击：同元素且位移小于 8px 才产生', () => {
-        harness.setHit({ hit: 'node', targetId: 'n1' })
+        harness.setHit({ kind: 'node', id: 'n1' })
         harness.container.dispatchEvent(pointerEvent('pointerdown', { clientX: 10, clientY: 10, buttons: 1 }))
         harness.container.dispatchEvent(pointerEvent('pointerup', { clientX: 13, clientY: 10, button: 0, buttons: 0 }))
 
         const clicks = eventsOfForm('click')
         expect(clicks).toHaveLength(1)
         expect(forms(harness.events)).toEqual(['hover', 'press', 'release', 'click'])
-        expect(clicks[0]).toMatchObject({ key: 'left', hit: 'node' })
+        expect(clicks[0]?.pattern).toMatchObject({ key: 'left', hitKind: 'node' })
     })
 
     test('单击：位移达到 8px 或换了元素都不产生', () => {
-        harness.setHit({ hit: 'node', targetId: 'n1' })
+        harness.setHit({ kind: 'node', id: 'n1' })
         harness.container.dispatchEvent(pointerEvent('pointerdown', { clientX: 10, clientY: 10, buttons: 1 }))
         harness.container.dispatchEvent(pointerEvent('pointerup', { clientX: 18, clientY: 10, button: 0, buttons: 0 }))
         expect(eventsOfForm('click')).toHaveLength(0)
 
         harness.container.dispatchEvent(pointerEvent('pointerdown', { clientX: 10, clientY: 10, buttons: 1 }))
-        harness.setHit({ hit: 'node', targetId: 'n2' })
+        harness.setHit({ kind: 'node', id: 'n2' })
         harness.container.dispatchEvent(pointerEvent('pointerup', { clientX: 10, clientY: 10, button: 0, buttons: 0 }))
         expect(eventsOfForm('click')).toHaveLength(0)
     })
 
-    test('单击：命中非空白但两侧都缺元素 id 时不产生', () => {
-        harness.setHit({ hit: 'node' })
+    test('单击：两个“未识别”命中视为同一元素，仍产生单击', () => {
+        harness.setHit({ kind: 'unknown' })
         harness.container.dispatchEvent(pointerEvent('pointerdown', { clientX: 10, clientY: 10, buttons: 1 }))
         harness.container.dispatchEvent(pointerEvent('pointerup', { clientX: 10, clientY: 10, button: 0, buttons: 0 }))
 
-        expect(eventsOfForm('click')).toHaveLength(0)
+        expect(eventsOfForm('click')).toHaveLength(1)
     })
 
     test('滚轮：行 ×16、页 ×100，并拦下浏览器默认', () => {
         const line = wheelEvent({ deltaY: 3, deltaMode: 1 })
         harness.container.dispatchEvent(line)
-        expect(harness.events[0]).toMatchObject({ form: 'wheel', delta: 48 })
+        expect(harness.events[0]?.pattern.form).toBe('wheel')
+        expect(harness.events[0]?.data.pointer.delta).toBe(48)
         expect(line.defaultPrevented).toBe(true)
 
         harness.container.dispatchEvent(wheelEvent({ deltaY: 2, deltaMode: 2 }))
-        expect(harness.events[1]).toMatchObject({ form: 'wheel', delta: 200 })
+        expect(harness.events[1]?.data.pointer.delta).toBe(200)
 
         harness.container.dispatchEvent(wheelEvent({ deltaY: 7, deltaMode: 0 }))
-        expect(harness.events[2]).toMatchObject({ form: 'wheel', delta: 7 })
+        expect(harness.events[2]?.data.pointer.delta).toBe(7)
     })
 
     test('双击：只搬运原生事件，命中取投递时刻的值', () => {
-        harness.setHit({ hit: 'edge', targetId: 'e1' })
+        harness.setHit({ kind: 'edge', id: 'e1' })
         harness.container.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, clientX: 5, clientY: 5 }))
 
-        expect(eventsOfForm('double-click')[0]).toMatchObject({
+        expect(eventsOfForm('double-click')[0]?.pattern).toMatchObject({
             device: 'pointer',
             key: 'left',
             form: 'double-click',
-            hit: 'edge',
+            hitKind: 'edge',
         })
     })
 
-    test('移动：画布外一律按空白处理，位置照常更新', () => {
-        harness.setHit({ hit: 'node', targetId: 'n1' })
+    test('移动：画布外一律按未识别处理，位置照常更新', () => {
+        harness.setHit({ kind: 'node', id: 'n1' })
         harness.container.dispatchEvent(pointerEvent('pointermove', { clientX: 500, clientY: 10 }))
 
-        // 命中与上一份状态同为空白，不投悬停；移动本身也不再携带命中
-        expect(harness.events).toEqual([{ device: 'pointer', form: 'move', modifiers: '' }])
+        // 命中与上一份状态同为未识别，不投悬停；移动声明本身没有命中维度，观测携带真实命中
+        expect(harness.events).toEqual([
+            {
+                pattern: { device: 'pointer', form: 'move', modifiers: '' },
+                data: {
+                    pointer: {
+                        renderedPosition: { x: 500, y: 10 },
+                        modelPosition: { x: 500, y: 10 },
+                        hit: { kind: 'unknown' },
+                        delta: 0,
+                    },
+                    key: { key: '', modifiers: '' },
+                },
+            },
+        ])
         expect(useInputState().pointerState().position).toEqual({ x: 500, y: 10 })
     })
 
-    test('无条件出口：每次移动在分派之后调用一次，位置取容器局部坐标', () => {
+    test('无条件出口：每次移动在分派之后调用一次，位置取渲染坐标', () => {
         harness.container.dispatchEvent(pointerEvent('pointermove', { clientX: 30, clientY: 40 }))
 
         expect(harness.order).toEqual(['dispatch', 'move-outlet'])
@@ -330,7 +348,7 @@ describe('event_capturer', () => {
     })
 
     test('无条件出口：命中变化时悬停与移动都投递完才转发', () => {
-        harness.setHit({ hit: 'node', targetId: 'n1' })
+        harness.setHit({ kind: 'node', id: 'n1' })
         harness.container.dispatchEvent(pointerEvent('pointermove', { clientX: 10, clientY: 10 }))
 
         expect(harness.order).toEqual(['dispatch', 'dispatch', 'move-outlet'])
@@ -351,42 +369,52 @@ describe('event_capturer', () => {
     })
 
     test('悬停：命中变化时先投悬停，再投移动', () => {
-        harness.setHit({ hit: 'node', targetId: 'n1' })
+        harness.setHit({ kind: 'node', id: 'n1' })
         harness.container.dispatchEvent(pointerEvent('pointermove', { clientX: 10, clientY: 10 }))
         harness.container.dispatchEvent(pointerEvent('pointermove', { clientX: 11, clientY: 10 }))
 
         expect(forms(harness.events)).toEqual(['hover', 'move', 'move'])
-        expect(harness.events[0]).toEqual({
+        expect(harness.events[0]?.pattern).toEqual({
             device: 'pointer',
             form: 'hover',
-            hit: 'node',
-            id: 'n1',
+            hitKind: 'node',
             modifiers: '',
         })
+        expect(harness.events[0]?.data.pointer.hit).toEqual({ kind: 'node', id: 'n1' })
     })
 
-    test('悬停：换成另一个元素、换成空白都各投一条', () => {
-        harness.setHit({ hit: 'node', targetId: 'n1' })
+    test('悬停：换成另一个元素、换成未识别都各投一条', () => {
+        harness.setHit({ kind: 'node', id: 'n1' })
         harness.container.dispatchEvent(pointerEvent('pointermove', { clientX: 10, clientY: 10 }))
 
-        harness.setHit({ hit: 'edge', targetId: 'e1' })
+        harness.setHit({ kind: 'edge', id: 'e1' })
         harness.container.dispatchEvent(pointerEvent('pointermove', { clientX: 11, clientY: 10 }))
 
-        harness.setHit({ hit: 'none' })
+        harness.setHit({ kind: 'unknown' })
         harness.container.dispatchEvent(pointerEvent('pointermove', { clientX: 12, clientY: 10 }))
 
-        expect(eventsOfForm('hover').map((event) => (event.form === 'hover' ? event.hit : undefined))).toEqual([
-            'node',
-            'edge',
-            'none',
-        ])
-        expect(eventsOfForm('hover')[2]).toEqual({
+        expect(hitKinds(eventsOfForm('hover'))).toEqual(['node', 'edge', 'unknown'])
+        expect(eventsOfForm('hover')[2]?.pattern).toEqual({
             device: 'pointer',
             form: 'hover',
-            hit: 'none',
-            id: undefined,
+            hitKind: 'unknown',
             modifiers: '',
         })
+        expect(eventsOfForm('hover')[2]?.data.pointer.hit).toEqual({ kind: 'unknown' })
+    })
+
+    test('同一次分派：条件侧命中种类与观测侧命中种类一致', () => {
+        harness.setHit({ kind: 'node', id: 'n1' })
+        harness.container.dispatchEvent(
+            pointerEvent('pointerdown', { clientX: 10, clientY: 10, button: 0, buttons: 1 }),
+        )
+
+        expect(harness.events.length).toBeGreaterThan(0)
+        for (const dispatched of harness.events) {
+            if ('hitKind' in dispatched.pattern) {
+                expect(dispatched.pattern.hitKind).toBe(dispatched.data.pointer.hit.kind)
+            }
+        }
     })
 
     test('键盘：控件内不产事件', () => {
@@ -439,7 +467,7 @@ describe('event_capturer', () => {
         window.dispatchEvent(keyboardEvent('keydown', 'Control'))
 
         expect(keys(harness.events)).toEqual(['a', 'space', 'escape', 'ctrl'])
-        expect(harness.events[3]).toMatchObject({ form: 'press', modifiers: '' })
+        expect(harness.events[3]?.pattern).toMatchObject({ form: 'press', modifiers: '' })
     })
 
     test('键盘：修饰键自身按下时清掉自己那一位', () => {
@@ -447,7 +475,7 @@ describe('event_capturer', () => {
         window.dispatchEvent(keyboardEvent('keydown', 'a'))
         window.dispatchEvent(keyboardEvent('keyup', 'Shift'))
 
-        expect(harness.events.map((event) => event.modifiers)).toEqual(['', 'shift', ''])
+        expect(harness.events.map((dispatched) => dispatched.pattern.modifiers)).toEqual(['', 'shift', ''])
     })
 
     test('键盘：只在有人接住后拦默认，Alt 单独按下无条件拦', () => {
@@ -463,30 +491,48 @@ describe('event_capturer', () => {
     })
 
     test('键盘：命中取最近一次指针位置的命中', () => {
-        harness.setHit({ hit: 'node', targetId: 'n1' })
+        harness.setHit({ kind: 'node', id: 'n1' })
         harness.container.dispatchEvent(pointerEvent('pointermove', { clientX: 10, clientY: 10 }))
         window.dispatchEvent(keyboardEvent('keydown', 'a'))
 
-        expect(eventsOfForm('press')[0]).toMatchObject({ device: 'key', form: 'press', hit: 'node' })
+        expect(eventsOfForm('press')[0]?.pattern).toMatchObject({ device: 'key', form: 'press', hitKind: 'node' })
+    })
+
+    test('观测：键盘事件下 key 分支含本次按键与当前修饰键', () => {
+        window.dispatchEvent(keyboardEvent('keydown', 'Control'))
+        window.dispatchEvent(keyboardEvent('keydown', 'a'))
+
+        const presses = eventsOfForm('press')
+        // 修饰键自身被按下时排除自己那一位；随后 a 在 ctrl 仍按住时读到当前组合
+        expect(presses[0]?.data.key).toEqual({ key: 'ctrl', modifiers: '' })
+        expect(presses[1]?.data.key).toEqual({ key: 'a', modifiers: 'ctrl' })
+    })
+
+    test('观测：指针事件下 key 分支为空键，修饰键为真实值', () => {
+        useInputState().pressModifier('ctrl')
+        harness.container.dispatchEvent(pointerEvent('pointermove', { clientX: 10, clientY: 10 }))
+
+        expect(eventsOfForm('move')[0]?.data.key).toEqual({ key: '', modifiers: 'ctrl' })
     })
 
     test('重算命中：只读当前指针位置，不订阅任何外部变化', () => {
         harness.container.dispatchEvent(pointerEvent('pointermove', { clientX: 10, clientY: 10 }))
-        expect(useInputState().pointerState().hit).toBe('none')
+        expect(useInputState().pointerState().hit).toEqual({ kind: 'unknown' })
 
-        harness.setHit({ hit: 'edge', targetId: 'e1' })
+        harness.setHit({ kind: 'edge', id: 'e1' })
         harness.handle.recomputeHit()
 
-        expect(useInputState().pointerState()).toMatchObject({ hit: 'edge', targetId: 'e1' })
+        expect(useInputState().pointerState().hit).toEqual({ kind: 'edge', id: 'e1' })
         // 图同步后命中变了：补投一条悬停，让消费者跟上新的命中
-        expect(eventsOfForm('hover')[0]).toMatchObject({ form: 'hover', hit: 'edge', id: 'e1' })
+        expect(eventsOfForm('hover')[0]?.pattern).toMatchObject({ form: 'hover', hitKind: 'edge' })
+        expect(eventsOfForm('hover')[0]?.data.pointer.hit).toEqual({ kind: 'edge', id: 'e1' })
     })
 
     test('重算命中：从未采样时不造命中', () => {
-        harness.setHit({ hit: 'node', targetId: 'n1' })
+        harness.setHit({ kind: 'node', id: 'n1' })
         harness.handle.recomputeHit()
 
-        expect(useInputState().pointerState().hit).toBe('none')
+        expect(useInputState().pointerState().hit).toEqual({ kind: 'unknown' })
     })
 
     test('指针捕获入口：容器缺 API 时安全跳过，有 API 时转交', () => {

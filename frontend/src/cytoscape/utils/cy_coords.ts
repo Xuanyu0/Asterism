@@ -1,5 +1,5 @@
 /**
- * 容器局部坐标到模型坐标的换算。
+ * 渲染坐标到模型坐标的换算。
  *
  * @remarks
  * Cytoscape 的视口变换是 `容器点位 = 模型点位 × zoom + pan`；
@@ -9,9 +9,9 @@
 import type { Point } from '@/input/types'
 
 /**
- * 把容器局部坐标换算为模型坐标。
+ * 把渲染坐标换算为模型坐标。
  *
- * @param position - 容器局部像素坐标
+ * @param position - 渲染坐标
  * @param pan - 当前视口平移量（`cy.pan()`）
  * @param zoom - 当前缩放级别（`cy.zoom()`）
  * @returns 同一位置在模型坐标系下的取值

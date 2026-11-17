@@ -25,17 +25,17 @@ export function createDefaultToolBindings(): ToolBindings {
     return new Map<string, readonly Binding[]>([
         [TOP_TOOL, [
             // 节点单击：打开节点浮空窗
-            onPointer('left', 'click', { hit: 'node', run: () => useDefaultTool().openNodeAtPointer() }),
+            onPointer('left', 'click', { hitKind: 'node', run: (data) => useDefaultTool().openNodeAtPointer(data) }),
             // 边单击：打开边浮空窗
-            onPointer('left', 'click', { hit: 'edge', run: () => useDefaultTool().openEdgeAtPointer() }),
+            onPointer('left', 'click', { hitKind: 'edge', run: (data) => useDefaultTool().openEdgeAtPointer(data) }),
             // 节点双击：按引用 / 子图优先级导航
-            onPointer('left', 'double-click', { hit: 'node', run: () => useDefaultTool().navigateAtPointer() }),
+            onPointer('left', 'double-click', { hitKind: 'node', run: (data) => useDefaultTool().navigateAtPointer(data) }),
             // 悬停节点：聚焦该节点的标签
-            onHover({ hit: 'node', run: (event) => useDefaultTool().declareFocus(event.id ?? null) }),
+            onHover({ hitKind: 'node', run: (data) => useDefaultTool().declareFocus(data) }),
             // 悬停边：取消标签聚焦
-            onHover({ hit: 'edge', run: () => useDefaultTool().declareFocus(null) }),
+            onHover({ hitKind: 'edge', run: (data) => useDefaultTool().declareFocus(data) }),
             // 悬停空白：取消标签聚焦
-            onHover({ hit: 'none', run: () => useDefaultTool().declareFocus(null) }),
+            onHover({ hitKind: 'unknown', run: (data) => useDefaultTool().declareFocus(data) }),
         ]],
     ])
 }

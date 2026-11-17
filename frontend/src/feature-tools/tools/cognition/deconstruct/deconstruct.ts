@@ -10,10 +10,9 @@ import { ref, computed } from 'vue'
 import { deconstruct } from '@my-project/graph-engine'
 import { useGraphStore } from '@/graph/graph_store'
 import { useGraphOperation } from '@/graph/use-case/useGraphOperation'
-import { reportToolHandlerRejection } from '@/graph/utils/data_integrity_reporter'
 import { useToolMediator } from '@/feature-tools/mediator'
-import { useInputState } from '@/input/input_state'
 
+import type { EventRuntimeData } from '@/input/types'
 import type { NodeId } from '@my-project/graph-engine'
 
 import type { ToolHandler, ToolId } from '@/feature-tools/types'
@@ -22,7 +21,7 @@ import type { ToolHandler, ToolId } from '@/feature-tools/types'
 export interface DeconstructToolAPI extends ToolHandler {
     // ── 供绑定表使用 ──
     /** 节点单击：解构该节点，提交完成后自动退出工具。 */
-    deconstructAtPointer(): void | Promise<void>
+    deconstructAtPointer(data: EventRuntimeData): void | Promise<void>
 }
 
 let singleton: DeconstructToolAPI | null = null
@@ -40,7 +39,6 @@ export function createDeconstructTool(): DeconstructToolAPI {
     const graphStore = useGraphStore()
     const operations = useGraphOperation()
     const mediator = useToolMediator()
-    const inputState = useInputState()
     const id: ToolId = 'deconstruct'
 
     const isActive = ref(false)
@@ -61,10 +59,10 @@ export function createDeconstructTool(): DeconstructToolAPI {
 
     // ── 供绑定表使用 ──
 
-    function deconstructAtPointer(): void | Promise<void> {
-        const nodeId = targetIdAtPointer('node')
-        if (nodeId === null) return
-        return deconstructNode(nodeId)
+    function deconstructAtPointer(data: EventRuntimeData): void | Promise<void> {
+        const hit = data.pointer.hit
+        if (hit.kind !== 'node') return
+        return deconstructNode(hit.id)
     }
 
     // ── 交互语义 ──
@@ -101,18 +99,6 @@ export function createDeconstructTool(): DeconstructToolAPI {
 
     function subTool(): string | null {
         return null
-    }
-
-    // ── 私有辅助 ──
-
-    // 命中种类不符或缺 id 时走开发者通道上报，不让命令静默失败
-    function targetIdAtPointer(expected: 'node' | 'edge'): string | null {
-        const { hit, targetId } = inputState.pointerState()
-        if (hit !== expected || !targetId) {
-            reportToolHandlerRejection(id, new Error(`命令需要命中 ${expected}，实际 hit=${hit}、id=${targetId}`))
-            return null
-        }
-        return targetId
     }
 
     // ── 公开 API ──
