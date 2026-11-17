@@ -208,16 +208,17 @@ Asterism
     输入层
         ≝  持有全应用对画布事件的唯一的原生监听，把 DOM 事件规范化为五维事件并按当前作用域投递的输入层
         =   frontend/src/input/
-            ├── types.ts               ≝ 将（用户交互产生的事件，回调函数，UI 反馈）绑定在一起的一条绑定的定义处
-            ├── input_state.ts         ≝ 画布的修饰键、位置、命中与事件合成的唯一来源
+            ├── types.ts               ≝ 绑定声明、运行期观测与分派载体的定义处  ← 声明只作条件、观测只作数据，互不派生
+            ├── input_state.ts         ≝ 画布的修饰键、渲染坐标、命中、条件补全与变更通知的唯一来源  ← 不持模型坐标与滚动量；通知分通用失效与命中差分两条通道
             ├── binding_match.ts       ≝ 运行期匹配与绑定表的注册期重叠判定
             ├── binding_builders.ts    ≝ 五种事件绑定的声明糖
             ├── event_capturer.ts      ≝ 全应用画布的唯一的原生监听持有者  ← 另有中键平移的无条件移动出口
-            └── binding_dispatcher.ts  ≝ 绑定表中首条命中即执行的事件分派器
+            ├── binding_dispatcher.ts  ≝ 绑定表中首条命中即执行的事件分派器
+            └── utils.ts               ≝ 输入层的无状态纯函数（命中等值判定）
         s.t. ¬判断键位语义 ∧ ¬决定谁响应
 
     ↓
-    InputEvent（设备 / 按键 / 形态 / 命中 / 修饰键）
+    DispatchedInput（条件侧：设备 / 形态 / 按键 / 命中种类|通配 / 修饰键；观测侧：渲染与模型坐标 / 成对命中 / 滚动量 / 按键与修饰键）
     ↓ 分派器取 mediator.activeBindings()：全局表 + 当前子工具的绑定表
     ↓
 
@@ -234,7 +235,7 @@ Asterism
         s.t. ¬持有 GraphData 引用 ∧ ¬修改 GraphData
 
     ↓
-    binding.run(event)：事件在绑定里进入工具，渲染层只作为原语被调用
+    binding.run(data)：观测在绑定里进入工具，匹配只读条件，渲染层只作为原语被调用
     ↓
 
     工具交互逻辑层
@@ -357,7 +358,7 @@ Asterism
 
 > 契约：本文件各层 `s.t.` 行与代码头「调用契约」。层间依赖**单向向下**：上层可 import 下层，反向禁止；`Runtime` 不得 import 上层，`cytoscape` 不得写 `graph_store`，`graph-engine` 不得 import `frontend`。
 
-**Architecture Graph Last Update At** `2026-10-21`
+**Architecture Graph Last Update At** `2026-11-17`
 
 ### 附：设计意图与约定
 
@@ -505,9 +506,8 @@ function helperB() { ... }
 
 ## 早期开发策略
 
-- 在目前这个早期开发阶段，不准任何形式的静默退出。具体做法可参考`graph_store.ts`，思想是报错代码不要打扰核心逻辑代码的阅读
-  - 冗长错误消息的构造，提取为私有辅助函数进行调用
-  - 校验结果统一模式：GE 产出 `ValidationResult`，前端用例层统一写入 `graphStore.lastValidationResult`，UI 按 `issue.code` 区分提示；业务规则校验（如 title 非空、根图谱间唯一）下沉 GE 图级校验（注册表全量可查），前端不散落
+- 错误消息的构造提取为私有辅助函数调用，不打扰核心逻辑代码的阅读
+- 校验结果统一模式：GE 产出 `ValidationResult`，前端用例层统一写入 `graphStore.lastValidationResult`，UI 按 `issue.code` 区分提示；业务规则校验（如 title 非空、根图谱间唯一）下沉 GE 图级校验（注册表全量可查），前端不散落
 - 本项目当前唯一用户是**开发者本人**（无外部 / 第三方用户）：不写面向外部用户的**数据兼容与版本迁移代码**，以保持代码简洁、核心逻辑突出。破坏性变更（含持久化字段 / 结构）由开发者自行承担——变更前按需备份本地数据（localStorage）
 - 写完代码后自查代码本身是否利于未来变更（ETC：Easier To Change，易于变更），否则向上报告
 
