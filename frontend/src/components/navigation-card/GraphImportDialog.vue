@@ -71,7 +71,7 @@ function onFileChange(event: Event): void {
     const input = event.target as HTMLInputElement
     const file = input.files?.[0] ?? null
     selectedFile.value = file
-    input.value = ''  // 不清空似乎会在 Safari 浏览器上导致「重选同一个文件」无反应
+    input.value = '' // 不清空似乎会在 Safari 浏览器上导致「重选同一个文件」无反应
     if (file !== null) {
         emits('selectFile', file)
     }

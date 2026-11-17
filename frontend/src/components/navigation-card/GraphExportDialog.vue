@@ -329,5 +329,4 @@ watch(
     margin: 2px 0;
     background: #e2e8f0;
 }
-
 </style>

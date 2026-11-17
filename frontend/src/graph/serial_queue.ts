@@ -34,7 +34,6 @@ export function resetSerialQueueForTests(): void {
     singleton = null
 }
 
-
 export interface SerialQueueAPI {
     /**
      * 把任务排入串行队列并返回其执行结果。
@@ -96,7 +95,7 @@ function createSerialQueue(): SerialQueueAPI {
         isDraining = true
         try {
             while (pendingTasks.length > 0) {
-                await pendingTasks.shift()!()  // 此处执行头部任务
+                await pendingTasks.shift()!() // 此处执行头部任务
             }
         } finally {
             isDraining = false

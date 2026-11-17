@@ -61,11 +61,17 @@
                                 <!-- 左边：标题文字 -->
                                 <span>摘要</span>
                                 <!-- 右边：换行提示 + 字数统计 -->
-                                <span class="flex items-center gap-2 font-normal text-[10px] text-stone-300">
-                                    <kbd >
-                                        <kbd class="rounded border border-stone-200 bg-stone-50 px-0.5 py-0.5 font-mono text-[10px] text-stone-500">Ctrl</kbd>
-                                        + 
-                                        <kbd class="rounded border border-stone-200 bg-stone-50 px-0.5 py-0.5 font-mono text-[10px] text-stone-500">Enter</kbd>
+                                <span class="flex items-center gap-2 text-[10px] font-normal text-stone-300">
+                                    <kbd>
+                                        <kbd
+                                            class="rounded border border-stone-200 bg-stone-50 px-0.5 py-0.5 font-mono text-[10px] text-stone-500"
+                                            >Ctrl</kbd
+                                        >
+                                        +
+                                        <kbd
+                                            class="rounded border border-stone-200 bg-stone-50 px-0.5 py-0.5 font-mono text-[10px] text-stone-500"
+                                            >Enter</kbd
+                                        >
                                     </kbd>
                                     <span> 换行&nbsp; </span>
                                     <span class="font-mono text-xs text-stone-400">
@@ -85,13 +91,18 @@
                 </div>
 
                 <!-- 撤销提示 -->
-                <div
-                    class="flex-col-reverse pt-1.5 text-[10px] leading-none text-stone-400"
-                >   
-                    <kbd> 
-                        <kbd class="rounded border border-stone-200 bg-stone-50 px-0.5 py-0.5 font-mono text-[10px] text-stone-500"> Esc</kbd>
+                <div class="flex-col-reverse pt-1.5 text-[10px] leading-none text-stone-400">
+                    <kbd>
+                        <kbd
+                            class="rounded border border-stone-200 bg-stone-50 px-0.5 py-0.5 font-mono text-[10px] text-stone-500"
+                        >
+                            Esc</kbd
+                        >
                         <span> 或 </span>
-                        <kbd class="rounded border border-stone-200 bg-stone-50 px-0.5 py-0.5 font-mono text-[10px] text-stone-500">right-click </kbd>
+                        <kbd
+                            class="rounded border border-stone-200 bg-stone-50 px-0.5 py-0.5 font-mono text-[10px] text-stone-500"
+                            >right-click
+                        </kbd>
                     </kbd>
                     <span>放弃更改</span>
                 </div>
