@@ -3,7 +3,7 @@
  *
  * @remarks
  * 用 `createMediator()` 造独立实例，互不依赖执行顺序；`useToolMediator()` 仅在单例用例中使用。
- * 覆盖激活/取消、语义入口、注册项与 activeBindings 合并子工具组、子工具组缺失报告与全量冲突断言。
+ * 覆盖激活/取消、语义入口、注册项与 activeBindings 双来源返回、子工具组缺失报告、全量冲突断言与提示呈现器建销。
  */
 
 import { useGraphStore, resetGraphStoreForTests } from '@/graph/graph_store'
@@ -25,6 +25,27 @@ vi.mock('@/cytoscape/useRenderer', () => ({
     useRenderer: () => ({
         setOwnerClasses: vi.fn(),
     }),
+}))
+
+// 呈现器以假实现替换：既不往 body 挂元素、也不订阅通知，同时记录建销序与提供函数。
+const badgeMock = vi.hoisted(() => {
+    const order: string[] = []
+    const providers: Array<() => readonly unknown[]> = []
+    const disposers: Array<ReturnType<typeof vi.fn>> = []
+    const createHintBadge = vi.fn((provideBindings: () => readonly unknown[]) => {
+        order.push('create')
+        providers.push(provideBindings)
+        const dispose = vi.fn(() => {
+            order.push('dispose')
+        })
+        disposers.push(dispose)
+        return { dispose }
+    })
+    return { order, providers, disposers, createHintBadge }
+})
+
+vi.mock('@/feature-tools/ui-hint/hint_badge', () => ({
+    createHintBadge: badgeMock.createHintBadge,
 }))
 
 /** 造一份可控的轻量 handler。 */
@@ -67,6 +88,11 @@ beforeEach(async () => {
 
     useInputState().clearModifiers()
     useInputState().resetHit()
+
+    badgeMock.order.length = 0
+    badgeMock.providers.length = 0
+    badgeMock.disposers.length = 0
+    badgeMock.createHintBadge.mockClear()
 })
 
 describe('useToolMediator 激活/取消', () => {
@@ -133,19 +159,44 @@ describe('useToolMediator 激活/取消', () => {
         mediator.onRightClick()
         expect(mediator.activeToolId.value).toBe('default')
     })
+})
 
-    test('activate / deactivate 后广播输入状态失效通知', () => {
-        let notified = 0
-        const unsubscribe = useInputState().subscribe(() => {
-            notified += 1
-        })
+describe('useToolMediator 提示呈现器建销', () => {
+    test('构造期即为默认工具创建一次提示呈现器', () => {
+        createMediator()
 
-        mediator.register('add-real-node', makeEntry(makeHandler('add-real-node')))
+        expect(badgeMock.createHintBadge).toHaveBeenCalledTimes(1)
+        expect(badgeMock.order).toEqual(['create'])
+    })
+
+    test('切换工具：先销毁旧呈现器再按新作用域创建，新建呈现器按新表工作', () => {
+        const mediator = createMediator()
+        const bindingA = onPointer('left', 'press', { run: vi.fn() })
+        mediator.register(
+            'add-real-node',
+            makeEntry(makeHandler('add-real-node'), new Map<string, readonly Binding[]>([[TOP_TOOL, [bindingA]]])),
+        )
+
         mediator.activate('add-real-node')
+
+        expect(badgeMock.order).toEqual(['create', 'dispose', 'create'])
+        expect(badgeMock.disposers[0]).toHaveBeenCalledTimes(1)
+        expect(badgeMock.providers.at(-1)!()).toEqual([bindingA])
+    })
+
+    test('deactivate：释放旧呈现器后按默认工具重建，不再读新工具的表', () => {
+        const mediator = createMediator()
+        const bindingA = onPointer('left', 'press', { run: vi.fn() })
+        mediator.register(
+            'add-real-node',
+            makeEntry(makeHandler('add-real-node'), new Map<string, readonly Binding[]>([[TOP_TOOL, [bindingA]]])),
+        )
+        mediator.activate('add-real-node')
+
         mediator.deactivate()
 
-        expect(notified).toBe(2)
-        unsubscribe()
+        expect(badgeMock.order).toEqual(['create', 'dispose', 'create', 'dispose', 'create'])
+        expect(badgeMock.providers.at(-1)!()).not.toContain(bindingA)
     })
 })
 
@@ -203,7 +254,7 @@ describe('useToolMediator 语义入口', () => {
 })
 
 describe('useToolMediator 注册与 activeBindings', () => {
-    test('合并全局表与当前激活子工具组（全局表在前）', () => {
+    test('分双来源返回全局表与当前激活子工具组', () => {
         const mediator = createMediator()
         const globalBinding = onWheel({ run: vi.fn() })
         mediator.setGlobalBindings([globalBinding])
@@ -215,7 +266,7 @@ describe('useToolMediator 注册与 activeBindings', () => {
         )
         mediator.activate('add-real-node')
 
-        expect(mediator.activeBindings()).toEqual([globalBinding, toolBinding])
+        expect(mediator.activeBindings()).toEqual({ global: [globalBinding], tool: [toolBinding] })
     })
 
     test('子工具组缺失：走开发者通道报告且不抛错，按空组处理', () => {
@@ -233,7 +284,7 @@ describe('useToolMediator 注册与 activeBindings', () => {
 
         const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
         expect(() => mediator.activeBindings()).not.toThrow()
-        expect(mediator.activeBindings()).toEqual([])
+        expect(mediator.activeBindings()).toEqual({ global: [], tool: [] })
         expect(errorSpy).toHaveBeenCalled()
         errorSpy.mockRestore()
     })
@@ -255,7 +306,7 @@ describe('useToolMediator 注册与 activeBindings', () => {
         sub = 'vanished'
 
         const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
-        expect(mediator.activeBindings()).toEqual([globalBinding])
+        expect(mediator.activeBindings()).toEqual({ global: [globalBinding], tool: [] })
         expect(errorSpy).toHaveBeenCalled()
         errorSpy.mockRestore()
     })

@@ -64,7 +64,7 @@ export function createMoveNodeTool(): MoveNodeToolAPI {
     // ── 计算属性 ──
     const cursorClass = computed<string | null>(() => {
         if (!isActive.value) return null
-        return !isPicked.value ? 'cursor-crosshair' : null
+        return !isPicked.value ? 'cursor-grab' : 'cursor-grabbing'
     })
 
     const notification = computed<ToolNotification | null>(() => {

@@ -4,7 +4,7 @@
  * @remarks
  * 相机通道分两处：中键三条绑定只开合平移会话，跟手来自捕获者的无条件移动出口（不查表）；
  * 平移锚点与滚轮量取自观测里的渲染坐标与滚动量，不再回读输入状态。
- * 瞬时反馈由绑定直接调用注入的呈现函数，不经过分派器。
+ * 反馈由绑定声明为纯数据载荷，分派器在成功后求值并交给出口。
  * 右键与键盘的语义定死在本表：退出工具、确认 / 清空选中、撤销 / 重做，
  * 渲染层与装配层不再各留一套。长按的重复按下由捕获者过滤，绑定侧不判断 `repeat`。
  * 一条绑定一行说明、一行代码，整张表可竖着扫；本文件不受 prettier 格式化（见根 `.prettierignore`）。
@@ -15,7 +15,6 @@ import type { Binding } from '@/input/types'
 import { useGraphOperation } from '@/graph/use-case/useGraphOperation'
 import { onKey, onPointer, onWheel } from '@/input/binding_builders'
 import { useToolMediator } from './mediator'
-import { showFlash } from './ui-feedback/flash_feedback'
 
 import type { Viewport } from '@/views/global-capabilities/viewport'
 
@@ -43,7 +42,7 @@ export function createGlobalBindingsOfCanvas(dependencies: GlobalBindingsOfCanva
         // 平移：指针被系统中止 / 捕获丢失 / 窗口失焦，结束会话
         onPointer('middle', 'abort', { modifiers: '*', run: () => dependencies.viewport.endPan() }),
         // 缩放：按滚动量与指针锚点改级别，并在指针旁显示整数百分比
-        onWheel({ run: (data) => dependencies.viewport.zoomByDelta(data.pointer.delta, data.pointer.renderedPosition), ui: { flash: () => showFlash(`${Math.round(dependencies.viewport.getZoom() * 100)}%`) } }),
+        onWheel({ run: (data) => dependencies.viewport.zoomByDelta(data.pointer.delta, data.pointer.renderedPosition), ui: { feedback: { text: () => `${Math.round(dependencies.viewport.getZoom() * 100)}%` } } }),
         // 右键单击：退出当前工具，任意命中都触发
         onPointer('right', 'click', { modifiers: '*', run: () => mediator.onRightClick() }),
         // Esc：清空当前多选

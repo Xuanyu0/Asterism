@@ -201,10 +201,13 @@ export function attachEventCapturer(dependencies: CapturerDependencies): Capture
         handleAbort()
     }
 
-    /** 指针离开容器：命中归零、位置保留；回到容器内由后续采样恢复。 */
+    /** 指针离开容器：命中归零、画布内外翻假并广播；位置保留，回到容器内由后续采样恢复。 */
     function handlePointerLeave(): void {
         pointerOutside = true
-        resetHitAndEmitHover(sampleFromState())
+        const previous = inputState.pointerState()
+        inputState.markPointerOutside()
+
+        emitHoverIfChanged(previous.hit, { ...sampleFromState(), hit: { kind: 'unknown' } })
     }
 
     /** 三个收尾源（指针被系统中止、捕获丢失、窗口失焦）共用：每个仍按住的按钮各投一条中止。 */
@@ -258,7 +261,7 @@ export function attachEventCapturer(dependencies: CapturerDependencies): Capture
      *
      * @remarks
      * 每次鼠标事件都被调用，保证输入状态的命中与位置总是最新的；模型坐标在此按当刻相机换算一次。
-     * 输入状态只收渲染坐标与命中，模型坐标随采样结果交给本帧的全部分派复用。
+     * 输入状态只收渲染坐标、命中与是否在画布内，模型坐标随采样结果交给本帧的全部分派复用。
      * 命中变化时先补投一条悬停，再让调用方投递本次事件。
      */
     function samplePointer(event: MouseEvent): PointerSample {
@@ -271,7 +274,7 @@ export function attachEventCapturer(dependencies: CapturerDependencies): Capture
 
         const hit: Hit = inside ? dependencies.resolveHit(modelPosition) : { kind: 'unknown' }
         const previous = inputState.pointerState()
-        inputState.setPointerState(renderedPosition, hit)
+        inputState.setPointerState(renderedPosition, hit, inside)
         lastHit = hit
 
         const sample: PointerSample = { renderedPosition, modelPosition, hit }
@@ -421,7 +424,7 @@ export function attachEventCapturer(dependencies: CapturerDependencies): Capture
 
         // 重算并比较：命中没变就不广播，图同步后的大多数重算都落在这里
         if (hitsEqual(probe, sample.hit)) return
-        inputState.setPointerState(sample.renderedPosition, probe)
+        inputState.setPointerState(sample.renderedPosition, probe, inputState.pointerState().insideCanvas)
         completeSkeletonAndDispatch({ device: 'pointer', form: 'hover' }, { ...sample, hit: probe })
     }
 

@@ -60,7 +60,7 @@ describe('binding_builders', () => {
     })
 
     test('反馈与回调原样透传：回调收到观测', () => {
-        const ui: BindingUi = { badge: { glyph: '⌫', tone: 'invalid' } }
+        const ui: BindingUi = { hint: { glyph: '⌫', tone: 'invalid' } }
         const callback = vi.fn()
         const binding = onKey('delete', 'press', { run: callback, ui })
 

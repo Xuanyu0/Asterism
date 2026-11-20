@@ -5,13 +5,13 @@
  * @remarks
  * 1. 启动时序：注册全量图 → 启动校验 → 恢复上次视图根图（无则兜底创建）→ 载入视图 → 挂载 renderer
  * 2. 渲染同步：订阅 `graphStore.graphView`，引用替换即经 `syncFromGraphData` 重绘
- * 3. 输入路由：激活绑定表（全局表 + 当前子工具组）由 `mediator.activeBindings()` 提供，捕获者经分派器按绑定投递，装配层不再转发 Cy 语义事件
+ * 3. 输入路由：激活绑定按 `global` / `tool` 双来源由 `mediator.activeBindings()` 提供，捕获者经分派器按绑定投递，装配层不再转发 Cy 语义事件
  * 4. 视觉：工具的视觉 class 由工具自己经 renderer 的元素 class 表推送，装配层不持有 class 名
  * 5. 视口请求：消费 useCanvasFocus 的定位 / 复位请求（消费即清除，保证可重复触发）
  * 6. 全局快捷键与右键：撤销 / 重做 / Space·Enter 确认选中 / Esc 清空选中 / 右键退出工具，统一登记在全局绑定表，由输入捕获者投递；控件（输入框、按钮）内的按键不上抛
  * 7. 提示与错误：业务校验错误与存储错误合并到同一面板，点击面板外关闭
  * 8. 输入层：画布容器交给输入接线，相机能力与全局表由它在内部创建；中键与滚轮经全局表调到相机能力，平移的跟手来自捕获者的无条件移动出口；卸载时先解绑捕获者再销毁渲染器
- * 9. 绑定反馈：分派器执行后给出的瞬时反馈落在单槽，指针旁显示约 1 秒后淡出
+ * 9. 绑定反馈：分派器成功后求值的载荷交给出口，落在全局反馈实例的单槽，指针旁显示约 1 秒后淡出
  */
 
 import { ref, computed, onMounted, onBeforeUnmount, watch } from 'vue'
@@ -127,10 +127,8 @@ onMounted(async () => {
     // 一次性注册全部工具（常驻工具栏 + 认知）；默认工具由中介者构造期注册
     mediator.registerAll(toolConfigs)
 
-    // 全局表只注入一次：重挂载（HMR / 路由重建）沿用已注入的那张
-    if (!mediator.hasGlobalBindings()) {
-        mediator.setGlobalBindings(createGlobalBindingsOfCanvas({ viewport }))
-    }
+    // 全局表只注入一次：重挂载（HMR / 路由重建）时 mediator 忽略后到者
+    mediator.setGlobalBindings(createGlobalBindingsOfCanvas({ viewport }))
 
     // 全部工具与全局表都已就位：一次性做全量冲突校验，重叠即抛错，不静默
     mediator.assertBindingConflicts()

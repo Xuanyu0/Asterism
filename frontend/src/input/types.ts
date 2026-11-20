@@ -210,18 +210,54 @@ export interface DispatchedInput {
     data: EventRuntimeData
 }
 
-// ═══════════ 绑定 ═══════════
+// ═══════════ 输入状态与观测 ═══════════
 
 /**
- * 一条绑定的 UI 反馈。
+ * 指针状态快照：渲染坐标、命中与是否在画布内。
  *
  * @remarks
- * 1. `badge`：查表即读，不执行也能画
- * 2. `flash`：执行成功后调用，内部直接呈现，不返回数据
+ * 不含模型坐标——由捕获者在采样当刻按相机换算，不进常驻状态。
+ * `insideCanvas` 与命中是两个维度：画布空白是命中不可识别但在画布内，画布之外则它为假。
  */
+export interface PointerSnapshot {
+    /** 指针的渲染坐标。 */
+    position: Point
+    /** 当前命中；`unknown` 表示没有可识别的元素。 */
+    hit: Hit
+    /** 指针是否落在画布内。 */
+    insideCanvas: boolean
+}
+
+/** 输入观测：通知载荷 = 指针快照 + 此刻修饰键组合。 */
+export interface InputObservation extends PointerSnapshot {
+    /** 此刻的修饰键组合。 */
+    modifiers: Modifiers
+}
+
+// ═══════════ 绑定 ═══════════
+
+/** “提示”：查表即读、不依赖执行结果的静态说明。 */
+export interface BindingHint {
+    /** 提示符号。 */
+    glyph: string
+    /** 标记当前输入不可用的色调。 */
+    tone?: 'invalid'
+}
+
+/** “反馈”：执行成功后交由出口呈现的一条瞬时文本。 */
+export interface BindingFeedback {
+    /** 执行成功后才求值，可读取执行后的状态。 */
+    text(): string
+    /** 呈现总时长（含淡出）；缺省由呈现实现决定。 */
+    durationMs?: number
+}
+
+/** 一条 “绑定” 的 “提示” 与 “反馈”，均为纯数据，不含呈现行为。 */
 export interface BindingUi {
-    badge?: { glyph: string; tone?: 'invalid' }
-    flash?(): void
+    /** 操作的前置提示：提示用户将要执行的操作形式 */
+    hint?: BindingHint
+    /** 操作的后置：给予用户的操作反馈；出现在指针旁 */
+    feedback?: BindingFeedback
 }
 
 /** 一条绑定：事件模式 + 处理函数 + UI 反馈。 */
@@ -234,6 +270,19 @@ export interface Binding {
      * @returns 无返回值，或一个 Promise；拒绝由分派器交给注入的上报函数。
      */
     run(data: EventRuntimeData): void | Promise<void>
-    /** UI 反馈；不给就既不画徽标也不弹瞬时反馈。 */
+    /** 操作的提示与反馈。 */
     ui?: BindingUi
 }
+
+// ═══════════ 分派作用域 ═══════════
+
+/** 一次查表用到的双来源绑定表；先 `global` 后 `tool` 的顺序由分派器落实。 */
+export interface ActiveBindings {
+    /** 全局表：与激活工具无关，始终生效。 */
+    readonly global: readonly Binding[]
+    /** 激活工具（含当前子工具）的绑定表。 */
+    readonly tool: readonly Binding[]
+}
+
+/** 命中来源的判别值；只以枚举值出现在反馈出口。 */
+export type BindingScope = 'global' | 'tool'

@@ -2,7 +2,7 @@
  * 画布级全局绑定表（`createGlobalBindingsOfCanvas`）的单元测试。
  *
  * @remarks
- * 反馈呈现、中介者与图操作用例以假实现替换；命中与位置直接构造观测传给命令，
+ * 中介者与图操作用例以假实现替换；命中与位置直接构造观测传给命令，
  * 不再铺垫输入状态 mock。用于分辨相机锚点来源、反馈文本与键盘 / 右键的落点。悬停三行已下沉到默认工具，本表不再有悬停。
  */
 
@@ -11,18 +11,12 @@ import { createGlobalBindingsOfCanvas } from './global_bindings_of_canvas'
 import type { PointerRuntimeData, Point, EventRuntimeData } from '@/input/types'
 import type { Viewport } from '@/views/global-capabilities/viewport'
 
-const { fakeShowFlash, fakeOnRightClick, fakeOnClearSelection, fakeOnConfirmSelection, fakeUndo, fakeRedo } =
-    vi.hoisted(() => ({
-        fakeShowFlash: vi.fn(),
-        fakeOnRightClick: vi.fn(),
-        fakeOnClearSelection: vi.fn(),
-        fakeOnConfirmSelection: vi.fn(),
-        fakeUndo: vi.fn(),
-        fakeRedo: vi.fn(),
-    }))
-
-vi.mock('./ui-feedback/flash_feedback', () => ({
-    showFlash: fakeShowFlash,
+const { fakeOnRightClick, fakeOnClearSelection, fakeOnConfirmSelection, fakeUndo, fakeRedo } = vi.hoisted(() => ({
+    fakeOnRightClick: vi.fn(),
+    fakeOnClearSelection: vi.fn(),
+    fakeOnConfirmSelection: vi.fn(),
+    fakeUndo: vi.fn(),
+    fakeRedo: vi.fn(),
 }))
 
 vi.mock('@/feature-tools/mediator', () => ({
@@ -52,7 +46,6 @@ function observe(overrides: Partial<PointerRuntimeData> = {}): EventRuntimeData 
 }
 
 beforeEach(() => {
-    fakeShowFlash.mockReset()
     fakeOnRightClick.mockReset()
     fakeOnClearSelection.mockReset()
     fakeOnConfirmSelection.mockReset()
@@ -154,15 +147,13 @@ test('滚轮绑定：锚点取自观测的渲染坐标，模型坐标不参与',
     expect(zoomByDelta).toHaveBeenCalledWith(100, { x: 7, y: 9 })
 })
 
-test('滚轮绑定：反馈是命令式，文本为缩放完成后的整数百分比', () => {
+test('滚轮绑定：反馈文本为缩放完成后的整数百分比', () => {
     const { viewport, setZoom } = fakeViewport(1)
     const [, , , wheel] = createGlobalBindingsOfCanvas({ viewport })
 
     setZoom(1.234)
-    wheel?.ui?.flash?.()
 
-    expect(fakeShowFlash).toHaveBeenCalledTimes(1)
-    expect(fakeShowFlash.mock.calls[0]?.[0]).toBe('123%')
+    expect(wheel?.ui?.feedback?.text()).toBe('123%')
 })
 
 test('右键单击：节点上的单击也退出工具，一次单击只退出一次', () => {

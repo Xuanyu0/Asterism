@@ -9,12 +9,13 @@
  * 渲染层与工具层直接取单例：本模块只服务这一个视图，不再把它们作为参数转发。
  */
 
+import type { FlashFeedback } from '@/feature-tools/ui-feedback/flash_feedback'
 import type { CapturerHandle } from '@/input/event_capturer'
 import type { Point } from '@/input/types'
 
 import { useRenderer } from '@/cytoscape/useRenderer'
 import { useToolMediator } from '@/feature-tools/mediator'
-import { attachFlashFeedback, detachFlashFeedback } from '@/feature-tools/ui-feedback/flash_feedback'
+import { createFlashFeedback } from '@/feature-tools/ui-feedback/flash_feedback'
 import { DATA_INTEGRITY_PREFIX } from '@/graph/utils/data_integrity_reporter'
 import { createDispatcher } from '@/input/binding_dispatcher'
 import { attachEventCapturer } from '@/input/event_capturer'
@@ -32,9 +33,9 @@ interface InputWiringDependencies {
 
 /** 输入通路的两个出口。 */
 interface InputWiring {
-    /** 清零输入状态、注册反馈并挂载捕获者。 */
+    /** 清零输入状态、创建反馈实例并挂载捕获者。 */
     mount(): void
-    /** 解绑捕获者并注销反馈；未挂载时安全。 */
+    /** 解绑捕获者并销毁反馈实例；未挂载时安全。 */
     dispose(): void
 }
 
@@ -42,8 +43,8 @@ interface InputWiring {
  * 创建输入通路的挂载 / 释放组合对象。
  *
  * @remarks
- * 挂载顺序：清零输入状态 → 注册反馈 → 挂载捕获者。
- * 重复 `mount()` 先解绑旧捕获者再挂新的，同一时刻只有一个捕获者。
+ * 挂载顺序：清零输入状态 → 创建反馈实例 → 挂载捕获者。
+ * 重复 `mount()` 先释放旧的反馈实例与捕获者再挂新的，同一时刻各只有一个。
  * 容器缺失时只走开发者通道报告，不挂载捕获者。
  *
  * @param dependencies - 画布容器、移动出口与坐标换算
@@ -53,20 +54,26 @@ export function useInputWiring(dependencies: InputWiringDependencies): InputWiri
     const renderer = useRenderer()
     const mediator = useToolMediator()
 
+    let capturer: CapturerHandle | null = null
+    let globalFlashFeedback: FlashFeedback | null = null
+
     const dispatcher = createDispatcher({
         activeBindings: () => mediator.activeBindings(),
         reportRejection: reportInputRejection,
+        presentFeedback: (payload, scope) => {
+            // 工具作用域当前没有反馈接收者，丢弃；不为它创建空实例
+            if (scope === 'global') globalFlashFeedback?.show(payload.text, payload.durationMs)
+        },
     })
-
-    let capturer: CapturerHandle | null = null
 
     function mount(): void {
         const inputState = useInputState()
         inputState.clearModifiers()
         inputState.resetHit()
 
-        // 反馈只看输入状态、不看容器，故先于容器检查注册
-        attachFlashFeedback()
+        // 反馈只订阅通知模块、不依赖容器，故先于容器检查创建；重复挂载先释放旧实例
+        globalFlashFeedback?.dispose()
+        globalFlashFeedback = createFlashFeedback()
 
         const container = dependencies.container()
         if (container === null) {
@@ -87,7 +94,8 @@ export function useInputWiring(dependencies: InputWiringDependencies): InputWiri
     function dispose(): void {
         capturer?.detach()
         capturer = null
-        detachFlashFeedback()
+        globalFlashFeedback?.dispose()
+        globalFlashFeedback = null
     }
 
     return { mount, dispose }

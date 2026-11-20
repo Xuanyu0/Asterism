@@ -9,9 +9,10 @@
 
 import { attachEventCapturer } from './event_capturer'
 import { useInputState } from './input_state'
+import { useInputStateNotifier } from './input_state_notifier'
 
 import type { CapturerHandle } from './event_capturer'
-import type { DispatchedInput, EventPattern, Hit, Point } from './types'
+import type { DispatchedInput, EventPattern, Hit, InputObservation, Point } from './types'
 
 const CONTAINER_SIZE = 200
 
@@ -131,8 +132,8 @@ describe('event_capturer', () => {
     beforeEach(() => {
         const state = useInputState()
         state.clearModifiers()
-        // 位置与命中一次写全，setPointerState 已经清掉上一次用例残留的命中
-        state.setPointerState({ x: 0, y: 0 }, { kind: 'unknown' })
+        // 位置、命中与画布内外一次写全，setPointerState 已经清掉上一次用例残留的命中
+        state.setPointerState({ x: 0, y: 0 }, { kind: 'unknown' }, true)
         harness = createHarness()
     })
 
@@ -247,14 +248,18 @@ describe('event_capturer', () => {
         expect(state.pointerState().hit).toEqual({ kind: 'node', id: 'n1' })
     })
 
-    test('指针离开容器：命中归零，重算命中不复活', () => {
+    test('指针离开容器：命中归零、画布内外翻假，重算命中不复活', () => {
         harness.setHit({ kind: 'node', id: 'n1' })
         harness.container.dispatchEvent(pointerEvent('pointermove', { clientX: 10, clientY: 10 }))
         expect(useInputState().pointerState().hit).toEqual({ kind: 'node', id: 'n1' })
 
         harness.container.dispatchEvent(new MouseEvent('pointerleave'))
 
-        expect(useInputState().pointerState()).toMatchObject({ hit: { kind: 'unknown' }, position: { x: 10, y: 10 } })
+        expect(useInputState().pointerState()).toMatchObject({
+            hit: { kind: 'unknown' },
+            position: { x: 10, y: 10 },
+            insideCanvas: false,
+        })
         expect(hitKinds(eventsOfForm('hover'))).toEqual(['node', 'unknown'])
 
         harness.handle.recomputeHit()
@@ -513,6 +518,26 @@ describe('event_capturer', () => {
         harness.container.dispatchEvent(pointerEvent('pointermove', { clientX: 10, clientY: 10 }))
 
         expect(eventsOfForm('move')[0]?.data.key).toEqual({ key: '', modifiers: 'ctrl' })
+    })
+
+    test('观测：采样区分画布内空白与画布外，insideCanvas 进入通知载荷', () => {
+        const observations: InputObservation[] = []
+        const unsubscribe = useInputStateNotifier().subscribe((value) => observations.push(value))
+
+        harness.setHit({ kind: 'unknown' })
+        harness.container.dispatchEvent(pointerEvent('pointermove', { clientX: 10, clientY: 10 }))
+        expect(observations[observations.length - 1]).toMatchObject({
+            hit: { kind: 'unknown' },
+            insideCanvas: true,
+        })
+
+        harness.container.dispatchEvent(pointerEvent('pointermove', { clientX: 500, clientY: 10 }))
+        expect(observations[observations.length - 1]).toMatchObject({
+            hit: { kind: 'unknown' },
+            insideCanvas: false,
+        })
+
+        unsubscribe()
     })
 
     test('重算命中：只读当前指针位置，不订阅任何外部变化', () => {

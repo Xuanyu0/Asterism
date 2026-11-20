@@ -148,9 +148,9 @@ describe('activate / deactivate 生命周期', () => {
         handler.activate()
     })
 
-    test('激活后 isActive 为 true 且 cursorClass 为 cursor-crosshair', () => {
+    test('激活后 isActive 为 true 且 cursorClass 为 cursor-grab', () => {
         expect(handler.isActive).toBe(true)
-        expect(handler.cursorClass).toBe('cursor-crosshair')
+        expect(handler.cursorClass).toBe('cursor-grab')
     })
 
     test('激活后 notification 为 null', () => {
@@ -169,7 +169,7 @@ describe('activate / deactivate 生命周期', () => {
 
         handler.activate()
         expect(handler.isActive).toBe(true)
-        expect(handler.cursorClass).toBe('cursor-crosshair')
+        expect(handler.cursorClass).toBe('cursor-grab')
     })
 
     test('deactivate 后再次 activate 与新建实例一致：拾取态清空', async () => {
@@ -310,7 +310,7 @@ describe('picked → idle 无碰撞放置', () => {
         await clickAny(handler, { x: 2000, y: 2000 })
 
         expect(handler.isActive).toBe(true)
-        expect(handler.cursorClass).toBe('cursor-crosshair')
+        expect(handler.cursorClass).toBe('cursor-grab')
         expect(handler.notification).toBeNull()
     })
 })
@@ -351,7 +351,7 @@ describe('cancelPick（弹回）', () => {
 
         expect(renderer.setOwnerClasses).toHaveBeenCalledWith('move', [], 'move-picked')
         expect(renderer.setOwnerClasses).toHaveBeenCalledWith('move', [], 'preview-collision')
-        expect(handler.cursorClass).toBe('cursor-crosshair')
+        expect(handler.cursorClass).toBe('cursor-grab')
         expect(handler.notification).toBeNull()
     })
 
@@ -372,10 +372,10 @@ describe('cursorClass / notification 计算属性', () => {
         expect(handler.notification).toBeNull()
     })
 
-    test('激活且未拾取时 cursorClass 为 cursor-crosshair、notification 为 null', () => {
+    test('激活且未拾取时 cursorClass 为 cursor-grab、notification 为 null', () => {
         const handler = createMoveNodeTool()
         handler.activate()
-        expect(handler.cursorClass).toBe('cursor-crosshair')
+        expect(handler.cursorClass).toBe('cursor-grab')
         expect(handler.notification).toBeNull()
     })
 })

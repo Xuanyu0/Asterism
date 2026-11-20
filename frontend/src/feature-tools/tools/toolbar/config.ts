@@ -149,12 +149,12 @@ export const toolbarConfig: ReadonlyMap<ToolId, ToolbarEntry> = new Map<ToolId, 
         handler: () => useMoveNodeTool(),
         bindings: () => new Map<string, readonly Binding[]>([
             [TOP_TOOL, [
-                // 节点单击：拾取，进入 picked 子工具；节点在点击当刻吸附到光标
-                onPointer('left', 'click', { hitKind: 'node', run: (data) => useMoveNodeTool().pickAtPointer(data) }),
+                // 任意按下：命中节点则拾取并进入 picked 子工具；提示符号表明当前工具的手势
+                onPointer('left', 'press', { ui: { hint: { glyph: '?' } }, run: (data) => useMoveNodeTool().pickAtPointer(data) }),
             ]],
             ['picked', [
-                // 任意单击：尝试放置，失败时保留拾取
-                onPointer('left', 'click', { run: () => useMoveNodeTool().placeAttempt() }),
+                // 任意按下：尝试放置，失败时保留拾取
+                onPointer('left', 'press', { run: () => useMoveNodeTool().placeAttempt() }),
                 // 移动：跟随指针刷新预览
                 onMove({ run: (data) => useMoveNodeTool().followPicked(data) }),
             ]],

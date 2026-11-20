@@ -4,7 +4,7 @@
  * @remarks
  * 独占独立文件而不复用 `mediator.test.ts`：`useToolMediator()` 的单例一经注入便不可复位，
  * 故每个用例用 `createMediator()` 造一份独立实例，互不依赖执行顺序。
- * `activeBindings()` 现返回全局表加当前子工具组，故断言按段取全局表。
+ * `activeBindings()` 分双来源返回 `global` / `tool`，故断言按字段取值。
  */
 
 import { onWheel } from '@/input/binding_builders'
@@ -15,26 +15,29 @@ vi.mock('@/cytoscape/useRenderer', () => ({
     useRenderer: () => ({ setOwnerClasses: vi.fn() }),
 }))
 
-test('注入前 hasGlobalBindings 为假、activeBindings 仅含默认工具表；注入后首段为全局表', () => {
+// 呈现器以假实现替换：本文件的用例只关心注入与查询，不往 body 挂元素、不订阅通知。
+vi.mock('@/feature-tools/ui-hint/hint_badge', () => ({
+    createHintBadge: () => ({ dispose: vi.fn() }),
+}))
+
+test('注入前 global 为空；注入后 global 为全局表、tool 不变', () => {
     const mediator = createMediator()
-    expect(mediator.hasGlobalBindings()).toBe(false)
     const defaultBindings = mediator.activeBindings()
-    expect(defaultBindings.length).toBeGreaterThan(0)
+    expect(defaultBindings.global).toEqual([])
+    expect(defaultBindings.tool.length).toBeGreaterThan(0)
 
     const bindings = [onWheel({ run: vi.fn() })]
     mediator.setGlobalBindings(bindings)
 
-    expect(mediator.hasGlobalBindings()).toBe(true)
-    expect(mediator.activeBindings().slice(0, bindings.length)).toEqual(bindings)
-    expect(mediator.activeBindings().slice(bindings.length)).toEqual(defaultBindings)
+    expect(mediator.activeBindings().global).toEqual(bindings)
+    expect(mediator.activeBindings().tool).toEqual(defaultBindings.tool)
 })
 
-test('重复注入抛错，首张表保持生效', () => {
+test('重复注入被忽略：首张表保持生效（重挂载幂等）', () => {
     const mediator = createMediator()
     const bindings = [onWheel({ run: vi.fn() })]
     mediator.setGlobalBindings(bindings)
 
-    expect(() => mediator.setGlobalBindings([])).toThrow(/只能注入一次/)
-    expect(mediator.activeBindings().slice(0, bindings.length)).toEqual(bindings)
-    expect(mediator.hasGlobalBindings()).toBe(true)
+    expect(() => mediator.setGlobalBindings([])).not.toThrow()
+    expect(mediator.activeBindings().global).toEqual(bindings)
 })

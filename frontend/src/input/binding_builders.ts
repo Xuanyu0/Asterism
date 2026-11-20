@@ -37,7 +37,7 @@ export function onKey(
     options: {
         /** 命中时执行；参数是运行期观测。 */
         run: RunCallback
-        /** UI 反馈；缺省不产出徽标与瞬时反馈。 */
+        /** UI 反馈；缺省不产出提示与反馈。 */
         ui?: BindingUi
         /** 只在这一组修饰键按下时生效；键盘缺省 `''`（精确）。 */
         modifiers?: ModifierPattern
@@ -66,7 +66,7 @@ export function onPointer(
     options: {
         /** 命中时执行；参数是运行期观测。 */
         run: RunCallback
-        /** UI 反馈；缺省不产出徽标与瞬时反馈。 */
+        /** UI 反馈；缺省不产出提示与反馈。 */
         ui?: BindingUi
         /** 只在这一组修饰键按下时生效；按键类缺省 `''`（精确）。 */
         modifiers?: ModifierPattern
@@ -93,7 +93,7 @@ export function onPointer(
 export function onMove(options: {
     /** 命中时执行；参数是运行期观测。 */
     run: RunCallback
-    /** UI 反馈；缺省不产出徽标与瞬时反馈。 */
+    /** UI 反馈；缺省不产出提示与反馈。 */
     ui?: BindingUi
     /** 只在这一组修饰键按下时生效；移动缺省 `'*'`（不关心）。 */
     modifiers?: ModifierPattern
@@ -113,7 +113,7 @@ export function onMove(options: {
 export function onHover(options: {
     /** 命中时执行；参数是运行期观测。 */
     run: RunCallback
-    /** UI 反馈；缺省不产出徽标与瞬时反馈。 */
+    /** UI 反馈；缺省不产出提示与反馈。 */
     ui?: BindingUi
     /** 只在这一组修饰键按下时生效；悬停缺省 `'*'`（不关心）。 */
     modifiers?: ModifierPattern
@@ -139,7 +139,7 @@ export function onHover(options: {
 export function onWheel(options: {
     /** 命中时执行；参数是运行期观测。 */
     run: RunCallback
-    /** UI 反馈；缺省不产出徽标与瞬时反馈。 */
+    /** UI 反馈；缺省不产出提示与反馈。 */
     ui?: BindingUi
     /** 只在这一组修饰键按下时生效；滚轮缺省 `'*'`（不关心）。 */
     modifiers?: ModifierPattern
