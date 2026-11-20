@@ -16,7 +16,7 @@ vi.mock('@/cytoscape/useRenderer', () => ({
 }))
 
 // 呈现器以假实现替换：本文件的用例只关心注入与查询，不往 body 挂元素、不订阅通知。
-vi.mock('@/feature-tools/ui-hint/hint_badge', () => ({
+vi.mock('@/feature-tools/binding-ui/hint/hint_badge', () => ({
     createHintBadge: () => ({ dispose: vi.fn() }),
 }))
 

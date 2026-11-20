@@ -44,7 +44,7 @@ const badgeMock = vi.hoisted(() => {
     return { order, providers, disposers, createHintBadge }
 })
 
-vi.mock('@/feature-tools/ui-hint/hint_badge', () => ({
+vi.mock('@/feature-tools/binding-ui/hint/hint_badge', () => ({
     createHintBadge: badgeMock.createHintBadge,
 }))
 

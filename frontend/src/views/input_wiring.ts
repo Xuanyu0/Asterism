@@ -9,13 +9,13 @@
  * 渲染层与工具层直接取单例：本模块只服务这一个视图，不再把它们作为参数转发。
  */
 
-import type { FlashFeedback } from '@/feature-tools/ui-feedback/flash_feedback'
+import type { FlashFeedback } from '@/feature-tools/binding-ui/feedback/flash_feedback'
 import type { CapturerHandle } from '@/input/event_capturer'
 import type { Point } from '@/input/types'
 
 import { useRenderer } from '@/cytoscape/useRenderer'
 import { useToolMediator } from '@/feature-tools/mediator'
-import { createFlashFeedback } from '@/feature-tools/ui-feedback/flash_feedback'
+import { createFlashFeedback } from '@/feature-tools/binding-ui/feedback/flash_feedback'
 import { DATA_INTEGRITY_PREFIX } from '@/graph/utils/data_integrity_reporter'
 import { createDispatcher } from '@/input/binding_dispatcher'
 import { attachEventCapturer } from '@/input/event_capturer'

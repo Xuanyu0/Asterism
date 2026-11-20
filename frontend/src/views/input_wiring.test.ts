@@ -38,7 +38,7 @@ vi.mock('@/input/event_capturer', () => ({
     attachEventCapturer: mocks.attachEventCapturer,
 }))
 
-vi.mock('@/feature-tools/ui-feedback/flash_feedback', () => ({
+vi.mock('@/feature-tools/binding-ui/feedback/flash_feedback', () => ({
     createFlashFeedback: mocks.createFlashFeedback,
 }))
 
