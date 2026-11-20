@@ -4,6 +4,10 @@
  * 声明侧描述“什么样的输入”才触发一条绑定；运行期侧描述一次分派随事件交给 run 的数据。
  * 两侧互不派生——声明是条件，运行期是观测。
  *
+ * 状态快照 `PointerSnapshot` 与通知观测 `InputObservation` 现定义在
+ * `frontend/src/input/types.ts`（快照自 `input_state.ts` 迁入）；观测新增 `insideCanvas`，
+ * 与命中是否为 `unknown` 互不派生，见文末「状态快照与通知观测」一节。
+ *
  * 依赖（均来自 `frontend/src/input/types.ts` 与引擎，本文件不重复定义）：
  * - `Modifiers` 修饰键的规范组合
  * - `PointerKey` 指针按键
@@ -183,4 +187,25 @@ export interface EventRuntimeData {
 export interface DispatchedInput {
     pattern: EventPattern
     data: EventRuntimeData
+}
+
+// ═══════════ 状态快照与通知观测 ═══════════
+
+/**
+ * 指针状态快照：渲染坐标、命中与是否在画布内。
+ *
+ * @remarks
+ * 与运行期观测分开：不含模型坐标与滚动量。`insideCanvas` 与命中是两个维度——
+ * 画布空白是命中 `unknown` 但在画布内，画布之外则它为假。
+ * 现定义在 `frontend/src/input/types.ts`（原在 `input_state.ts`）。
+ */
+export interface PointerSnapshot {
+    position: Point
+    hit: Hit
+    insideCanvas: boolean
+}
+
+/** 输入观测：通知载荷 = 指针快照 + 此刻修饰键组合；现定义在 `frontend/src/input/types.ts`。 */
+export interface InputObservation extends PointerSnapshot {
+    modifiers: Modifiers
 }

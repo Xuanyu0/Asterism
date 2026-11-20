@@ -124,7 +124,7 @@ python3 scripts/format_architecture_blocks.py --check
 #### 时间戳
 
 **设计术语表**：`Last updated: 2026-09-23`
-**开发术语表**：`Last updated: 2026-11-17`
+**开发术语表**：`Last updated: 2026-11-20`
 **项目术语表**：`Last updated: 2026-09-20`
 
 ## 项目架构（分层森林图 · 顶层视图）
@@ -208,18 +208,19 @@ Asterism
     输入层
         ≝  持有全应用对画布事件的唯一的原生监听，把 DOM 事件规范化为五维事件并按当前作用域投递的输入层
         =   frontend/src/input/
-            ├── types.ts               ≝ 绑定声明、运行期观测与分派载体的定义处  ← 声明只作条件、观测只作数据，互不派生
-            ├── input_state.ts         ≝ 画布的修饰键、渲染坐标、命中、条件补全与变更通知的唯一来源  ← 不持模型坐标与滚动量；通知分通用失效与命中差分两条通道
-            ├── binding_match.ts       ≝ 运行期匹配与绑定表的注册期重叠判定
-            ├── binding_builders.ts    ≝ 五种事件绑定的声明糖
-            ├── event_capturer.ts      ≝ 全应用画布的唯一的原生监听持有者  ← 另有中键平移的无条件移动出口
-            ├── binding_dispatcher.ts  ≝ 绑定表中首条命中即执行的事件分派器
-            └── utils.ts               ≝ 输入层的无状态纯函数（命中等值判定）
+            ├── types.ts                 ≝ 绑定声明、运行期观测与分派载体的定义处  ← 声明只作条件、观测只作数据，互不派生
+            ├── input_state.ts           ≝ 画布的修饰键、渲染坐标、命中、条件补全的唯一来源  ← 只做状态持有与读写；不持模型坐标与滚动量
+            ├── input_state_notifier.ts  ≝ 持有订阅者与最近观测、广播带载荷快照的独立通知模块  ← 不创建、不销毁呈现器，无 teardown
+            ├── binding_match.ts         ≝ 运行期匹配与绑定表的注册期重叠判定
+            ├── binding_builders.ts      ≝ 五种事件绑定的声明糖
+            ├── event_capturer.ts        ≝ 全应用画布的唯一的原生监听持有者  ← 另有中键平移的无条件移动出口
+            ├── binding_dispatcher.ts    ≝ 绑定表中首条命中即执行的事件分派器
+            └── utils.ts                 ≝ 输入层的无状态纯函数（命中等值判定）
         s.t. ¬判断键位语义 ∧ ¬决定谁响应
 
     ↓
     DispatchedInput（条件侧：设备 / 形态 / 按键 / 命中种类|通配 / 修饰键；观测侧：渲染与模型坐标 / 成对命中 / 滚动量 / 按键与修饰键）
-    ↓ 分派器取 mediator.activeBindings()：全局表 + 当前子工具的绑定表
+    ↓ 分派器取 mediator.activeBindings()：全局表与当前子工具的绑定表（双来源，由分派器合并）
     ↓
 
     Cytoscape 渲染与交互层
@@ -358,7 +359,7 @@ Asterism
 
 > 契约：本文件各层 `s.t.` 行与代码头「调用契约」。层间依赖**单向向下**：上层可 import 下层，反向禁止；`Runtime` 不得 import 上层，`cytoscape` 不得写 `graph_store`，`graph-engine` 不得 import `frontend`。
 
-**Architecture Graph Last Update At** `2026-11-17`
+**Architecture Graph Last Update At** `2026-11-19`
 
 ### 附：设计意图与约定
 
