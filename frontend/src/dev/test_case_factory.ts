@@ -1,7 +1,5 @@
 /**
- * 功能：
- *
- *     知识图谱测试数据工厂。构造 V2 金牌/银牌图供 Vitest 集成测试使用。
+ * 知识图谱测试数据工厂：构造金牌 / 银牌测试图，供 Vitest 集成测试使用。
  */
 
 import type {
@@ -25,6 +23,7 @@ import { commitGraphs, loadGraph } from '@/persistence'
 
 // ═══════════ 构造节点/边 ═══════════
 
+/** 按覆盖项构造一个节点；缺省补齐 role / kind / label / degree 等常规字段。 */
 export function createNode(overrides: {
     id: NodeId
     graphId: GraphId
@@ -73,6 +72,7 @@ export function createNode(overrides: {
     }
 }
 
+/** 构造一条边；label 缺省为空字符串。 */
 export function createEdge(overrides: {
     id: EdgeId
     graphId: GraphId
@@ -95,6 +95,9 @@ export function createEdge(overrides: {
 
 // ═══════════ 图组装 ═══════════
 
+/**
+ * 组装一张通过 schema 校验的图：按边统计节点度数、补齐时间戳与认知状态。
+ */
 export function assembleGraph(params: {
     id: GraphId
     kind?: GraphKind
@@ -135,21 +138,17 @@ export function assembleGraph(params: {
 // ═══════════ 金牌/银牌测试图对 ═══════════
 
 /**
- * 功能：
+ * 创建银牌测试图及其子图，持久化子图。
  *
- *     创建银牌测试图及其子图，持久化子图。
+ * @remarks
+ * 1. 银牌图挂在金图树内（parentGraphId 指向金图），使银图内 reference 节点指向的
+ *    金图与之同树：森林级不变量"引用不得跨树"要求引用闭合在同一棵树内。
+ * 2. 子图经 commitGraphs 持久化，银牌图由调用方自行持久化。
+ * 3. 银图内 sv-node-4（reference，communication）指向金牌图节点 node-g1；
+ *    节点覆盖 real / abstract / reference，边为 directed。
  *
- * 图结构：
- *
- *     银牌图 (id="graph-silver"，挂在金图树内的子图) + 银牌子图 (id="sub-silver")
- *     覆盖 real / abstract / reference（communication）节点和 directed 边。
- *
- * 规则：
- *
- *     1. 子图通过 commitGraphs 持久化，银牌图由调用方自行 persist。
- *     2. 银牌图挂进金牌树（parentGraphId 指向金图），使银图内 reference 节点指向的金图
- *        与之同树 —— 森林级不变量「引用不得跨树」要求引用闭合在同一棵树内。
- *     3. 返回的银牌图引用 sv-node-4 (reference) 指向金牌图节点 node-g1。
+ * @param graphId - 银牌图 ID，缺省为 "graph-silver"
+ * @returns 银牌测试图（未持久化，持久化由调用方负责）
  */
 export async function createSilverTestGraph(graphId?: GraphId): Promise<GraphData> {
     const gId = graphId ?? ('graph-silver' as GraphId)
@@ -267,22 +266,18 @@ export async function createSilverTestGraph(graphId?: GraphId): Promise<GraphDat
 }
 
 /**
- * 功能：
+ * 创建金牌测试图及其子图；副作用：持久化子图，并确保持久化银牌测试图。
  *
- *     创建金牌测试图及其子图，side-effect：持久化子图 + 确保持久化银牌测试图。
+ * @remarks
+ * 1. 调用前金牌子图和银牌图可能不存在，本函数内部确保它们被创建并持久化。
+ * 2. 先检查银牌测试图是否已持久化，不存在则调用 createSilverTestGraph
+ *    创建并持久化（含银牌子图）。
+ * 3. 然后创建金牌子图并持久化。
+ * 4. 金牌根图覆盖 real / abstract / virtual / reference（communication）节点
+ *    和 directed / undirected 边。
  *
- * 图结构：
- *
- *     金牌根图 (id="graph-golden") + 金牌子图 (id="sub-golden")
- *     覆盖 real / abstract / virtual / reference（communication）节点和 directed / undirected 边。
- *
- * 规则：
- *
- *     1. 调用前金牌子图和银牌图可能不存在，本函数内部确保它们被创建并持久化。
- *     2. 本函数先检查银牌测试图是否已持久化，若不存在则调用 createSilverTestGraph
- *        创建并持久化（含银牌子图）。
- *     3. 然后创建金牌子图并持久化。
- *     4. 返回金牌父图 GraphData，调用方只需 persist 父图并 loadGraphToView。
+ * @param graphId - 金牌图 ID，缺省为 "graph-golden"
+ * @returns 金牌父图 GraphData（未持久化），调用方只需持久化父图并 loadGraphToView
  */
 export async function createGoldenTestGraphV2(graphId?: GraphId): Promise<GraphData> {
     const gId = graphId ?? ('graph-golden' as GraphId)
@@ -418,7 +413,7 @@ export async function createGoldenTestGraphV2(graphId?: GraphId): Promise<GraphD
     return parentGraph
 }
 
-// 内部自检
+// 内部自检：生成的图未通过 schema 校验即抛错，带全部 issue 明细
 function validateOrThrow(graph: GraphData): void {
     const result = validateGraph(graph)
     if (!result.valid) {

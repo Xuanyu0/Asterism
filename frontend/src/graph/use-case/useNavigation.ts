@@ -2,10 +2,9 @@
  * 导航卡片用例层模块级单例。
  *
  * @remarks
- * 包含面包屑路径派生、根图定位、切图与图谱树管理、根图列表与级联删除、根图创建与重命名。
- * 导航卡片只消费本用例层，不再直调 graph_store。computed 求值 / 方法调用时解析
- * GraphStore 模块级单例（内部 useGraphStore），懒创建，无前置初始化，后续调用返回
- * 同一实例。本用例层不依赖 components/ 任何类型或模块（graph 域不反向依赖组件域）。
+ * 包含面包屑路径派生、根图定位、根图列表。导航卡片只消费本用例层。
+ * computed 求值 / 方法调用时解析 GraphStore 模块级单例（内部 useGraphStore），
+ * 懒创建，无前置初始化，后续调用返回同一实例。
  */
 
 import { computed, type ComputedRef } from 'vue'
@@ -56,7 +55,7 @@ export interface NavigationSegment {
  * useNavigation 返回的导航用例层单例 API。
  */
 export interface NavigationAPI {
-    /** 面包屑路径段（根→叶）。 */
+    /** 面包屑路径段（从根到叶）。 */
     breadcrumb: ComputedRef<NavigationSegment[]>
 
     /** 当前根图 ID（路径首段；无图时 null）。 */
@@ -82,7 +81,7 @@ export interface NavigationAPI {
      * 列出持久化中全部根图谱的摘要，按标题排序（zh-Hans-CN）。
      *
      * @remarks
-     * 数据来自持久化全量扫描，不经过 graphRegistry——
+     * 数据来自持久化全量扫描，不经过 graphRegistry：
      * registry 只持有当前图谱树，无法覆盖全部根图。
      */
     listRootGraphInfos(): Promise<RootGraphInfo[]>
@@ -98,12 +97,11 @@ export interface NavigationAPI {
      * 创建新的空根图并立即持久化，返回新根图 ID。
      *
      * @remarks
-     * 创建经 store.commitBatchToGraphs 统一管道（add_graph 信号操作，recordLog: false），
-     * 不直接写持久化 / registerGraph。opts.id 指定固定 GraphId（幂等——已存在则跳过创建）：
+     * opts.id 指定固定 GraphId（幂等，已存在则跳过创建）：
      * dev 种子数据（bootstrap）用它保证跨图引用（sourceGraphId）指向稳定 ID；
      * 生产路径（NavigationPanel）不传，走随机 ID。
      * 提交前经 gateRootTitle 判定空名（EMPTY_TITLE）/ 重名（TITLE_DUPLICATE），命中则
-     * 不提交、写 lastValidationResult 并返回 null——调用方据此避免切换到不存在的图。
+     * 不提交、写 lastValidationResult 并返回 null，调用方据此避免切换到不存在的图。
      *
      * @param title - 根图名称
      * @param opts - [可选] 指定固定 GraphId
@@ -115,8 +113,8 @@ export interface NavigationAPI {
      * 重命名根图谱：整图替换并提交 update_graph 图级批（recordLog 默认 true，进操作日志）。
      *
      * @remarks
-     * 防御：目标不在注册表 → 构造 TARGET_NOT_FOUND issue 写入 lastValidationResult 并返回失败
-     * （不抛异常、不提交）。正常路径构造全量新图 { ...target, title, updatedAt: undefined } 提交——
+     * 防御：目标不在注册表时构造 TARGET_NOT_FOUND issue 写入 lastValidationResult 并返回失败
+     * （不抛异常、不提交）。正常路径构造全量新图 { ...target, title, updatedAt: undefined } 提交；
      * updatedAt 显式剔除由引擎按 executedAt 补写（刷新时间戳）；逆元快照携带旧图
      * （含旧 updatedAt），undo 经 update_graph 逆元恢复历史时刻。
      * 提交前经 gateRootTitle 判定空名（EMPTY_TITLE）/ 重名（TITLE_DUPLICATE），命中则
@@ -134,7 +132,7 @@ export interface NavigationAPI {
      * @remarks
      * 经引擎 compose `deleteGraphTree` 编排、单次 `commitBatchToGraphs` 提交：
      * 整棵树在一批事务内删除，任一校验失败整批丢弃（无半删）。
-     * `recordLog: false` —— 根图谱树是操作日志与 undo/redo 的边界，删除不记日志、不可撤销。
+     * `recordLog: false`：根图谱树是操作日志与 undo/redo 的边界，删除不记日志、不可撤销。
      *
      * @param rootId - 要删除的根图 ID，与其全部子孙子图一并删除。
      */
@@ -183,7 +181,7 @@ function createNavigation(): NavigationAPI {
     async function listRootGraphInfos(): Promise<RootGraphInfo[]> {
         const listed = await listRootGraphIds()
         if (!listed.ok) {
-            // 介质不可用：不把空列表冒充「没有根图」——报告后返回空
+            // 介质不可用：不把空列表冒充"没有根图"，报告后返回空
             reportStorageUnavailable('listRootGraphInfos')
             return []
         }
@@ -213,7 +211,7 @@ function createNavigation(): NavigationAPI {
             return id
         }
 
-        // 提交前 title gate：空名 / 重名 → 不提交、写 lastValidationResult、返回 null（消除幽灵 id）
+        // 提交前 title gate：空名 / 重名时不提交，写 lastValidationResult、返回 null（消除幽灵 id）
         const gate = gateRootTitle({ registry: graphStore.graphRegistry, graphId: id, title })
         if (gate.blocked) {
             return null
@@ -221,7 +219,6 @@ function createNavigation(): NavigationAPI {
 
         const graph = createEmptyRootGraph(id, title)
 
-        // 创建走 commitBatchToGraphs 统一管道（add_graph 信号 → 注册 + 持久化）
         await graphStore.commitBatchToGraphs(
             [
                 {
@@ -257,7 +254,7 @@ function createNavigation(): NavigationAPI {
 
         const trimmedTitle = title.trim()
 
-        // 提交前 title gate：空名 / 重名 → 不提交、写 lastValidationResult，返回同 issues 的失败结果
+        // 提交前 title gate：空名 / 重名时不提交，写 lastValidationResult，返回同 issues 的失败结果
         const gate = gateRootTitle({ registry: graphStore.graphRegistry, graphId, title: trimmedTitle })
         if (gate.blocked) {
             return { valid: false, issues: gate.issues }
@@ -290,13 +287,11 @@ function createNavigation(): NavigationAPI {
         // 引擎 compose：注册表驱动枚举整棵树（无 I/O），产出后序 DFS 的清空 / 注销批
         const result = graphEngine.deleteGraphTree({ rootGraphId: rootId, registry: graphStore.graphRegistry })
 
-        // compose 层 error（如目标不在注册表）→ 写入 lastValidationResult 并阻断，不提交
+        // compose 层 error（如目标不在注册表）时写入 lastValidationResult 并阻断，不提交
         if (useGraphOperation().reportComposeValidation(result.issues, 'graph', rootId)) {
             return
         }
 
-        // 唯一写入口单次提交：整批事务（无半删）；
-        // recordLog: false 使整树删除不记日志、不可撤销（根图谱树 = 日志与 undo/redo 的边界）
         await graphStore.commitBatchToGraphs(result.batches, { recordLog: false })
 
         if (loadLastActiveRootId() === rootId) {

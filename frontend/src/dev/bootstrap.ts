@@ -4,12 +4,8 @@
  * @remarks
  * 浏览器控制台调用 {@link bootstrapDevTools} 即可一次性注入默认测试图（金牌树，
  * 银图作为其子图）并展示。规则：
- * 1. 无前置初始化 —— 内部 useGraphStore 为模块级单例，懒创建。
- * 2. 不随应用启动自动执行 —— main.ts 仅加载本模块（副作用：挂载 window.bootstrapDevTools），
- *    需要在浏览器控制台手动执行 bootstrapDevTools() 注入种子数据。
- * 3. 路由挂载先后不影响 —— 本函数只加载测试数据，不依赖路由。
- * 4. 全部图内容经导航/操作用例层（createRootGraph / commitToCurrentGraph）构造，与用户实际
- *    操作路径一致；子图按用户路径「先 add_graph 建空图、再图内批填充」构造。
+ * 1. 无前置初始化：内部 useGraphStore 为模块级单例，懒创建。
+ * 2. 路由挂载先后不影响：本函数只加载测试数据，不依赖路由。
  */
 
 import type { GraphId, NodeId, EdgeId } from '@my-project/graph-engine'
@@ -28,14 +24,12 @@ export async function bootstrapDevTools(): Promise<void> {
     const graphStore = useGraphStore()
     const navigation = useNavigation()
 
-    // createRootGraph 幂等——指定 ID，图已存在则跳过创建
     const GOLDEN_ID = await navigation.createRootGraph('金牌测试图', {
         id: 'graph-golden' as GraphId,
     })
     if (GOLDEN_ID === null) return
     await graphStore.loadGraphToView(GOLDEN_ID)
 
-    // 首次创建：空图 = 未曾构造过节点/边/子图
     if (graphStore.graphView!.nodes.length === 0) {
         await seedGoldenTree()
 
@@ -56,7 +50,7 @@ async function seedGoldenTree(): Promise<void> {
     const graphStore = useGraphStore()
     const operations = useGraphOperation()
 
-    // ═══════ 空子图骨架（graphLevel 批先建空图；add_graph 只构造空图，内容由后续图内批填充） ═══════
+    // ═══════ 空子图骨架（图级批先建空图；add_graph 只构造空图，内容由后续图内批填充） ═══════
 
     await operations.commitToCurrentGraph([
         {
@@ -184,7 +178,7 @@ async function seedGoldenTree(): Promise<void> {
     ])
 
     // — 银图跳转目标 sv-node-1 提前落盘：金图引用节点 node-g5 指向它 —
-    // 先建被引用节点，引用节点后建，使每次提交的后置状态自洽（树级「引用不悬空」）
+    // 先建被引用节点、引用节点后建，使每次提交的后置状态自洽（树级"引用不悬空"）
     await graphStore.loadGraphToView('graph-silver' as GraphId)
     await operations.commitToCurrentGraph([
         {
@@ -220,7 +214,7 @@ async function seedGoldenTree(): Promise<void> {
         },
     ])
 
-    // — 金图边（4 条，单独 batch——节点必须已存在） —
+    // — 金图边（4 条，单独 batch：节点必须已存在） —
     await operations.commitToCurrentGraph([
         {
             type: 'add_edge',
@@ -379,7 +373,7 @@ async function seedGoldenTree(): Promise<void> {
         },
     ])
 
-    // — 银图边（3 条，单独 batch——节点必须已存在） —
+    // — 银图边（3 条，单独 batch：节点必须已存在） —
     await operations.commitToCurrentGraph([
         {
             type: 'add_edge',
@@ -466,5 +460,4 @@ async function seedGoldenTree(): Promise<void> {
     ])
 }
 
-// 供浏览器控制台手动触发（不随应用启动自动执行——见 main.ts 接线注释）
 window.bootstrapDevTools = bootstrapDevTools

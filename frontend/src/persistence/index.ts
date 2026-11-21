@@ -1,9 +1,5 @@
 /**
  * persistence/ 公开面：本层唯一入口。
- *
- * @remarks
- * 调用方读写持久化数据只经此处，不直接触碰 categories/ 与 medium/。
- * 公开面收拢各消费方必需项（当前：图数据链路 + 视图状态）。
  */
 
 export { commitGraphs } from './coordination/commit_graphs'

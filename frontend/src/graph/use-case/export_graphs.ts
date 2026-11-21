@@ -2,8 +2,9 @@
  * 图数据导出用例层模块级单例。
  *
  * @remarks
- * 编排「根图谱 → 下载文件」：树成员收集（本层枚举/读取 + 域层纯算法）→ 组装信封（持久化层）→ 序列化 → 触发浏览器下载。
- * 文件 I/O（Blob / URL.createObjectURL / <a download>）只落在本层 —— 持久化层保持可脱离浏览器测试。
+ * 编排"根图谱 → 下载文件"的完整流程：树成员收集（本层枚举/读取 + 域层纯算法）→
+ * 组装信封（持久化层）→ 序列化 → 触发浏览器下载。
+ * 文件 I/O（Blob / URL.createObjectURL / <a download>）只落在本层，持久化层保持可脱离浏览器测试。
  * 与 useNavigation / useGraphOperation 同风格：懒创建，后续调用返回同一实例。
  */
 
@@ -81,20 +82,19 @@ function createGraphExport(): GraphExportAPI {
  * 收集以 rootId 为首的整棵图谱树的图 id。
  *
  * @remarks
- * 枚举持久化全量图 + 逐图读取建立 parentGraphId 索引，再交给纯算法
+ * 枚举持久化全量图，逐图读取建立 parentGraphId 索引，再交给纯算法
  * {@link collectDescendantIds} 做 BFS。
  *
- * 索引构建阶段任一图读取失败都整体失败：
- * 读不到 parentGraphId 就无法判断该图是否属于目标树 —— 跳过会把
- * 「父图损坏 → 其后代整支消失」变成一次【不完整却报成功】的导出，
- * 而数据层的不变式是「缺图的导出是不完整副本，比失败更危险」
+ * 索引构建阶段任一图读取失败都整体失败：读不到 parentGraphId 就无法判断该图是否属于目标树，
+ * 跳过会把"父图损坏、后代整支消失"变成一次不完整却报成功的导出。
+ * 数据层的不变式是缺图的导出属于不完整副本，比失败更危险
  * （见 persistence/coordination/import_export_graphs.ts 头注释）。
- * 代价（接受）：一张【无关】图损坏也会导致导出失败 —— 可见的失败优于静默的不完整。
+ * 代价（接受）：一张无关图损坏也会导致导出失败，可见的失败优于静默的不完整。
  *
- * 根图存在性：正常介质下 `loadGraph(rootId)` 成功 ⟹ `listGraphIds()` 必含 rootId（readString 与
- * listKeys 走同一介质）。但这是**跨通道假设**：一旦介质「可读却不可枚举」，纯算法
- * {@link collectDescendantIds} 会退回「只含根图自身」—— 那是一次【不完整却报成功】的导出。
- * 故此处**仍显式断言**根图在枚举结果内，把该情形变成可见失败。
+ * 根图存在性：正常介质下 `loadGraph(rootId)` 成功就意味着 `listGraphIds()` 必含 rootId
+ * （readString 与 listKeys 走同一介质）。但这是跨通道假设：一旦介质"可读却不可枚举"，
+ * 纯算法 {@link collectDescendantIds} 会退回只含根图自身，同样是不完整却报成功的导出。
+ * 故此处仍显式断言根图在枚举结果内，把该情形变成可见失败。
  *
  * @param rootId - 要导出的根图 id
  * @returns 成功 `{ ok: true, value }`（至少含 rootId 本身）；介质枚举 / 读取不可用为
@@ -104,7 +104,7 @@ async function collectTreeIds(rootId: GraphId): Promise<ReadResult<GraphId[]>> {
     const listed = await listGraphIds()
     if (!listed.ok) return listed
 
-    // 见 @remarks「根图存在性」：跨通道假设不成立时，不得退回「只导根图」的不完整导出
+    // 见 @remarks"根图存在性"：跨通道假设不成立时，不得退回只导根图的不完整导出
     if (!listed.value.includes(rootId)) {
         return { ok: false, reason: 'missing' }
     }
@@ -136,13 +136,12 @@ function toExportFailure(readReason: 'missing' | 'corrupted' | 'unavailable'): E
  * @remarks
  * 三条可靠性约定（均为验证阶段回流补强）：
  *
- * 1. `<a>` **先挂载到 document 再 click，之后移除** —— 属**历史防御性写法**：旧 Firefox / IE 对
- *    未挂载元素调 `click()` 不触发默认动作。现代浏览器（Chrome / Firefox / Safari / Edge）对未挂载
- *    anchor 调 `click()` 同样生效，挂载**非必需**；此处保留仅为兼容旧环境。
- * 2. **revoke 必须延后**：下载管线是**异步取 Blob** 的，`click()` 后同步 revoke 会让部分浏览器
- *    **静默取消下载且不抛错**（Firefox bug 1282407 及多方同类报告）。仍须 revoke，否则对象 URL
- *    会钉住 Blob 阻止 GC —— 浏览器仅在文档卸载时统一释放，而 SPA 从不卸载，等于泄漏到 tab 关闭。
- * 3. **任一环节抛出都归为 `unknown` 失败**，不得穿到调用方 —— 否则用户得不到任何反馈。
+ * 1. `<a>` 先挂载到 document 再 click、之后移除。这是历史防御性写法：旧 Firefox / IE 对未挂载
+ *    元素调 `click()` 不触发默认动作；现代浏览器不挂载也能生效，保留仅为兼容旧环境。
+ * 2. revoke 必须延后：下载管线是异步取 Blob 的，`click()` 后同步 revoke 会让部分浏览器
+ *    静默取消下载且不抛错（Firefox bug 1282407）。但也不能不 revoke：对象 URL 会钉住 Blob
+ *    阻止 GC，浏览器只在文档卸载时释放，而 SPA 从不卸载，等于泄漏到 tab 关闭。
+ * 3. 任一环节抛出都归为 unknown 失败，不得穿到调用方，否则用户得不到任何反馈。
  *
  * @returns 下载请求已触发 `{ ok: true }`；任一环节抛出 `{ ok: false, reason: 'unknown' }`。
  */

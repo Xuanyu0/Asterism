@@ -2,7 +2,7 @@
  * 折叠/展开工具。
  *
  * @remarks
- * 1. 检查目标节点是否已被折叠：已折叠 → expand_dependency；未折叠 → collapse_dependency。
+ * 1. 检查目标节点是否已被折叠：已折叠走 expand_dependency，未折叠走 collapse_dependency。
  * 2. 折叠分支提交前经 semantic_gate.gateDependencyCollapse 校验依赖域；命中则不提交并经 notification 提示。
  * 3. 展开分支无折叠前提，不做 gate。
  * 4. 入口刻意隐藏：toolbar/config 的条目带 `visible: false`；工具与绑定表保留，去掉该标记即可恢复入口。
@@ -44,7 +44,7 @@ export function createFoldTool(): FoldToolAPI {
 
     const isActive = ref(false)
 
-    /** 折叠 gate 命中的消息。null = 无通知。 */
+    /** 折叠 gate 命中的消息。null 表示无通知。 */
     const gateMessage = ref<string | null>(null)
 
     const cursorClass = computed<string | null>(() => {
@@ -92,7 +92,7 @@ export function createFoldTool(): FoldToolAPI {
         const foldedDeps = graphStore.graphView.cognitiveState.foldedDependencies
         const isFolded = foldedDeps.some((f) => f.targetNodeId === nodeId)
 
-        // 仅折叠分支做语义 gate：展开无折叠前提，且前提可随中间编辑失效，不应因此拦下展开
+        // 仅折叠分支做语义 gate：展开没有折叠前提；且折叠的前提可能随中间编辑失效，不应因此拦下展开
         if (!isFolded) {
             const gate = gateDependencyCollapse({ graph: graphStore.graphView, targetNodeId: nodeId })
             if (gate.blocked) {

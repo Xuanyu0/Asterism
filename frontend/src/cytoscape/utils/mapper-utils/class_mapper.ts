@@ -1,5 +1,5 @@
 /**
- * GraphData → Cytoscape CSS class 语义映射。
+ * GraphData 到 Cytoscape CSS class 的语义映射。
  */
 
 import type { EdgeData, NodeData, NodeId } from '@my-project/graph-engine'

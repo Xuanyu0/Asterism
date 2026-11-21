@@ -1,8 +1,5 @@
 /**
  * 工具交互架构的共享类型定义。
- *
- * @remarks
- * 包含工具标识、工具通知模型、工具逻辑实现契约与工具注册项。
  */
 
 import type { Component } from 'vue'
@@ -17,25 +14,14 @@ import type { DraftNode } from './tools/toolbar/add_node/add_node'
  *
  * @remarks
  * 取值是开放集合：由各族的配置表键决定，注册表据此查找与激活。
- * 不在这里枚举具体工具——工具属于哪一族、叫什么，由那一族的 config 声明。
+ * 不在这里枚举具体工具：工具属于哪一族、叫什么，由那一族的 config 声明。
  */
 export type ToolId = string
 
-/**
- * 顶层工具在 `ToolBindings` 里的键。
- *
- * @remarks
- * 顶层工具不是子工具。没有子工具时，顶层工具即工具本身，取这张绑定表。
- */
+/** 顶层工具在 `ToolBindings` 里的键。 */
 export const TOP_TOOL = 'top'
 
-/**
- * 一个工具的全部绑定表，按子工具名索引。
- *
- * @remarks
- * 键是子工具名；顶层工具用 `TOP_TOOL`。
- * 两者互斥——`subTool()` 有值时取子工具的绑定表，为空时取顶层工具的绑定表。
- */
+/** 一个工具的全部绑定表，按子工具名索引。 */
 export type ToolBindings = ReadonlyMap<string, readonly Binding[]>
 
 /** 工具通知模型。用于展示删除确认等交互提示。 */
@@ -43,7 +29,7 @@ export interface ToolNotification {
     visible: boolean
     message: string
     onCancel(): void
-    /** 是否显示确认入口。确认动作由装配层调 mediator 执行，通知本身不持有回调。 */
+    /** 是否显示确认入口。通知本身不持有确认回调。 */
     confirmable?: boolean
     /** 快捷键提示文本，渲染为消息旁的 kbd 徽标。 */
     hint?: string
@@ -53,8 +39,7 @@ export interface ToolNotification {
  * 工具的逻辑实现：标识 + 生命周期 + 子工具声明 + 浮空窗编辑 + 多选意图 + 指针样式 + 通知。
  *
  * @remarks
- * 1. `onConfirmSelection` / `onClearSelection` 为多选会话预留，当前无实现者。
- * 2. 绑定表不挂在逻辑实现上，由注册项 {@link ToolEntry} 持有；两者合起来是一个 {@link Tool}。
+ * `onConfirmSelection` / `onClearSelection` 为多选会话预留，当前无实现者。
  */
 export interface ToolHandler {
     id: ToolId
@@ -66,7 +51,7 @@ export interface ToolHandler {
     deactivate(): void
 
     /**
-     * 当前子工具名：由顶层工具的内部状态派生
+     * 当前子工具名。
      *
      * @remarks
      * 返回 null 表示当前没有子工具，取 “顶层工具” `TOP_TOOL` 的绑定表；否则取同名子工具的绑定表。
@@ -77,7 +62,7 @@ export interface ToolHandler {
     onConfirmFloatingWindowEdit?(label: string, summary: string): void | boolean | Promise<void | boolean>
     /** 浮空窗取消编辑：放弃未提交的编辑与草稿，不退出工具 */
     onCancelFloatingWindowEdit?(): void
-    /** 浮空窗展示数据。null = 无浮空窗 */
+    /** 浮空窗展示数据。null 表示无浮空窗 */
     readonly floatingWindowData?: NodeData | EdgeData | null
     /** 浮空窗字段被变更时回调写回 */
     updateDraftNode?(patch: Partial<DraftNode>): void

@@ -2,9 +2,7 @@
  * 常驻工具栏的按钮注册表：以工具 id 为键，条目内惰性声明绑定表。
  *
  * @remarks
- * Map 的迭代顺序即按钮显示顺序；键即工具 id，条目内不再重复 id。
- * 每个条目由 `tool()` 取懒单例、`bindings()` 构建完整表，表内命令直接调用对应工具的懒单例。
- * 绑定表保持 “一条一行”，本文件因此不受 prettier 格式化（见根 `.prettierignore`）。
+ * Map 的迭代顺序即按钮显示顺序；每个条目由 `handler` 取懒单例、`bindings` 构建完整表。
  */
 
 import { PlusCircleIcon, ArrowRightIcon, MinusIcon, TrashIcon, ArrowsPointingInIcon, ArrowsPointingOutIcon } from '@heroicons/vue/24/outline'
@@ -149,7 +147,7 @@ export const toolbarConfig: ReadonlyMap<ToolId, ToolbarEntry> = new Map<ToolId, 
         handler: () => useMoveNodeTool(),
         bindings: () => new Map<string, readonly Binding[]>([
             [TOP_TOOL, [
-                // 任意按下：命中节点则拾取并进入 picked 子工具；提示符号表明当前工具的手势
+                // 任意按下：命中节点则拾取并进入 picked 子工具；提示符号标出本工具的当前手势
                 onPointer('left', 'press', { ui: { hint: { glyph: '?' } }, run: (data) => useMoveNodeTool().pickAtPointer(data) }),
             ]],
             ['picked', [

@@ -1,25 +1,12 @@
 <script lang="ts" setup>
 /**
- * 功能：
+ * 导航卡片编排器：组合通用 composable 与领域子组件，
+ * 持有面板状态、图谱切换逻辑与全局事件绑定。
  *
- *     导航卡片编排器。
- *     组合通用 composable 与领域子组件，
- *     持有面板状态、图谱切换逻辑与全局事件绑定。
- *
- * 总体结构：
- *
- *     1. composable（useDragPosition / useAutoFade）
- *     2. 面板编排状态（activePanel / hasOpenPanel / panelOpensUpward / panelTransitionName）
- *     3. 图谱视图模型（pathSegments / parentGraphId / currentRootId / isAtRoot）
- *     4. 图谱切换与面板切换逻辑
- *     5. 全局事件（onDocumentPointerdown / onDocumentKeydown）
- *     6. 生命周期
- *
- * 规则：
- *
- *     1. 本组件经导航用例层（useNavigation）消费图数据，所有图谱切换经用例层 goToGraph。
- *     2. 切换图谱前取消激活工具（浮空窗由外部点击规则负责关闭）。
- *     3. Dock 溢出检测由 NavigationCardDock 内部自管理。
+ * @remarks
+ * 1. 经导航用例层（useNavigation）消费图数据，所有图谱切换经用例层 goToGraph。
+ * 2. 切换图谱前先取消激活工具（浮空窗由外部点击规则负责关闭）。
+ * 3. Dock 的溢出检测在 Dock 内部自管理，编排器不关心截断状态。
  */
 
 import { computed, ref, watch, onMounted, onBeforeUnmount, nextTick } from 'vue'
@@ -42,8 +29,7 @@ const canvasFocus = useCanvasFocus()
 const mediator = useToolMediator()
 
 // ── 拖拽 ──
-// 位置持久化经 persistence 层：适配器把 composable 的读写接到视图状态类别函数，
-// 写失败结果（persistence 返回判别联合、不抛异常）在此被忽略。
+// 写失败（返回判别联合，不抛异常）在此忽略
 const drag = useDragPosition({
     storage: {
         read: loadNavCardPosition,
@@ -95,17 +81,12 @@ const { isFaded, onPointerEnter, onPointerLeave } = useAutoFade({
 const { breadcrumb: pathSegments, currentRootId, isAtRoot, parentGraphId, hasCurrentGraph, goToGraph } = useNavigation()
 
 /**
- * 功能：
+ * 切换当前视图到目标图谱。
  *
- *     切换当前视图到目标图谱（导航动作）。
- *
- * 规则：
- *
- *     1. 本函数是跨域编排点：切图前先停用当前激活工具（工具域，
- *        mediator.deactivate），再委托导航用例层切图（graph 域，goToGraph）。
- *        依赖方向禁止 graph 用例层反向依赖工具域，故"停工具 + 切图"
- *        的组合只能在此汇合点完成。
- *     2. 纯切图能力在用例层 goToGraph（loadGraphToView），本函数不重复。
+ * @remarks
+ * 跨域编排点：graph 用例层不得反向依赖工具域，所以"停用工具 + 切图"
+ * 只能在这里汇合：先经 mediator.deactivate 停工具，再委托导航用例层
+ * goToGraph 切图。纯切图能力在用例层（loadGraphToView），本函数不重复。
  */
 async function switchGraphTo(graphId: GraphId): Promise<void> {
     mediator.deactivate()
@@ -130,9 +111,11 @@ async function goToSegment(graphId: GraphId): Promise<void> {
 }
 
 /**
- * 功能：
- *     复位画布视图到原点。仅发起渲染层意图，经 canvasFocus 单例由
- *     Graph.vue 消费并执行 renderer.resetView，本编排器不直接触达渲染层。
+ * 复位画布视图到原点。
+ *
+ * @remarks
+ * 只发起渲染层意图：经 canvasFocus 单例由 Graph.vue 消费并执行
+ * renderer.resetView，本编排器不直接触达渲染层。
  */
 function resetView(): void {
     canvasFocus.requestResetView()
@@ -146,7 +129,7 @@ function onDocumentPointerdown(event: PointerEvent): void {
 }
 
 function onDocumentKeydown(event: KeyboardEvent): void {
-    // Ctrl/Cmd + K：打开搜索；已打开则关闭再打开以重新聚焦输入
+    // Ctrl/Cmd + K：打开搜索；已打开则关掉再打开，重新聚焦输入框
     if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
         event.preventDefault()
         if (activePanel.value !== 'search') {

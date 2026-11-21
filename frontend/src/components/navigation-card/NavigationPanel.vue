@@ -3,20 +3,20 @@
  * 导航面板：根图谱的列表管理（切换 / 重命名 / 级联删除）与图数据导入 / 导出入口。浮层，不参与 Dock 尺寸计算。
  *
  * @remarks
- * 规则：
  * 1. 面板每次展开（组件挂载）自动刷新根图谱列表。
  * 2. 点击根图谱即切换；"当前"图以蓝色高亮区分（无文字徽标）。
- * 3. 更名 = 行内编辑：点击铅笔进入输入态（预填 + 聚焦），Enter / 失焦确认，Esc 取消。
+ * 3. 更名为行内编辑：点击铅笔进入输入态（预填 + 聚焦），Enter / 失焦确认，Esc 取消。
  * 4. 删除需二次点击确认；当前根图不渲染删除按钮（更名按钮仍渲染，更名对当前根图允许）。
  * 5. 编辑态与删除 armed 态互斥：同一行同一时刻只处于一种操作状态。
- * 6. 本组件自管理 rootInfos / newRootTitle / editingId / editTitle / armedDeleteId 状态；校验失败**不就地提示** —— 错误消息统一由画布通知面板展示，组件只按 gate 结果拦截并保持编辑态。
+ * 6. 本组件自管理 rootInfos / newRootTitle / editingId / editTitle / armedDeleteId 状态；
+ *    校验失败不在就地提示，错误消息统一由画布通知面板展示，组件只按 gate 结果拦截并保持编辑态。
  * 7. 导出选择弹窗为受控子组件：显隐（exportDialogVisible）与导出调用在本组件，
  *    弹窗只上报选中项与关闭。一次操作只导出一棵图谱树（规避浏览器连续多文件下载拦截）。
  * 8. 导入弹窗同为受控子组件：显隐（importDialogVisible）与预检 / 导入调用在本组件，
  *    弹窗只上报所选文件、确认与关闭。选文件后立即预检：覆盖警告成句后经 prop 下发
  *    （无冲突不显示）；导入成功后仅刷新根图谱列表，不强制切图；
  *    失败反馈经既有通道（storageError / lastValidationResult），不新开提示机制；
- *    预检失败不在选文件时上报（`E-24`），校验信息只在确认导入那一刻显示。
+ *    预检失败不在选文件时上报，校验信息只在确认导入那一刻显示。
  */
 
 import { ref, computed, onMounted, nextTick } from 'vue'
@@ -70,10 +70,12 @@ function selectRootGraph(info: RootGraphInfo): void {
 }
 
 /**
- * 提交行内更名：空名 / 重名由用例层 gate 判定（EMPTY_TITLE / TITLE_DUPLICATE issue 写入
- * lastValidationResult 并随返回值透传，保持编辑态，不提交）；
- * 成功（validation.valid）退出编辑态并刷新列表。
- * 失败消息不在本组件就地展示 —— 由画布通知面板统一呈现。
+ * 提交行内更名。
+ *
+ * @remarks
+ * 空名 / 重名由用例层 gate 判定（EMPTY_TITLE / TITLE_DUPLICATE issue 写入
+ * lastValidationResult 并随返回值透传），失败时保持编辑态、不提交；
+ * 成功时退出编辑态并刷新列表。失败消息不在本组件就地展示，由画布通知面板统一呈现。
  */
 async function confirmRename(): Promise<void> {
     const targetId = editingId.value
@@ -98,7 +100,7 @@ function cancelRename(): void {
  * 输入框失焦确认。
  *
  * @remarks
- * 焦点移到行操作按钮（铅笔 / 删除）时不提交——点击铅笔会切换编辑目标、
+ * 焦点移到行操作按钮（铅笔 / 删除）时不提交：点击铅笔会切换编辑目标、
  * 点击删除会取消编辑（requestDeleteRoot），提前提交会误改标题。
  */
 function onRenameBlur(event: FocusEvent): void {
@@ -126,7 +128,7 @@ function startRename(info: RootGraphInfo): void {
 }
 
 /**
- * 删除根图谱入口。第一次点击进入待确认态，第二次点击执行级联删除。
+ * 删除根图谱入口：第一次点击进入待确认态，第二次点击执行级联删除。
  *
  * @remarks
  * 1. 当前浏览中的根图不可删除。
@@ -136,7 +138,7 @@ function startRename(info: RootGraphInfo): void {
 async function requestDeleteRoot(info: RootGraphInfo): Promise<void> {
     if (info.id === props.currentRootId) return
 
-    // 互斥：点击删除时清空编辑态（行内编辑的失焦确认对操作按钮跳过，此处显式取消）
+    // 互斥：点击删除时清空编辑态（失焦确认对操作按钮跳过，这里显式取消）
     cancelRename()
 
     if (armedDeleteId.value === info.id) {
@@ -164,8 +166,7 @@ async function createAndSwitch(): Promise<void> {
 
     const graphId = await navigation.createRootGraph(title)
     if (graphId === null) {
-        // 失败（空名 / 重名）：不切图，也不在本组件就地提示；
-        // 错误消息由用例层写入统一校验通道，由画布通知面板展示
+        // 失败（空名 / 重名）：不切图，也不在本组件就地提示
         return
     }
 
@@ -203,8 +204,8 @@ const exportDialogVisible = ref(false)
  * 导出一棵图谱树（弹窗选中项的落地处理）。
  *
  * @remarks
- * 1. 先关弹窗，再触发导出：失败反馈落在底部通知面板（z-index 998），不关弹窗会被遮罩盖住。
- * 2. 已关弹窗后的重复选中直接忽略——淡出期内连点仍可能再报一次选中，忽略它才保证
+ * 1. 先关弹窗，再触发导出：失败反馈落在通知面板（z-index 998），不关弹窗会被遮罩盖住。
+ * 2. 已关弹窗后的重复选中直接忽略：淡出期内连点仍可能再报一次选中，忽略它才保证
  *    一次操作只落一个文件（规避浏览器对连续多文件下载的拦截）。
  * 3. 失败反馈走既有存储错误通道（Graph.vue 按 graphStore.storageError 渲染），不新开提示机制。
  *
@@ -246,9 +247,9 @@ let importInspectionSequence = 0
  * 预检所选文件（弹窗上报 selectFile 后的落地处理）。
  *
  * @remarks
- * 1. 预检只读、结果仅作提示：覆盖警告经 overwriteWarning 下发，null = 不显示任何警告。
- * 2. 预检失败**不做任何上报**：此刻弹窗遮罩（z-index 1000）高于底部通知面板（998），
- *    上报会落在灰底上、不显眼；校验信息只在**确认导入**那一刻显示，失败上报全部留给 handleImportFile。
+ * 1. 预检只读、结果仅作提示：覆盖警告经 overwriteWarning 下发，null 表示不显示任何警告。
+ * 2. 预检失败不做任何上报：此刻弹窗遮罩（z-index 1000）高于通知面板（998），
+ *    上报会落在灰底上、不显眼；校验信息只在确认导入那一刻显示，失败上报全部留给 handleImportFile。
  * 3. 过期预检丢弃：期间又选了新文件或弹窗已关闭时，结果不落任何用户可见状态。
  *
  * @param file - 弹窗中刚选中的待导入文件
@@ -263,7 +264,7 @@ async function handleImportSelectFile(file: File): Promise<void> {
     if (sequence !== importInspectionSequence || !importDialogVisible.value) return
 
     if (!inspection.parsedResult) {
-        // 故意抛弃解析失败的原因
+        // 故意丢弃解析失败的原因：此刻不上报（见上 @remarks 第 2 点）
         return
     }
 
@@ -274,13 +275,13 @@ async function handleImportSelectFile(file: File): Promise<void> {
  * 导入一个信封文件（弹窗确认后的落地处理）。
  *
  * @remarks
- * 1. 先关弹窗并复位覆盖警告，再触发导入：失败反馈落在底部通知面板（z-index 998），
+ * 1. 先关弹窗并复位覆盖警告，再触发导入：失败反馈落在通知面板（z-index 998），
  *    不关弹窗会被遮罩盖住；预检提示随本次确认失效，下次打开重新预检。
- * 2. 已关弹窗后的重复确认直接忽略——同一次确认在淡出期内连点可能再报一次，忽略它才保证
+ * 2. 已关弹窗后的重复确认直接忽略：同一次确认在淡出期内连点可能再报一次，忽略它才保证
  *    一次确认只落一次导入（导入是覆盖写，重复执行会再写一遍同一份数据）。
  * 3. 失败反馈按成因分道，均用既有通道，不新开提示机制：文件层面三种经
  *    reportFileLevelImportFailure 写 storageError，其余两类由用例层落通道（见该辅助）。
- *    选文件时的预检失败不上报（`E-24`），故本确认路径是本组件**唯一**的失败上报点。
+ *    选文件时的预检失败不上报，故本确认路径是本组件唯一的失败上报点。
  *
  * @param file - 弹窗中确认的待导入文件
  */
@@ -316,14 +317,14 @@ function composeImportOverwriteWarning(conflictedTitles: string[]): string | nul
  * 上报文件层面的导入失败（写入既有存储错误通道）；非文件层面则不动。
  *
  * @remarks
- * 只在确认路径（handleImportFile）调用：选文件时的预检失败一律不上报（`E-24`）。
+ * 只在确认路径（handleImportFile）调用：选文件时的预检失败一律不上报。
  * 仅处理 unreadable-file / malformed-json / invalid-envelope 三种：用例层不写它们，
  * 不写就没有任何用户可见反馈；其成因不属介质写入失败，reason 取 'unknown'
  * （Graph.vue 只消费 message）。
  *
  * invalid-registry / storage-failed 不在此处写：用例层持有真实细节（引擎校验结果 /
  * WriteFailureReason），已分别写 lastValidationResult 与 storageError。若在此覆盖，
- * 前者会因「存储错误优先」的展示规则盖掉真实的校验问题，后者会丢掉「空间不足」这类可行动信息。
+ * 前者会因"存储错误优先"的展示规则盖掉真实的校验问题，后者会丢掉"空间不足"这类可行动信息。
  *
  * @param reason - 导入失败成因
  */

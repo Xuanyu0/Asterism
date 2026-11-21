@@ -1,36 +1,35 @@
 /**
- * 语义校验统一入口：组装「假想态」、调用引擎语义规则纯函数、命中 error 时统一上报。
+ * 语义校验统一入口：组装"假想态"、调用引擎语义规则纯函数、命中 error 时统一上报。
  *
  * @remarks
  * 引擎语义族不驻必经入口（判据三段式见 `packages/graph-engine/src/core/rules/invariants/check_invariants.ts`），
  * 义务在调用方。本模块是前端写路径的语义判定收口：
  *
- * 1. 组装：整图级谓词判定的是「给定图」的性质。要判定「假如加上这条边会不会违规」，
- *    须先浅拷贝假想图（`{ ...graph, edges: [...graph.edges, edge] }`）再调用——假想态
+ * 1. 组装：整图级谓词判定的是"给定图"的性质。要判定"假如加上这条边会不会违规"，
+ *    须先浅拷贝假想图（`{ ...graph, edges: [...graph.edges, edge] }`）再调用；假想态
  *    组装集中在此，各工具不得各写一份。
- * 2. 上报：命中 error 时写入 `graphStore.lastValidationResult`（既有唯一校验通道），
+ * 2. 上报：命中 error 时写入 `graphStore.lastValidationResult`，
  *    `views/Graph.vue` 的错误面板照常可见；工具另可经自身 notification 就近提示。
- * 3. 落点：住 Runtime 层（`graph/use-case/`），与 `useNavigation` / `useLifecycle` 同层——
- *    同层 import 合法、工具层与组件层向下 import 亦合法。若搬回 `feature-tools/`，
- *    `useNavigation` / `useLifecycle` 将反向依赖上层，违反项目级 `AGENTS.md` 的层间单向契约。
+ * 3. 落点：住 Runtime 层（`graph/use-case/`）。若搬回 `feature-tools/`，
+ *    `useNavigation` / `useLifecycle` 将反向依赖上层，违反层间单向契约。
  *
  * 有意不调用语义规则的写入路径（豁免登记）：
  *
- * 引擎语义族撤出必经入口后，漏调 = 静默不校验。审计口径：对语义函数反查引用（IDE「查找引用」），
- * 每个引用点若不在本清单，就**应当**是 gate。故这里只登记「有意不调用」者 —— 它给的是代码里查不到的
- * 「为什么有意不调」；「谁调用了」不在登记职责内（反查引用即可得，且手写镜像会腐烂）。
+ * 引擎语义族撤出必经入口后，漏调等于静默不校验。审计口径：对语义函数反查引用（IDE"查找引用"），
+ * 每个引用点若不在本清单，就应当是 gate。故这里只登记有意不调用者：它给的是代码里查不到的
+ * "为什么有意不调"；"谁调用了"不在登记职责内（反查引用即可得，且手写镜像会腐烂）。
  *
  * - `add_node` onCanvasClick 落点：不调 `NODE_COLLISION`；理由：已有 `previewAddNode` 的碰撞拦截（既有例外），confirm 处由 `gateNodeAddition` 兜底。
  * - `preview_engine.ts`：不调任何语义规则；理由：只读模拟投影、不落库，碰撞探测走 `hasCollisionAt`。
- * - heuristic 端点：不调 `HEURISTIC_NODE_EDGE_TYPE_INVALID`；理由：当前无调用点 —— 前端工具栏只有 real / virtual 四变体，无 heuristic 入口。
- * - 重边 / 自环：不调；理由：二者是引擎恒跑的**不变量**（非语义族），自环另由 `add_edge` 本地判断。
+ * - heuristic 端点：不调 `HEURISTIC_NODE_EDGE_TYPE_INVALID`；理由：当前无调用点，前端工具栏只有 real / virtual 四变体，无 heuristic 入口。
+ * - 重边 / 自环：不调；理由：二者是引擎恒跑的不变量（非语义族），自环另由 `add_edge` 本地判断。
  * - `fold` 展开分支：不调折叠前提两条；理由：展开无折叠前提，且重跑前提会误伤（前提可随中间编辑失效）。
- * - `operation_controller.ts` 的 `induce`：不调 `NODE_COLLISION` / 环 / 虚节点边类型；理由：只重排既有节点与边（kind·direction 原样保留），抽象节点无入边，碰撞在 compose 内重试兜底。
+ * - `operation_controller.ts` 的 `induce`：不调 `NODE_COLLISION` / 环 / 虚节点边类型；理由：只重排既有节点与边（kind 与 direction 原样保留），抽象节点无入边，碰撞在 compose 内重试兜底。
  * - `operation_controller.ts` 的 `internalize`：不调 `NODE_COLLISION`；理由：不新增任何边，节点位置由 compose 散布兜底。
- * - `operation_controller.ts` 的 `diverge`：不调 `NODE_COLLISION` / 启发 / 虚节点边类型；理由：只产「启发引用 + 有向虚边」，形态天然合规；当前图侧启发落点未复检碰撞（该入口尚未接入 UI）。
+ * - `operation_controller.ts` 的 `diverge`：不调 `NODE_COLLISION` / 启发 / 虚节点边类型；理由：只产"启发引用 + 有向虚边"，形态天然合规；当前图侧启发落点未复检碰撞（该入口尚未接入 UI）。
  * - `cognition/deconstruct.ts`：不调任何语义规则；理由：只改 `childGraphId` + 建空子图 + 子图内沟通节点，不新增任何边。
  * - `default_tool.ts`（`update_node` / `update_edge`）：不调 `EMPTY_LABEL`；理由：编辑既有实体，位置与边形态不变，本分支未接 gate（既有例外）。
- * - `toolbar/delete/delete.ts`：不调任何语义规则；理由：只删，不新增节点与边 —— 9 条规则均针对「新增或现存形态」。
+ * - `toolbar/delete/delete.ts`：不调任何语义规则；理由：只删，不新增节点与边，而全部语义规则均针对"新增或现存形态"。
  * - `undo` / `redo` 重放：不调任何语义规则；理由：重放已提交批或其精确逆元，形态与首次提交一致，且另走完整 Phase 1 + Phase 3。
  * - `dev/bootstrap.ts` 种子数据：不调任何语义规则；理由：开发期控制台手动调用、非生产写路径，内容固定。
  */
@@ -159,7 +158,7 @@ export function hasEmptyRootTitle(title: string): boolean {
  * 取第一个不与注册表中其他根图重名的标题（重名避让，不阻断创建）。
  *
  * @remarks
- * 供兜底创建使用——创建不得因并存同名根图而失败（否则空白工作区）。preferred 可用时原样返回；
+ * 供兜底创建使用：创建不得因并存同名根图而失败（否则空白工作区）。preferred 可用时原样返回；
  * 否则依次尝试 `preferred (2)`、`preferred (3)` …。只做重名避让，不产生校验上报。
  *
  * @param input - registry 为待判定注册表；graphId 为本次将要创建的图（重名判定排除自身）；preferred 为首选标题
@@ -182,7 +181,7 @@ export function findAvailableRootTitle(input: {
     return `${input.preferred} (${suffix})`
 }
 
-/** 汇总 issues：命中 error 时写入唯一校验通道，并给出首条错误消息。 */
+/** 汇总 issues：命中 error 时写入 lastValidationResult，并给出首条错误消息。 */
 function buildGateResult(issues: ValidationIssue[]): GateResult {
     const firstError = issues.find((issue) => issue.severity === 'error')
 

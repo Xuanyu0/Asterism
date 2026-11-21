@@ -1,26 +1,12 @@
 <script lang="ts" setup>
 /**
- * 功能：
+ * 导航卡片的 Dock 行：常驻可见的位置与导航条。
+ * 含拖拽手柄、返回上级 / 返回根图谱按钮、面包屑路径条、搜索 / 复位 / 展开面板按钮。
  *
- *     导航卡片的 Dock 行——常驻可见的位置与导航条。
- *     包含：拖拽手柄、返回按钮、图标、面包屑路径条、搜索按钮、分隔线、导航面板按钮。
- *
- * 总体结构：
- *
- *     1. 拖拽手柄（六点握把）— pointer 事件绑定外部传入的 dragHandlers
- *     2. 返回按钮 — 返回上一级图谱（根图时 disabled）
- *     3. 根图谱图标按钮 — 返回根图谱
- *     4. 面包屑路径条 — 逐段展示当前路径，祖先段可点击跳转
- *     5. 搜索按钮 — 切换搜索面板
- *     6. 复位按钮 — 复位视图到原点
- *     7. 展开按钮 — 切换导航面板
- *
- * 规则：
- *
- *     1. 四个导航 emit（goParentGraph / goRootGraph / goSegmentGraph）由编排器统一映射到 switchGraphTo。
- *     2. Dock 内部自己算出 goParentGraph / goRootGraph 的 graphId。
- *     3. 内部使用 useOverflowDetection 管理路径截断检测，watch pathSegments 触发重测。
- *     4. 不向编排器暴露 isOverflowing 或 pathStripElement——编排器无需关心截断状态。
+ * @remarks
+ * 1. 导航 emit（goParentGraph / goRootGraph / goSegmentGraph）由编排器统一映射到 switchGraphTo。
+ * 2. 路径截断在内部用 useOverflowDetection 自管理（watch pathSegments 触发重测），
+ *    不向编排器暴露截断状态。
  */
 
 import { watch, onMounted, ref } from 'vue'
@@ -253,7 +239,7 @@ watch(
     flex-shrink: 0;
 }
 
-/* ── 路径条：右对齐截断左端，截断时左端淡化，悬浮展开完整路径 ── */
+/* ── 路径条：右对齐，溢出时截断左端；截断态左端淡化，悬浮展开完整路径 ── */
 
 .path-strip {
     display: flex;

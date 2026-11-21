@@ -2,7 +2,7 @@
  * 解构（Deconstruct）工具：点击画布节点执行解构，单次操作完成后自动退出。
  *
  * @remarks
- * 不依赖 operation_controller，仅支持单节点、单图操作，无草稿、无预览。
+ * 仅支持单节点、单图操作，无草稿、无预览。
  */
 
 import { ref, computed } from 'vue'
@@ -68,7 +68,7 @@ export function createDeconstructTool(): DeconstructToolAPI {
     // ── 交互语义 ──
 
     /**
-     * 执行解构操作（compose → 校验 → 用例层提交 → 自取消）。
+     * 执行解构操作。
      *
      * @remarks
      * 委托引擎 deconstruct 产出 batches（判别联合），经用例层 commitBatches 提交，完成后自动退出。
@@ -83,12 +83,12 @@ export function createDeconstructTool(): DeconstructToolAPI {
             parentGraph: graphStore.graphView,
         })
 
-        // compose 校验收口在用例层：失败则写 lastValidationResult 并阻断本次操作
+        // compose 校验失败则阻断本次操作
         if (operations.reportComposeValidation(result.issues, 'node', nodeId)) {
             return
         }
 
-        // 批次判别联合经用例层提交（父图 update_node + 子图 add_node 填充 + 图级 add_graph）
+        // 引擎产出的批次（判别联合）经用例层提交：父图 update_node，子图以 add_node 填充，图级 add_graph
         await operations.commitBatches(result.batches, {
             source: id,
         })

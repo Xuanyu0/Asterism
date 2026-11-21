@@ -3,13 +3,13 @@
  *
  * @remarks
  * 校验状态管理收口：compose 校验结果写入（reportComposeValidation）与清理
- * （clearValidationResult）。为步骤 05 错误反馈链路预留唯一翻译落点（本用例层只
+ * （clearValidationResult）。为后续错误反馈链路预留唯一翻译落点（本用例层只
  * 收敛写入，不做错误翻译/结构化）。方法调用时解析 GraphStore 模块级单例
  * （内部 useGraphStore），懒创建，无前置初始化，后续调用返回同一实例。空图守卫由
- * 调用方保留——图缺失属编程错误，直接 throw。
+ * 调用方保留：图缺失属编程错误，直接 throw。
  *
- * 图提交双入口：commitToCurrentGraph（单图，扁平操作 → 固定 graphView 组批）与
- * commitBatches（多图，消费预组装 OperationBatch[]，跨图场景转发）。
+ * 图提交双入口：commitToCurrentGraph 接收扁平原子操作、固定按 graphView 组批；
+ * commitBatches 接收跨图场景预组装的 OperationBatch[]。
  */
 
 import type {
@@ -36,13 +36,13 @@ export interface GraphOperationAPI {
      * 对当前图执行批量操作并返回校验结果。
      *
      * @remarks
-     * 提交经 store.commitBatchToGraphs——其内部已同步校验结果到 store.lastValidationResult，
+     * 提交经 store.commitBatchToGraphs，其内部已同步校验结果到 store.lastValidationResult，
      * 本用例层不再重复写入；返回结果原样透传（ValidationResult 不做错误翻译/结构化，
-     * 留给步骤 05）。
+     * 留给后续错误反馈链路）。
      *
      * @param operations - 要执行的原子操作序列（图内 / 图级混合，内部拆为判别联合批）
      * @param options - [可选] source：操作来源的工具标识，透传至 commitBatchToGraphs
-     * （写入 entry.source，缺省 undefined = 未知来源）。
+     * （写入 entry.source，缺省 undefined 表示未知来源）。
      * @returns 校验结果（valid + issues 汇总）。
      */
     commitToCurrentGraph(operations: AtomicOperation[], options?: { source?: string }): Promise<ValidationResult>
@@ -51,10 +51,9 @@ export interface GraphOperationAPI {
      * 对多个目标图提交预组装批次并返回校验结果。
      *
      * @remarks
-     * 与 commitToCurrentGraph 的区分：本方法接收已按图分组的 OperationBatch[]
-     * （跨图场景，如 deleteAbstractNode compose 输出）；commitToCurrentGraph 接收
-     * 扁平原子操作（单图场景）。提交经 store.commitBatchToGraphs——内部已同步
-     * 校验结果到 store.lastValidationResult，本方法仅透传返回。
+     * 接收跨图场景预组装的批次（如 deleteAbstractNode compose 输出）。
+     * 提交经 store.commitBatchToGraphs，内部已同步校验结果到 store.lastValidationResult，
+     * 本方法仅透传返回。
      *
      * @param batches - 预组装的批次序列（图内批携带 graph 对象）
      * @param options - [可选] source：操作来源的工具标识
@@ -67,9 +66,9 @@ export interface GraphOperationAPI {
      *
      * @remarks
      * 判定（hasErrors）与类型转换（ComposeIssue → ValidationIssue）收口在本用例层，
-     * 前端业务层不构造任何规则——判定来自引擎 compose，本方法仅转换 + 转发 + 写状态。
-     * issues 含 error → 写 lastValidationResult（valid: false + 映射后的 issues），返回
-     * true（失败）；issues 无 error → 不写 lastValidationResult，返回 false（可继续提交）。
+     * 前端业务层不构造任何规则：判定来自引擎 compose，本方法仅转换 + 转发 + 写状态。
+     * issues 含 error 时写 lastValidationResult（valid: false + 映射后的 issues），返回
+     * true（失败）；issues 无 error 时不写 lastValidationResult，返回 false（可继续提交）。
      *
      * @param issues - compose 函数返回的 ComposeIssue[]
      * @param targetType - 操作对象的类型（node / edge / graph）
@@ -157,7 +156,7 @@ function createGraphOperation(): GraphOperationAPI {
             return false
         }
 
-        // ComposeIssue 缺 targetType / targetId——在此统一补充；severity / code / message 原样传递
+        // ComposeIssue 缺 targetType / targetId，在此统一补充；severity / code / message 原样传递
         useGraphStore().lastValidationResult = {
             valid: false,
             issues: issues.map((issue) => ({

@@ -1,14 +1,9 @@
 /**
- * 说明：
+ * Cytoscape 渲染运行时单例 composable。
  *
- *     Cytoscape 渲染运行时单例 composable：负责实例生命周期、GraphData → 画布同步
- *     与视觉层操作。是 GraphData 的只读投影——不持有、不修改 GraphData，不访问
- *     graph_store / useCanvasFocus，Cytoscape 不是事实源。
- *
+ * @remarks
  * 调用契约：
- *
- *     1. 首次调用必须传 containerRef 创建单例；后续调用不传参，返回同一实例。
- *     2. syncFromGraphData 是唯一接收 GraphData 的入口，仅做映射，不落任何状态。
+ * 首次调用必须传 containerRef 创建单例；后续调用不传参，返回同一实例。
  */
 
 import cytoscape from 'cytoscape'
@@ -38,14 +33,10 @@ registerPopperExtension()
 let singleton: RendererAPI | null = null
 
 /**
- * 说明：
+ * useRenderer 返回的 API 接口。
  *
- *     useRenderer 返回的 API 接口。
- *
- * 调用契约：
- *
- *     1. 所有方法在 composable 闭包内访问私有 cy。
- *     2. 外部无法通过此 API 获取裸 Cytoscape 实例。
+ * @remarks
+ * 外部无法通过此 API 获取裸 Cytoscape 实例。
  */
 interface RendererAPI {
     /**
@@ -70,83 +61,62 @@ interface RendererAPI {
      * 将 GraphData 重新映射为 CyElements 并整体注入。
      *
      * @remarks
-     * 未挂载时静默返回。整图重建会清空元素上的全部 class，故末尾按元素 class 表重放一遍；
-     * 元素 class 表中已不在新图里的元素 ID 同时被修剪掉。
+     * 未挂载时静默返回。
      *
      * @param graphData - 当前 GraphData（来自 `graphStore.graphView`）
      */
     syncFromGraphData(graphData: GraphData): void
 
     /**
-     * 说明：
+     * 将视口动画移动到指定元素，并施加短暂高亮提示。
      *
-     *     将视口动画移动到指定元素，并施加短暂高亮提示。
+     * @remarks
+     * 高亮 1.2s 后自动移除。
+     * 当前缩放级别低于 1 时提升到 1，保证目标元素清晰可辨。
      *
-     * 调用契约：
-     *
-     *     1. 只操作 Cytoscape 视口与样式 class，不触碰 GraphData。
-     *     2. 高亮 1.2s 后自动移除。
-     *     3. 当前缩放级别低于 1 时提升到 1，保证目标元素清晰可辨。
-     *
-     * 参数：
-     *
-     *     elementId — 目标节点/边的 ID，与 CyElements 中的 id 一致。
+     * @param elementId - 目标节点/边的 ID，与 CyElements 中的 id 一致
      */
     centerOnElement(elementId: string): void
 
     /**
-     * 说明：
-     *
-     *     将视口复位到原点（pan = (0,0)，zoom = 1）。
+     * 将视口复位到原点（pan 为 (0,0)，zoom 为 1）。
      *
      * @remarks
-     * 只操作 Cytoscape 视口，不触碰 GraphData。提供动画过渡以平滑回到
-     * 默认视角，供用户丢失节点时找回默认视野。
+     * 提供动画过渡以平滑回到默认视角，供用户丢失节点时找回默认视野。
      */
     resetView(): void
 
     /**
-     * 说明：
+     * 获取节点的当前视觉位置。
      *
-     *     获取节点的当前视觉位置。
+     * @remarks
+     * 只读取 Cy 视觉层的当前坐标，而非 GraphData 中持久化的坐标。
      *
-     * 调用契约：
-     *
-     *     1. 只读取 Cy 视觉层的当前坐标，而非 GraphData 中持久化的坐标。
-     *
-     * 参数：
-     *
-     *     nodeId — 目标节点 ID
+     * @param nodeId - 目标节点 ID
      */
     getNodePosition(nodeId: string): NodePosition | null
 
     /**
-     * 把“该 owner 的这一类视觉当前就该是这些元素”写入元素 class 表，与元素 class 表现状 diff 后增删 class。
+     * 把某 owner 的一类视觉声明写入元素 class 表。
      *
      * @remarks
-     * 1. 只管理 class，不操作 position。
-     * 2. 同一 owner + className 的旧集合被整体替换（未出现在 `elementIds` 中的旧元素被移除 class）。
-     * 3. 传空数组即清除该类视觉。
+     * 只管理 class，不操作 position；与表里记录的现集合比较后增删。
      *
-     * @param owner — 施加该 class 的工具
-     * @param elementIds — 当前应携带该 class 的节点/边 ID
-     * @param className — 要施加的 class 名（需要存在于`cy_style.ts`）
+     * @param owner - 施加该 class 的工具
+     * @param elementIds - 当前应携带该 class 的节点/边 ID
+     * @param className - 要施加的 class 名
      */
     setOwnerClasses(owner: string, elementIds: readonly string[], className: string): void
 
     /**
-     * 说明：
+     * 清除指定 owner 施加的全部 class（仅 class，不重置 position）。
      *
-     *     清除指定 owner 施加的全部 class（仅 class，不重置 position）。
-     *
+     * @remarks
      * 调用契约：
+     * 1. 不操作 position，只移除 class。
+     * 2. owner 无记录时静默返回。
      *
-     *     1. 不操作 position，只移除 class。
-     *     2. owner 无记录时静默返回。
-     *
-     * 参数：
-     *
-     *     owner — 拥有者标识（如 'move'）
+     * @param owner - 拥有者标识（如 'move'）
      */
     clearAllPreviews(owner: string): void
 
@@ -156,7 +126,7 @@ interface RendererAPI {
      * @remarks
      * 委托 {@link attachElementPopper}。调用契约：
      * - cy 未挂载或目标元素不存在时返回 no-op 句柄（update/destroy 空实现），不抛错
-     * - 调用方必须持有返回句柄，并在关闭 / 切换目标 / 卸载时调 destroy——否则监听泄漏
+     * - 调用方必须持有返回句柄，并在关闭 / 切换目标 / 卸载时调 destroy，否则监听泄漏
      * - 节点锚定包围盒中心，边锚定包围盒中心（即中点）
      *
      * @param elementId - 目标节点/边的 ID
@@ -170,7 +140,7 @@ interface RendererAPI {
      * 查询模型坐标处的最近元素。
      *
      * @remarks
-     * 入参已是模型坐标，直接交给 Cytoscape 的命中算法——它按元素模型位置比较距离。
+     * 入参已是模型坐标，直接交给 Cytoscape 的命中算法，它按元素模型位置比较距离。
      * 渲染器或其命中方法不可用时按空白处理，不抛错。
      *
      * @param modelPosition - 模型坐标
@@ -182,7 +152,7 @@ interface RendererAPI {
      * 把渲染坐标换算为模型坐标。
      *
      * @remarks
-     * 读取当前 pan / zoom 求逆变换；与 {@link getZoom} / {@link panBy} / {@link zoomTo} 同为挂载后可用的相机原语，由工具层在挂载后取用。
+     * 读取当前 pan / zoom 求逆变换。
      *
      * @param position - 渲染坐标
      * @returns 同一位置在模型坐标系下的取值
@@ -213,21 +183,17 @@ interface RendererAPI {
 }
 
 /**
- * 说明：
+ * 获取/创建 Cytoscape 渲染器运行时单例。
  *
- *     获取/创建 Cytoscape 渲染器运行时单例。
- *
+ * @remarks
  * 调用契约：
+ * 1. 首次调用必须传入 containerRef，后续调用可不传。
+ * 2. mount() 必须在 onMounted 内显式调用，不在创建时自动挂载。
+ * 3. class 只有元素 class 表一套机制：调用方声明“当前该带这个 class 的元素集合”，
+ *    syncFromGraphData 末尾按元素 class 表重放。
  *
- *     1. 首次调用必须传入 containerRef，后续调用可不传。
- *     2. mount() 必须在 onMounted 内显式调用，不在创建时自动挂载。
- *     3. class 只有元素 class 表一套机制：调用方声明“当前该带这个 class 的元素集合”，
- *        syncFromGraphData 末尾按元素 class 表重放。
- *
- * 参数：
- *
- *     containerRef — 可选。首次调用时必须传入 Vue 模板中 cy 容器的 ref。
- *                    后续调用（无参）返回已创建的单例。
+ * @param containerRef - 可选。首次调用时必须传入 Vue 模板中 cy 容器的 ref。
+ *                       后续调用（无参）返回已创建的单例。
  */
 export function useRenderer(containerRef?: Ref<HTMLElement | null>): RendererAPI {
     if (singleton) {
@@ -269,7 +235,7 @@ export function useRenderer(containerRef?: Ref<HTMLElement | null>): RendererAPI
                 name: 'preset', // 必须用 preset，避免自动布局覆盖 GraphData.position
             },
             userPanningEnabled: false,
-            // 缩放同样关：滚轮经输入层调 zoomTo，Cy 原生处理器不再参与
+            // 缩放同样关：滚轮经输入层调 zoomTo，Cy 原生处理器不参与
             userZoomingEnabled: false,
             minZoom: 0.2,
             maxZoom: 3,
@@ -280,7 +246,7 @@ export function useRenderer(containerRef?: Ref<HTMLElement | null>): RendererAPI
         })
 
         // 格点背景：cyCanvas 插件提供一张独立 canvas 层（canvas 默认全透明，本层只画圆点）。
-        // zIndex 0 使其垫在 Cytoscape 主画布之下——格点从主画布透明像素中透出，不遮节点/边。
+        // zIndex 0 使其垫在 Cytoscape 主画布之下，格点从主画布透明像素中透出，不遮节点/边。
         gridBackgroundLayer = cy.cyCanvas({ zIndex: 0 })
         gridBackgroundLayer.getCanvas().style.pointerEvents = 'none' // 鼠标穿透到主画布，否则平移/点击会被本层挡住
         cy.on('render cyCanvas.resize', drawDotGrid) // 视口重绘或画布尺寸变化时重画，保证格点跟随视口对齐
@@ -530,10 +496,10 @@ export function useRenderer(containerRef?: Ref<HTMLElement | null>): RendererAPI
     // ── 私有辅助：格点背景 ──
 
     /**
-     * 说明：
+     * 在 canvas overlay 上绘制离散格点背景。
      *
-     *     在 canvas overlay 上绘制离散格点背景。
-     *     格点间距 = DEFAULT_LAYOUT_PARAMETERS.unitDistance。
+     * @remarks
+     * 格点间距取 DEFAULT_LAYOUT_PARAMETERS.unitDistance。
      */
     function drawDotGrid(): void {
         if (!gridBackgroundLayer || !cy) {
@@ -553,7 +519,7 @@ export function useRenderer(containerRef?: Ref<HTMLElement | null>): RendererAPI
         gridBackgroundLayer.setTransform(ctx)
 
         const unitDistance = DEFAULT_LAYOUT_PARAMETERS.unitDistance
-        const dotRadius = 1.4 // 模型空间圆点半径，zoom=1 时对应 1.4 CSS px
+        const dotRadius = 1.4 // 模型空间圆点半径，zoom 为 1 时对应 1.4 CSS px
 
         // 可视范围（模型坐标）
         const extent = cy.extent()
@@ -566,9 +532,7 @@ export function useRenderer(containerRef?: Ref<HTMLElement | null>): RendererAPI
         for (let x = startX; x <= endX; x += unitDistance) {
             for (let y = startY; y <= endY; y += unitDistance) {
                 ctx.beginPath()
-                // 画圆周
                 ctx.arc(x, y, dotRadius, 0, 2 * Math.PI)
-                // 给圆填色
                 ctx.fill()
             }
         }

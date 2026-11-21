@@ -1,21 +1,14 @@
 /**
- * useDragPosition.ts
+ * 通用的窗口拖拽能力：Pointer Events 拖拽、视口边界钳制、松手边缘吸附，
+ * 以及可选的注入式位置持久化。
  *
- * 功能：
- *
- *     通用的窗口拖拽能力。
- *     捕获 Pointer Events
- *     实现拖拽、视口边界钳制、松手后边缘吸附
- *     以及可选的注入式位置持久化。
- *
- * 规则：
- *
- *     1. 默认以 pointer capture 锁定到首个 pointerdown 事件的目标元素。
- *     2. 拖拽期间实时 clamp 到视口，距视口边缘 ≥ margin。
- *     3. pointerup 时若提供 snap 参数，执行边缘吸附 → 触发 onDragEnd 回调
- *        → 若提供 storage 则持久化。
- *     4. 接口不包含拖拽 DOM 结构之外的任何领域概念：位置的读写与形状校验
- *        由调用方注入的适配器承担，本 composable 不认识存储介质与领域键名。
+ * @remarks
+ * 1. 默认以 pointer capture 锁定到首个 pointerdown 的目标元素。
+ * 2. 拖拽期间实时 clamp 到视口，距视口边缘 ≥ margin。
+ * 3. pointerup 时若提供 snap 参数则先执行边缘吸附，再触发 onDragEnd 回调，
+ *    若提供 storage 则持久化。
+ * 4. 接口不含拖拽 DOM 之外的领域概念：位置的读写与形状校验由调用方注入的
+ *    适配器承担，本 composable 不认识存储介质与领域键名。
  */
 
 import type { Ref } from 'vue'
@@ -39,8 +32,8 @@ export function useDragPosition(options: {
     /**
      * 边缘吸附参数：
      *
-     *     - threshold — 距边缘多近时触发吸附
-     *     - margin — 吸附后距边缘的距离
+     * @remarks
+     * threshold 为距边缘多近时触发吸附的阈值；吸附后贴到距边缘 margin 处。
      */
     snapthreshold?: number
     /** 拖拽结束回调。接收吸附后的最终位置。 */
@@ -62,18 +55,17 @@ export function useDragPosition(options: {
 } {
     const { storage, defaultPosition, margin = 8, snapthreshold, onDragEnd } = options
 
-    // setup 阶段同步取回——首帧即落在恢复位置；
-    // 调用方 read 返回 null（缺失或损坏）时静默回退默认位置。
-    // 不做视口钳制——尺寸未知，由 clampToViewport 在挂载后负责。
+    // setup 阶段同步取回，首帧即落在恢复位置；
+    // read 返回 null（缺失或损坏）时静默回退默认位置。
+    // 不做视口钳制：尺寸未知，由 clampToViewport 在挂载后负责。
     const position = ref<{ x: number; y: number }>(storage?.read() ?? { ...defaultPosition })
     const elementRef = ref<HTMLElement | null>(null)
     const isDragging = ref(false)
 
-    // 拖拽时的中间变量——非响应式，拖拽期间有效。
+    /** 拖拽时的中间变量，非响应式，拖拽期间有效。 */
     const dragPointerOffset = { x: 0, y: 0 }
     const dragElementSize = { width: 0, height: 0 }
 
-    // 内部函数
     function clampCardToViewport(x: number, y: number, width: number, height: number): { x: number; y: number } {
         const maxX = Math.max(margin, window.innerWidth - width - margin)
         const maxY = Math.max(margin, window.innerHeight - height - margin)
@@ -85,10 +77,8 @@ export function useDragPosition(options: {
     }
 
     /**
-     * 功能：
-     *
-     *     以当前 elementRef 的实际尺寸将 position 钳制到视口内。
-     *     挂载完成与窗口 resize 时调用。
+     * 以当前 elementRef 的实际尺寸将 position 钳制到视口内。
+     * 挂载完成与窗口 resize 时调用。
      */
     function clampToViewport(): void {
         const el = elementRef.value
@@ -98,14 +88,10 @@ export function useDragPosition(options: {
     }
 
     /**
-     * 功能：
+     * 松手后边缘吸附：距视口边缘 ≤ threshold 的轴吸附到 margin。
      *
-     *     松手后边缘吸附：距视口边缘 ≤ threshold 的轴吸附到 margin。
-     *
-     * 规则：
-     *
-     *     1. x / y 两轴独立判定，可只吸附一边。
-     *     2. 不提供 snap 参数则不执行吸附，原样返回。
+     * @remarks
+     * x / y 两轴独立判定，可只吸附一边；不提供 snap 参数则原样返回。
      */
     function snapToEdges(pos: { x: number; y: number }): {
         x: number
@@ -134,13 +120,8 @@ export function useDragPosition(options: {
     }
 
     /**
-     * 功能：
-     *
-     *     拖拽开始。pointer capture 锁定到事件目标（手柄元素）。
-     *
-     * 规则：
-     *
-     *     全部事件定向到手柄，不流向下层画布。
+     * 拖拽开始：pointer capture 锁定到事件目标（手柄元素），
+     * 全部事件定向到手柄，不流向下层画布。
      */
     function onPointerdown(event: PointerEvent): void {
         if (event.button !== 0) return
@@ -158,11 +139,7 @@ export function useDragPosition(options: {
         isDragging.value = true
     }
 
-    /**
-     * 功能：
-     *
-     *     拖拽中持续更新位置，实时 clamp 到视口。
-     */
+    /** 拖拽中持续更新位置，实时 clamp 到视口。 */
     function onPointermove(event: PointerEvent): void {
         if (!isDragging.value) return
 
@@ -175,10 +152,8 @@ export function useDragPosition(options: {
     }
 
     /**
-     * 功能：
-     *
-     *     拖拽结束：边缘吸附 → onDragEnd 回调 → 持久化。
-     *     pointerup 与 pointercancel 共用。
+     * 拖拽结束：先边缘吸附，再调 onDragEnd 回调，最后持久化。
+     * pointerup 与 pointercancel 共用。
      */
     function onPointerup(): void {
         if (!isDragging.value) return
@@ -186,8 +161,7 @@ export function useDragPosition(options: {
         isDragging.value = false
         position.value = snapToEdges(position.value)
         onDragEnd?.(position.value)
-        // 有意忽略 write 的失败结果：位置丢失只是体验退化，不该打扰核心拖拽逻辑
-        //（与旧实现「写异常直接上浮」相比，这是有意的行为变更）
+        // 有意忽略 write 失败：位置丢失只是体验退化，不上抛打扰核心拖拽逻辑
         storage?.write(position.value)
     }
 

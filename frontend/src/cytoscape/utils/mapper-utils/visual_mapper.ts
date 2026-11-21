@@ -1,10 +1,8 @@
 /**
- * 功能：
+ * GraphData 逻辑属性到视觉渲染属性的纯计算函数。
  *
- *     GraphData 逻辑属性 → 视觉渲染属性的纯计算函数。
- *
- *     输入 degree / distance / unitDistance，输出节点直径、字号、边宽。
- *     公式见 docs/设计/ 相关文档。
+ * @remarks
+ * 计算公式见 docs/设计/ 相关文档。
  */
 
 import { computeNodeRadius, DEFAULT_LAYOUT_PARAMETERS } from '@my-project/graph-engine'
@@ -12,18 +10,14 @@ import { computeNodeRadius, DEFAULT_LAYOUT_PARAMETERS } from '@my-project/graph-
 import type { NodeId, NodePosition } from '@my-project/graph-engine'
 
 /**
- * 功能：
- *
- *     计算节点渲染直径（由引擎半径派生）。
+ * 计算节点渲染直径（由引擎半径派生）。
  */
 export function computeNodeDiameter(degree: number): number {
     return Math.round(2 * computeNodeRadius(degree, DEFAULT_LAYOUT_PARAMETERS.unitDistance))
 }
 
 /**
- * 功能：
- *
- *     计算节点推荐字号。
+ * 计算节点推荐字号。
  */
 export function computeFontSize(degree: number): number {
     const scale = Math.sqrt(1 + degree)
@@ -31,9 +25,7 @@ export function computeFontSize(degree: number): number {
 }
 
 /**
- * 功能：
- *
- *     计算边渲染宽度。
+ * 计算边渲染宽度。
  */
 export function computeEdgeWidth(srcMass: number, tgtMass: number, dist: number): number {
     const k = 4 * DEFAULT_LAYOUT_PARAMETERS.unitDistance
@@ -43,10 +35,7 @@ export function computeEdgeWidth(srcMass: number, tgtMass: number, dist: number)
 }
 
 /**
- * 功能：
- *
- *     构建节点质量查找表，供 computeEdgeWidth 调用。
- *     mass = 1 + degree。
+ * 构建节点质量查找表（mass = 1 + degree），供 computeEdgeWidth 调用。
  */
 export function buildNodeMassLookup(
     nodes: { id: NodeId; degree: number; position?: NodePosition }[],
@@ -62,9 +51,9 @@ export function buildNodeMassLookup(
 }
 
 /**
- * 功能：
+ * 计算两端节点之间的欧几里得距离。
  *
- *     计算两端节点之间的欧几里得距离。任一节点无 position 时返回 0。
+ * @returns 任一节点无 position 时为 0
  */
 export function calcEdgeDistance(
     src: { position?: NodePosition } | undefined,

@@ -35,8 +35,8 @@
  * 图谱常驻操作栏：从工具栏配置读取按钮，按分组渲染成主副两个胶囊。
  *
  * @remarks
- * 按钮定义读自 “工具栏配置” 的只读 Map，按 group 分成主胶囊（节点 / 实边 / 虚边）与副胶囊（删除 / 移动）；
- * 激活与取消经中介者转发。认知工具不经本组件，故不会出现在工具栏。
+ * 按钮定义读自工具栏配置（toolbarConfig）的只读 Map，按 group 分成主胶囊（节点 / 实边 / 虚边）
+ * 与副胶囊（删除 / 移动）。认知工具不经本组件，故不会出现在工具栏。
  */
 
 import { computed, type Component } from 'vue'
@@ -78,7 +78,7 @@ const secondaryButtons = buttons.filter((btn) => btn.group === 'otherTool')
  * 激活或取消该按钮对应的工具。
  *
  * @remarks
- * 点完把焦点还给页面：焦点留在按钮上时，Space / Enter 会被浏览器解释成 “再点一次”，
+ * 点完把焦点还给页面：焦点留在按钮上时，Space / Enter 会被浏览器解释成 "再点一次"，
  * Alt 的默认行为也会绕过键盘守卫。
  */
 function activateTool(btn: ToolbarButton, event: MouseEvent): void {

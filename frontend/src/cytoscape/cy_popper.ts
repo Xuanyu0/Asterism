@@ -1,14 +1,9 @@
 /**
- * 渲染层 Cytoscape 外部库隔离边界内的 popper 锚定模块：给定元素 id 与内容元素，
- * 把内容锚定到目标右侧（节点包围盒中心 / 边包围盒中心即中点），并跟随目标位移与画布平移缩放实时更新。
+ * popper 锚定模块：给定元素 id 与内容元素，把内容锚定到目标右侧并跟随目标位移与画布平移缩放实时更新。
  *
  * @remarks
- * 基于 cytoscape-popper（v4，注册必须传 factory）+ @floating-ui/dom。是通用锚定 API
- * （非 GraphNodeWindow 专用）——供 GraphNodeWindow 与未来操作日志侧边栏详情浮卡复用。
- * 模块职责：
- * - registerPopperExtension：把 popperFactory 注册为 cytoscape-popper 扩展
- * - popperFactory：floating-ui computePosition 封装（写 content 的 left/top）
- * - attachElementPopper：给定元素建立锚定，绑定跟随事件，返回 update/destroy
+ * 基于 cytoscape-popper（v4，注册必须传 factory）与 @floating-ui/dom。是通用锚定 API，
+ * 供 GraphNodeWindow 与未来操作日志侧边栏详情浮卡复用。
  */
 
 import cytoscape from 'cytoscape'
@@ -30,11 +25,13 @@ export interface PopperAnchorHandle {
  * attachElementPopper 的扩展选项，透传给 floating-ui computePosition。
  *
  * @remarks
- * 各字段缺省值：placement 'right'（目标右侧，验收契约——设计文档 08-拼接式UI.md
- * "永远显示在被操作对象右侧"）、strategy 'fixed'（相对视口定位，不撑大文档——
- * absolute 会使超出视口的浮窗触发滚动条）。**不注入默认 middleware**——flip/shift
- * 会在视口空间不足时把浮窗翻转到目标左侧，违背"永远在右侧"契约，故不加；
- * 视口边缘溢出的取舍见设计文档。显式传入的选项优先——工厂内 ...options 在默认值之后展开。
+ * 各字段的缺省值及理由：
+ * - placement 'right'：目标右侧。验收契约来自设计文档 08-拼接式UI.md“永远显示在被操作对象右侧”。
+ * - strategy 'fixed'：相对视口定位。absolute 会让超出视口的浮窗撑大文档、触发滚动条。
+ * - 不注入默认 middleware：flip/shift 会在视口空间不足时把浮窗翻转到目标左侧，
+ *   违背“永远在右侧”契约，故不加。视口边缘溢出的取舍见设计文档。
+ *
+ * 显式传入的选项优先：工厂内 ...options 在默认值之后展开。
  */
 export interface PopperAnchorOptions {
     placement?: Placement
@@ -50,7 +47,7 @@ type PopperRef = Pick<Element, 'getBoundingClientRect'>
  *
  * @remarks
  * cytoscape-popper v4 必须在 use 时传入 popper factory。调用契约：
- * - 幂等——重复调用不抛错（cytoscape 重复注册同名扩展为覆盖写）
+ * - 幂等：重复调用不抛错（cytoscape 重复注册同名扩展为覆盖写）
  * - 必须在任意 ele.popper() 调用前完成注册（useRenderer 顶层调用）
  */
 export function registerPopperExtension(): void {
@@ -58,7 +55,7 @@ export function registerPopperExtension(): void {
 }
 
 /**
- * 把 floating-ui 的"定位计算 + 坐标写入"封装成可重复调用的 update 句柄，
+ * 把 floating-ui 的定位计算与坐标写入封装成可重复调用的 update 句柄，
  * 作为注入到 cytoscape-popper 的定位引擎实现。
  *
  * @remarks
@@ -67,13 +64,13 @@ export function registerPopperExtension(): void {
  * @param ref - 锚点引用对象（cytoscape-popper 注入，getBoundingClientRect 返回当前渲染包围盒）
  * @param content - 被锚定的内容元素
  * @param options - 透传给 computePosition 的选项；placement 缺省 'right'（目标右侧，
- *                  不注入默认 middleware——flip/shift 会把浮窗翻到左侧，违背"永远在右侧"）
+ *                  不注入默认 middleware：flip/shift 会把浮窗翻到左侧，违背"永远在右侧"）
  * @returns 可重算的定位句柄 { update }
  */
 export function popperFactory(ref: PopperRef, content: HTMLElement, options?: PopperAnchorOptions): { update(): void } {
     const update = (): void => {
         // computePosition 为异步：坐标就绪后写 left/top（position 由调用方 CSS 提供）。
-        // floating-ui 默认 placement 是 'bottom'——必须显式缺省 'right' 满足"目标右侧"验收契约；
+        // floating-ui 默认 placement 是 'bottom'，必须显式缺省 'right' 满足"目标右侧"验收契约；
         // 不注入 flip/shift middleware（会把浮窗翻到左侧，违背设计文档"永远在右侧"）。
         void computePosition(ref, content, {
             placement: 'right',
@@ -99,7 +96,7 @@ export function popperFactory(ref: PopperRef, content: HTMLElement, options?: Po
  * 调用契约：
  * - 目标元素不存在时返回 no-op 句柄（update/destroy 空实现），不抛错
  * - update 重算锚定位置；destroy 解绑 position / pan / zoom / resize 事件并清理 popper
- * - 调用方必须持有句柄并在关闭 / 切换目标 / 卸载时调 destroy——否则监听泄漏
+ * - 调用方必须持有句柄并在关闭 / 切换目标 / 卸载时调 destroy，否则监听泄漏
  *
  * @param cy - 已注册 popper 扩展的 Cytoscape 实例
  * @param elementId - 目标节点/边的 ID
@@ -129,14 +126,14 @@ export function attachElementPopper(
         popper.update()
     }
 
-    // 目标位移 / 画布平移缩放 / 容器尺寸变化 → 重算锚定位置
+    // 目标位移、画布平移缩放或容器尺寸变化时重算锚定位置
     ele.on('position', update)
     cy.on('pan zoom resize', update)
 
     return {
         update,
         destroy: () => {
-            // CollectionEvents.off 的签名为 (events, selector?, handler?)——需 undefined 占位；
+            // CollectionEvents.off 的签名为 (events, selector?, handler?)，需 undefined 占位；
             // CoreEvents.off 有 (events, handler?) 重载，两参直达 handler
             ele.off('position', undefined, update)
             cy.off('pan zoom resize', update)

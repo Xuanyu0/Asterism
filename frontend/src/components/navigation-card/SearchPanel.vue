@@ -1,17 +1,11 @@
 <script lang="ts" setup>
 /**
- * 功能：
+ * 当前图内的搜索面板：输入即时匹配节点 / 边标签，点击结果定位画布并高亮。
  *
- *     搜索面板——当前图内搜索。输入即时匹配节点/边标签，
- *     点击结果画布视口定位并高亮。
- *
- * 规则：
- *
- *     1. 空查询显示输入提示，不显示全量列表。
- *     2. Enter 快捷选中第一条结果。
- *     3. Escape 关闭面板（由编排器全局 handler 处理，本组件不再重复绑定）。
- *     4. 匹配只读 graphStore.graphView，不修改任何数据。
- *     5. 每次 v-if 重建时搜索状态自动重置（由编排器控制）。
+ * @remarks
+ * 空查询显示输入提示，不显示全量列表；Enter 选中第一条结果；
+ * Esc 经输入框上的本地绑定直接上报 close；面板关闭后经 v-if 重建，
+ * 搜索状态自动重置（由编排器控制）。
  */
 
 import { ref, computed, onMounted, nextTick } from 'vue'
@@ -41,16 +35,7 @@ onMounted(() => {
     })
 })
 
-/**
- * 功能：
- *
- *     在当前图谱的节点/边标签中做包含匹配（大小写不敏感），最多返回 8 条。
- *
- * 规则：
- *
- *     1. 只读 graphStore.graphView，不修改任何数据。
- *     2. 空查询返回空数组——面板显示输入提示而非全量列表。
- */
+/** 当前图的节点 / 边标签包含匹配（大小写不敏感），最多返回 8 条。 */
 const searchResults = computed<SearchResult[]>(() => {
     const query = searchQuery.value.trim().toLowerCase()
     const graph = graphStore.graphView
@@ -74,11 +59,7 @@ const searchResults = computed<SearchResult[]>(() => {
     return matched.slice(0, 8)
 })
 
-/**
- * 功能：
- *
- *     选中搜索结果：发送 focus-element 事件供编排器定位。
- */
+/** 选中一条结果：上报 focusElement 由编排器定位画布，并关闭面板。 */
 function selectSearchResult(result: SearchResult): void {
     emit('focusElement', result.id)
     emit('close')
@@ -187,7 +168,7 @@ function onSearchInputEnter(): void {
     white-space: nowrap;
 }
 
-/* 结果类型标识：节点为圆点，边为短线——与画布视觉语言一致 */
+/* 结果类型标识：节点为圆点，边为短线，与画布视觉语言一致 */
 .result-dot {
     flex-shrink: 0;
     width: 8px;

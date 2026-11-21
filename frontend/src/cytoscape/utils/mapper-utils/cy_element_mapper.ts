@@ -1,10 +1,11 @@
 /**
- * 功能：
+ * 将 GraphData 映射为 Cytoscape 渲染元素。
  *
- *     将 GraphData 转换为 Cytoscape 渲染元素。纯编排：
- *     1. 折叠过滤——隐藏被折叠的节点和边
- *     2. 调用 visual_mapper 计算节点直径、字号、边宽
- *     3. 调用 class_mapper 派生 CSS class
+ * @remarks
+ * 纯编排，分三步：
+ * 1. 折叠过滤：隐藏被折叠的节点和边
+ * 2. 调用 visual_mapper 计算节点直径、字号、边宽
+ * 3. 调用 class_mapper 派生 CSS class
  */
 
 import type { EdgeData, EdgeId, GraphData, NodeData, NodeId, NodePosition } from '@my-project/graph-engine'
@@ -52,15 +53,7 @@ export interface CyElements {
 }
 
 /**
- * 功能：
- *
- *     将 GraphData 映射为 Cytoscape elements。
- *
- * 规则：
- *
- *     1. GraphData 是唯一事实源。
- *     2. Cytoscape 只能接收映射数据。
- *     3. 被依赖折叠隐藏的节点和相关边不进入渲染结果。
+ * 将 GraphData 映射为 Cytoscape elements，被折叠隐藏的节点及其相关边不进入结果。
  */
 export function mapGraphDataToCyElements(graph: GraphData): CyElements {
     const { foldedNodeIds, foldedParentIds } = extractFoldFilter(graph)
@@ -86,11 +79,11 @@ function mapNodeToCyElement(node: NodeData, foldedParentIds: Set<NodeId>): CyNod
             nodeDiameter: computeNodeDiameter(node.degree),
             fontSize: computeFontSize(node.degree),
         },
-        // 拷贝 position 值而非传引用：Cytoscape Element 构造时把 position 对象【按引用】
-        // 存入 _private.position（element.mjs），后续 cy.json 更新会经 ele.position()
-        // 原地写回该对象。若传入 GraphData 的 position（graphView 场景下是 Vue reactive
-        // Proxy），预览 sync 就会把预览位置写穿回 graphStore.graphView——move 预览污染
-        // 根因。渲染层必须持有自己的副本，GraphData 是唯一事实源。
+        // 拷贝 position 的值而非传引用：Cytoscape 构造元素时按引用存下 position 对象
+        // （element.mjs 的 _private.position），之后 cy.json 更新会经 ele.position() 原地写回该对象。
+        // 传入的若是 GraphData 的 position（graphView 场景下是 Vue reactive Proxy），
+        // 预览 sync 就会把预览位置写穿回 graphStore.graphView。渲染层必须持有自己的副本，
+        // GraphData 是唯一事实源。
         position: node.position ? { x: node.position.x, y: node.position.y } : undefined,
         classes: getNodeClasses(node, foldedParentIds),
     }

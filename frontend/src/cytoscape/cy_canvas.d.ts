@@ -1,7 +1,5 @@
 /**
- * 功能：
- *
- *     cytoscape-canvas 扩展的 TS 类型声明。
+ * cytoscape-canvas 扩展的 TS 类型声明。
  */
 
 declare module 'cytoscape-canvas' {

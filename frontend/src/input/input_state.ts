@@ -2,17 +2,14 @@
  * 输入状态：修饰键、指针渲染坐标、命中与是否在画布内的唯一来源。
  *
  * @remarks
- * 形状是“工厂 + 懒单例”，与项目里其余共享状态同族：`createInputState()` 造实例，
+ * 形状与项目里其余共享状态同族：`createInputState()` 造实例，
  * `useInputState()` 懒创建并复用。
  *
  * 状态必须共享而不是注入：写入后经 `input_state_notifier` 把观测广播给呈现器。
- * 本模块只做状态的持有与读写（条件补全、修饰键真值），不持有订阅者，也不负责通知的生命周期。
  * 需要隔离状态时（单测）用 `createInputState()` 自己造一份；它只隔离状态，
  * 通知仍走 `input_state_notifier` 的单例，多画布需要另配通知实例。
  *
- * 按钮的按下与松开**不在本模块**：位掩码由捕获者持有，避免两个写者。
- * 模型坐标与滚动量也**不在本模块**：前者由捕获者在采样当刻按相机换算一次、随采样结果供分派复用，
- * 后者由捕获者归一；两者都只在采样结果与分派载体里出现。
+ * 按钮的按下与松开不在本模块：位掩码由捕获者持有，避免两个写者。
  */
 
 import { useInputStateNotifier } from './input_state_notifier'
@@ -37,7 +34,7 @@ export interface InputState {
     clearModifiers(): void
     /** 当前指针状态快照；`position` 与 `hit` 均与内部字段共享引用，调用方不得改写。 */
     pointerState(): PointerSnapshot
-    /** 一次写全位置、命中与是否在画布内，避免读到“新位置 + 旧命中”的中间态；三项都同值时跳过写入与广播。 */
+    /** 一次写全位置、命中与是否在画布内，避免读到新位置配旧命中的中间态；三项都同值时跳过写入与广播。 */
     setPointerState(position: Point, hit: Hit, insideCanvas: boolean): void
     /** 只重置命中为“未识别”、保留位置与画布内外；位置是“最后一次已知位置”，仍然有效。 */
     resetHit(): void
@@ -45,7 +42,7 @@ export interface InputState {
      * 标记指针已离开画布：命中归零、画布内外翻假并广播；位置保留。
      *
      * @remarks
-     * 指针移出窗口后不再有移动事件，靠采样无法把“在外”写进状态——离开事件必须自己写一次。
+     * 指针移出窗口后不再有移动事件，靠采样无法把“在外”写进状态，离开事件必须自己写一次。
      */
     markPointerOutside(): void
     /** 按骨架补出修饰键真值：键盘事件排除正被按下的那个修饰键自身。 */

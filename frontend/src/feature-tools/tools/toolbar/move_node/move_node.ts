@@ -3,9 +3,9 @@
  *
  * @remarks
  * 1. 两种子工具：`null`（待拾取）与 `picked`（已拾取）；`subTool()` 由 `isPicked` 派生。
- * 2. 待拾取单击节点 → 拾取，节点跟随光标；已拾取单击（任意命中）→ 放置尝试。
- * 3. 跟手用的模型坐标直接读观测里的 `modelPosition`，不再回读输入状态或调渲染层换算。
- * 4. 放置碰撞 → 红色高亮 + notification，保持已拾取；中间位置不写 GraphData，走 preview_engine 整图 sync 预览。
+ * 2. 待拾取时单击节点即拾取，节点跟随光标；已拾取时单击（任意命中）触发放置尝试。
+ * 3. 跟手用的模型坐标直接读观测里的 `modelPosition`，不回读输入状态、不调渲染层换算。
+ * 4. 放置碰撞时红色高亮并弹 notification，保持已拾取；中间位置不写 GraphData，走 preview_engine 整图 sync 预览。
  * 5. 拾取当刻直接读事件携带的模型坐标，不依赖此前的移动事件。
  */
 
@@ -27,7 +27,7 @@ import type { ToolId, ToolHandler, ToolNotification } from '../../../types'
 /** 移动节点工具的对外 API：在 ToolHandler 契约上追加供绑定表使用的命令。 */
 export interface MoveNodeToolAPI extends ToolHandler {
     // ── 供绑定表使用 ──
-    /** 拾取观测命中的节点，进入 picked 子工具；未命中节点则上报并保持原状。 */
+    /** 拾取观测命中的节点，进入 picked 子工具；未命中节点则保持原状。 */
     pickAtPointer(data: EventRuntimeData): void
     /** 已拾取时让节点跟随观测的模型坐标并刷新预览；未拾取时为空操作。 */
     followPicked(data: EventRuntimeData): void
@@ -87,7 +87,7 @@ export function createMoveNodeTool(): MoveNodeToolAPI {
     }
 
     function deactivate(): void {
-        // cancelPick 内部清空视觉集合 + syncFromGraphData(真实GraphData)
+        // cancelPick 会清空视觉集合，并把画布切回真实图
         if (isPicked.value) {
             cancelPick()
         }
@@ -134,14 +134,14 @@ export function createMoveNodeTool(): MoveNodeToolAPI {
             nodeRadiusOverrides: computeNodeRadiusOverrides(graphStore.graphView),
         })
 
-        // 有碰撞 → 拒绝放置
+        // 有碰撞，拒绝放置
         if (hasErrors(result.issues)) {
             declareMoveVisuals(pickedNodeId, true)
             collisionMessage.value = '节点在目标位置与已有节点碰撞，无法放置。'
             return
         }
 
-        // 无碰撞 → 写入 GraphData
+        // 无碰撞，写入 GraphData
         const validation = await operations.commitToCurrentGraph(result.operations, {
             source: id,
         })

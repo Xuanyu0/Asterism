@@ -1,11 +1,9 @@
 /**
- * 默认工具的绑定表：由中介者在构造期注册，是 “表归配置” 的唯一例外。
+ * 默认工具的绑定表：由中介者在构造期注册，是唯一不进族级 config 的绑定表。
  *
  * @remarks
- * 例外理由：默认工具由中介者构造期自动注册。若把这张表并入族级 config，会形成
+ * 例外理由：若把这张表并入族级 config，会形成
  * “mediator → config → 工具 → mediator” 的循环依赖，故保留在此由中介者直接取用。
- * 表内命令直接调用默认工具的懒单例；一条绑定一行，整张表可竖着扫。
- * 本文件不受 prettier 格式化（见根 .prettierignore）。
  */
 
 import { onHover, onPointer } from '@/input/binding_builders'

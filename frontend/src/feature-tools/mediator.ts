@@ -2,12 +2,8 @@
  * 全局单例工具中介者：负责工具注册、激活/取消，并按作用域给出当前激活的绑定表。
  *
  * @remarks
- * 1. 同一时刻最多一个激活工具——activate 新工具前自动取消当前。
- * 2. 不存在“无工具”状态：取消激活一律走 deactivate()。
- * 3. 不直接修改 GraphData——图操作由激活的 handler 经 graphStore 完成。
- * 4. 事件不经本层转发：分派器按 `activeBindings()` 给出的 `global` / `tool` 双来源查表投递。
- * 5. 绑定表不挂在工具上：注册时由注册项给出，中介者按注册项取表，故不 import 任何 config。
- * 6. 工具作用域的 “提示” 呈现器由本层建销：作用域键（工具 + 子工具）变化即重建，构造期建一次；全局作用域不建。
+ * 1. 绑定表不挂在工具上：注册时由注册项给出，中介者按注册项取表，故不 import 任何 config。
+ * 2. 工具作用域的 “提示” 呈现器由本层建销：作用域键（工具与子工具）变化即重建，构造期建一次；全局绑定表不出提示。
  */
 
 import { computed, ref, shallowRef, watch, type ShallowRef, type Ref } from 'vue'
@@ -61,7 +57,7 @@ export interface ToolMediatorAPI {
      *
      * @remarks
      * 首次调用即定稿：已注入时忽略后到者，保证重挂载（HMR / 路由重建）幂等。
-     * 不经 `useToolMediator()` 的构造参数注入——该函数有无参调用点，构造参数会退化成“谁先调用谁定表”。
+     * 不经 `useToolMediator()` 的构造参数注入：该函数有无参调用点，构造参数会退化成“谁先调用谁定表”。
      * 只做登记，不做冲突校验：冲突由装配层在注册与注入完成后统一调 {@link assertBindingConflicts}。
      *
      * @param bindings - 与激活工具无关、始终生效的绑定
@@ -80,7 +76,7 @@ export interface ToolMediatorAPI {
      *
      * @remarks
      * 只在装配层的注册与全局表注入完成后调用一次；分派器首命中即返回，重叠即意味着后一条永远不生效。
-     * 全局表未注入时直接抛错——否则「全局 ↔ 工具」这一维会被静默跳过。
+     * 全局表未注入时直接抛错，否则“全局表与工具表”这一维的校验会被静默跳过。
      *
      * @throws 全局表未注入，或任一维度存在重叠绑定
      */
@@ -93,7 +89,7 @@ let singleton: ToolMediatorAPI | null = null
  * 获取全局唯一工具中介者实例（懒创建）。
  *
  * @remarks
- * 无前置初始化（createMediator 会创建默认工具 handler 与浮空窗单例，二者内部使用 graphStore 模块级单例）。
+ * 无需前置初始化：createMediator 创建默认工具与浮空窗时，内部直接使用 graphStore 的模块级单例。
  *
  * @returns 全应用唯一的中介者实例
  */
@@ -132,8 +128,8 @@ export function createMediator(): ToolMediatorAPI {
      * 作用域键：工具 + 子工具。子工具也是作用域的一部分，两者任一变化都要重建提示。
      *
      * @remarks
-     * 从注册表项读子工具，而不是从 `activeHandler` 读——切换工具时 `activeToolId` 先变，
-     * 用注册表项可避免同一栈内多触发一次重建。子工具的取值必须来自响应式来源，否则本键不会更新。
+     * 从注册表项读子工具而不是从 `activeHandler` 读。切换工具时 `activeToolId` 先变，
+     * 这样同一次切换只触发一次重建。子工具的取值必须来自响应式来源，否则本键不会更新。
      */
     const scopeKey = computed(() => {
         const registered = toolRegistry.get(activeToolId.value)
@@ -217,7 +213,7 @@ export function createMediator(): ToolMediatorAPI {
     }
 
     function assertBindingConflicts(): void {
-        // 缺全局表时静默通过会让「全局 ↔ 工具」这一维完全跳过，故在此拦下
+        // 缺全局表时静默通过会跳过“全局表与工具表”这一维的校验，故在此拦下
         if (globalBindings === null) {
             throw new Error('[useToolMediator] 全局绑定表尚未注入：冲突校验需要完整集合，须在注入后调用')
         }
@@ -239,7 +235,6 @@ export function createMediator(): ToolMediatorAPI {
 
     // ── 语义入口 ──
 
-    // 语义入口的 handler 方法可返回 Promise：fire-and-forget 但须消费拒绝，否则异常静默丢失
     function catchHandlerRejection(toolId: ToolId, result: void | Promise<void>): void {
         if (result instanceof Promise) {
             result.catch((error: unknown) => {
@@ -267,7 +262,7 @@ export function createMediator(): ToolMediatorAPI {
      * 按当前工具作用域重建 “提示” 呈现器：先释放旧的，再按本工具的表新建。
      *
      * @remarks
-     * 捕获当前工具的注册表项，表由提供函数每次按 `subTool()` 读取——
+     * 捕获当前工具的注册表项，表由提供函数每次按 `subTool()` 读取，
      * 子工具切换后表会变，故不快照一次；查不到子工具表时视为空表。
      */
     function rebuildHintBadge(): void {

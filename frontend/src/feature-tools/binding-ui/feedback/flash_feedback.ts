@@ -5,8 +5,7 @@
  * 实例自持元素、指针订阅与两个计时器，互不干扰；调用方持有句柄，卸载时调 `dispose`。
  * 元素挂在 `document.body`，不进画布容器；单槽呈现，显示期间跟随指针。
  * 指针移出画布即提前结束：立即淡出、淡出结束清空文本，移回不复现。
- * 指针渲染坐标取自通知观测载荷，当前容器铺满视口、无偏移，可直接作 `fixed` 视口坐标；
- * 容器若出现偏移，需恢复换算。
+ * 指针渲染坐标取自通知观测载荷。
  */
 
 import { useInputStateNotifier } from '@/input/input_state_notifier'
@@ -15,7 +14,7 @@ import type { InputObservation, Point } from '@/input/types'
 
 /** 反馈总时长缺省值（含淡出）。 */
 const FLASH_DEFAULT_DURATION_MS = 1000
-/** 淡出段时长：保持段 = 总时长 − 本值。 */
+/** 淡出段时长；总时长减去本值即保持段时长。 */
 const FLASH_FADE_MS = 200
 /** 相对指针的固定偏移。 */
 const FLASH_OFFSET_PX = 12
@@ -116,7 +115,7 @@ export function createFlashFeedback(): FlashFeedback {
     /** 离开画布即提前结束：立即淡出，淡出结束清空文本；移回不复现。 */
     function endByLeavingCanvas(): void {
         if (element === null || element.textContent === '') return
-        // 已经在淡出或已结束：不再重排，避免反复延长文本的存活
+        // 已经在淡出或已结束就不再处理，避免反复延长文本的存活
         if (element.style.opacity !== '1') return
 
         clearTimers()

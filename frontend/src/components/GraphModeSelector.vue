@@ -46,16 +46,12 @@
 
 <script setup lang="ts">
 /**
- * 功能：
- *     交互模式切换器，位于画布左上角。
+ * 画布左上角的交互模式切换器：切换 Cognition / Arrangement 模式并选择子操作。
  *
- *     提供知识图谱交互模式（Cognition / Arrangement）的切换和子操作选择。
- *
- * 总体结构：
- *     1. 模式切换按钮（圆形，显示当前模式缩写）
- *     2. 模式选择子列表（Cognition / Arrangement）
- *     3. Cognition 子操作列表（Explore / Unearth / Deconstruct / Induce / Internalize）
- *     4. Arrangement 占位
+ * @remarks
+ * 结构自上而下依次是：模式切换按钮（圆形，显示当前模式缩写）、模式选择子列表、
+ * Cognition 子操作列表（Explore / Unearth / Deconstruct / Induce / Internalize）、
+ * Arrangement 占位。
  */
 
 import { ref, computed } from 'vue'
@@ -68,7 +64,7 @@ const mediator = useToolMediator()
 
 const showModeSelector = ref(false)
 
-// 当前展开的模式列。本地状态管理，替代已移除的 uiStore.interactionMode。
+// 当前选中的模式。本地状态，不进 store。
 const activeMode = ref<'cognition' | 'arrangement' | null>('cognition')
 
 const modeButtonLabel = computed(() => {

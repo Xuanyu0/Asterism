@@ -1,23 +1,9 @@
 /**
- * 功能：
- *
- *     提供 Cytoscape 渲染样式配置。
- *
- * 总体结构：
- *
- *     1. createCytoscapeStyle()
+ * Cytoscape 渲染样式配置。
  */
 
 /**
- * 功能：
- *
- *     创建 Cytoscape 样式配置。
- *
- * 规则：
- *
- *     1. 只负责视觉样式。
- *     2. 不读取 GraphData。
- *     3. 不操作 Cytoscape 实例。
+ * 创建 Cytoscape 样式配置。
  */
 export function createCytoscapeStyle() {
     return [
@@ -151,9 +137,9 @@ export function createCytoscapeStyle() {
                 'border-color': '#ef4444',
             },
         },
-        // 添加节点工具：光标跟随占位节点（半透明 = "预览中"；
+        // 添加节点工具：光标跟随占位节点（半透明表示"预览中"；
         // 碰撞时叠加 preview-collision 红框）
-        // events: 'no' — 预览节点不参与命中，指针下方的命中不会被占位节点污染，
+        // events: 'no' 让预览节点不参与命中，指针下方的命中不会被占位节点污染，
         // 否则跟随光标的预览节点会挡住空白单击。
         {
             selector: '.add-node-preview',
@@ -162,14 +148,14 @@ export function createCytoscapeStyle() {
                 events: 'no' as const,
             },
         },
-        // 移动工具：已拾取节点半透明（「拾取」≠「多选选中」，不与 multi-selected 共用视觉）
+        // 移动工具：已拾取节点半透明（“拾取”不是“多选选中”，不与 multi-selected 共用视觉）
         {
             selector: '.move-picked',
             style: {
                 opacity: 0.4,
             },
         },
-        // 搜索定位提示（revealElement 施加，1.2s 后移除）
+        // 搜索定位提示（centerOnElement 施加，1.2s 后移除）
         {
             selector: 'node.search-focus',
             style: {
@@ -187,8 +173,7 @@ export function createCytoscapeStyle() {
             },
         },
         /**
-         * 多选态：class 由持有选中集的工具经元素 class 表施加（`renderer.setOwnerClasses`）。
-         * 不用 Cy 原生 `:selected`——原生选中是 Cy 内部状态，整图重建时会随 elements 一并抹掉。
+         * 多选态。不用 Cy 原生 `:selected`：原生选中是 Cy 内部状态，整图重建时会随 elements 一并抹掉。
          */
         {
             selector: 'node.multi-selected',

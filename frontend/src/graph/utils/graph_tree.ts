@@ -1,8 +1,5 @@
 /**
  * 图谱树成员收集的工具（{@link collectDescendantIds}）。
- *
- * @remarks
- * 纯算法、不持有状态：数据源与失败策略由调用方提供，本模块不碰 I/O、无失败通道。
  */
 
 import type { GraphId } from '@my-project/graph-engine'
@@ -11,8 +8,7 @@ import type { GraphId } from '@my-project/graph-engine'
  * 从 rootId 起做 BFS，收集自身与全部后代的图 id。
  *
  * @remarks
- * 纯算法：数据源由调用方提供 —— 任意「id + 可选 parentGraphId」序列皆可
- * （内存注册表 / 已加载图列表等），本函数不碰 I/O、无失败通道，失败策略归调用方。
+ * 入参只需 id 与可选 parentGraphId，内存注册表、已加载图列表等皆可。
  * visited 集合防御异常数据成环（正常数据单亲不成环，防御性保留，如自身为父的坏数据）。
  *
  * @param rootId - 起始图 id

@@ -65,10 +65,10 @@ export function createAddEdgeTool(kind: 'real' | 'virtual', direction: 'directed
     const isActive = ref(false)
     const sourceNodeId = ref<NodeId | null>(null)
 
-    /** 当前预览的目标节点。非空 = 画布处于预览态；供清空 / 提交成功 / deactivate 复位。 */
+    /** 当前预览的目标节点。非空即画布处于预览态；清空预览、提交成功与 deactivate 都会把它复位。 */
     const hoverTargetId = ref<NodeId | null>(null)
 
-    /** 提交前语义 gate（端点 kind / 环）命中的消息。null = 无通知。 */
+    /** 提交前语义 gate（端点 kind / 环）命中的消息。null 表示无通知。 */
     const gateMessage = ref<string | null>(null)
 
     const cursorClass = computed<string | null>(() => {
@@ -126,7 +126,7 @@ export function createAddEdgeTool(kind: 'real' | 'virtual', direction: 'directed
             syncFromGraphData(graphStore.graphView)
         }
 
-        // source 仍选中——预览碰撞集合清空，source 高亮保留
+        // source 仍选中：预览碰撞集合清空，source 高亮保留
         declareAddEdgeVisuals([])
 
         hoverTargetId.value = null
@@ -159,11 +159,11 @@ export function createAddEdgeTool(kind: 'real' | 'virtual', direction: 'directed
     // ── 交互语义 ──
 
     /**
-     * 处理节点点击。第一次点击记录 source，第二次点击碰撞 + 语义校验通过后创建边。
+     * 处理节点点击。第一次点击记录 source，第二次点击经碰撞与语义校验后创建边。
      *
      * @remarks
-     * 1. 碰撞校验失败或任一端碰撞 → 忽略点击，sourceNodeId 保持可重试。
-     * 2. 语义 gate（端点 kind / 环）命中 → 设 notification + 忽略点击，sourceNodeId 保持可重试。
+     * 1. 碰撞校验失败或任一端碰撞时忽略本次点击，sourceNodeId 保持可重试。
+     * 2. 语义 gate（端点 kind / 环）命中时设置 notification 并忽略本次点击，sourceNodeId 保持可重试。
      */
     async function selectEndpoint(nodeId: NodeId): Promise<void> {
         // 第一次点击：记录 source 并声明起点高亮

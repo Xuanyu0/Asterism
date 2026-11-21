@@ -5,8 +5,8 @@
  * 1. 移动绑定实时预览（previewAddNode）：光标下显示占位节点，碰撞时叠加 preview-collision 红色高亮。
  * 2. 占位节点必须带 add-node-preview class（events: 'no'），否则指针下方的命中会被占位节点污染，空白单击再也收不到。
  * 3. 空白单击将预览节点定格在模型位置并创建 DraftNode；confirm 前画布保留预览节点，提交后无缝替换为真实节点。
- * 4. onConfirmFloatingWindowEdit 先经 semantic_gate.gateNodeAddition（空标签 / 碰撞）→ 通过才写入；命中则保留 draft。
- * 5. 跟手用的模型坐标直接读观测里的 `modelPosition`，不再回读输入状态或调渲染层换算。
+ * 4. onConfirmFloatingWindowEdit 先经 semantic_gate.gateNodeAddition（空标签 / 碰撞）校验，通过才写入；命中则保留 draft。
+ * 5. 跟手用的模型坐标直接读观测里的 `modelPosition`，不回读输入状态、不调渲染层换算。
  */
 
 import { ref, computed } from 'vue'
@@ -34,7 +34,7 @@ import type { ToolId, ToolHandler, ToolNotification } from '../../../types'
  * - 用户确认前允许为空字段；关闭浮空窗后自动销毁
  */
 export interface DraftNode {
-    /** 预览节点 ID——画布上占位节点的锚定目标（浮空窗据此定位）。 */
+    /** 预览节点 ID：画布上占位节点的锚定目标，浮空窗据此定位。 */
     nodeId: string
     kind: KnowledgeNodeKind
     x: number
@@ -52,7 +52,7 @@ export interface AddNodeToolAPI extends ToolHandler {
     previewDraftAtPointer(data: EventRuntimeData): void
 
     // ── 视图消费 ──
-    /** 浮空窗编辑的节点草稿；null = 无草稿、无浮空窗。 */
+    /** 浮空窗编辑的节点草稿；null 表示无草稿、无浮空窗。 */
     readonly draftNode: DraftNode | null
     /** 把浮空窗字段的变更写回草稿。 */
     updateDraftNode(patch: Partial<DraftNode>): void
@@ -94,14 +94,14 @@ export function createAddNodeTool(kind: 'real' | 'virtual'): AddNodeToolAPI {
     const isActive = ref(false)
     const draftNode = ref<DraftNode | null>(null)
 
-    /** 校验失败通知消息。null = 无通知。提交前 gate（碰撞 / 空标签）命中时设置，成功提交或取消时清除。 */
+    /** 校验失败通知消息。null 表示无通知。提交前 gate（碰撞 / 空标签）命中时设置，成功提交或取消时清除。 */
     const collisionMessage = ref<string | null>(null)
 
     const cursorClass = computed<string | null>(() => {
         return isActive.value ? 'cursor-crosshair' : null
     })
 
-    // 校验失败消息 → 工具通知面板（Graph.vue 消费 activeHandler.notification 渲染）。
+    // 校验失败消息交给工具通知面板，Graph.vue 消费 activeHandler.notification 渲染。
     const notification = computed<ToolNotification | null>(() => {
         if (!isActive.value || collisionMessage.value === null) return null
 

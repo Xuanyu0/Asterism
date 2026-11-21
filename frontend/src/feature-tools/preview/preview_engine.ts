@@ -3,10 +3,9 @@
  * 不实际修改真实图。
  *
  * @remarks
- * 预览层是 GraphData 的只读模拟投影——clone 当前图 → applyBatch 模拟执行 →
- * 返回预览图 + 碰撞布尔。add_edge 的 hover 预览与 move 的拖动预览拿到预览图后
- * 交给渲染层 syncFromGraphData 整图渲染。通用 simulateCollision 管道供 orbit / path
- * 预览使用；当前按 YAGNI 仅实现 add-edge / add-node / move 专用函数。
+ * 克隆当前图，用 applyBatch 模拟执行，返回预览图与碰撞判定。
+ * 通用的 simulateCollision 管道是已规划的扩展方向（供 orbit / path 预览使用）；
+ * 当前只实现 add-edge / add-node / move 三个专用函数。
  */
 
 import { applyBatch, generateEdgeId, generateNodeId, hasCollisionAt, moveNode } from '@my-project/graph-engine'
@@ -73,7 +72,7 @@ export function previewAddNode(
 }
 
 /**
- * 模拟在 sourceId → targetId 间添加一条边，返回预览图与两端点碰撞判定。
+ * 模拟添加一条从 sourceId 到 targetId 的边，返回预览图与两端点碰撞判定。
  *
  * @remarks
  * 预览图的 source/target degree 已 +1，碰撞判定在加边后的图上进行。

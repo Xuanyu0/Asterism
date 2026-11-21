@@ -4,7 +4,7 @@
  * @remarks
  * 用 `idb` 完成请求与事务的 Promise 化，本层只保留介质语义与结果翻译。
  * 本层只存取字符串，不解析数据、不认识数据类别（契约落点与 local_storage 介质相同）。
- * 连接策略为模块级复用同一条连接（只开一次、不再用完即关）：清库走 object store 的
+ * 连接策略为模块级复用同一条连接（只开一次，不每次用完即关）：清库走 object store 的
  * `clear()`，不依赖重开连接，故复用连接不影响清库；悬挂连接只会阻塞版本升级 / 删库，本层不做这两件事。
  * 介质异常在这里翻译成结果 reason，上层只见到判别联合，不感知 DOMException。
  */
@@ -48,7 +48,7 @@ export async function readString(key: string): Promise<MediumReadResult> {
  * 枚举结果。
  *
  * @remarks
- * 介质枚举遇异常时报 unavailable，**不降级为空列表**——空列表会把「读不到」伪装成「没有数据」。
+ * 介质枚举遇异常时报 unavailable，不降级为空列表：空列表会把"读不到"伪装成"没有数据"。
  */
 export type MediumListResult = { ok: true; value: string[] } | { ok: false; reason: 'unavailable' }
 
@@ -94,7 +94,7 @@ export function writeBatchAtomically(
  * 清空全部介质 key，仅供测试隔离使用（生产路径不调用）。
  *
  * @remarks
- * 库打不开时抛出——测试隔离失败须吵闹，不能静默留下脏数据。
+ * 库打不开时抛出：测试隔离失败须吵闹，不能静默留下脏数据。
  */
 export async function resetMediumForTests(): Promise<void> {
     let db: IDBPDatabase<MediumSchema>
@@ -122,9 +122,9 @@ let connection: Promise<IDBPDatabase<MediumSchema>> | undefined
  * 取得数据库连接，首次调用时打开并缓存。
  *
  * @remarks
- * 无 `indexedDB` 全局（如未装测试替身的 jsdom）时归 unavailable——idb 的 openDB 会同步调用该全局，
+ * 无 `indexedDB` 全局（如未装测试替身的 jsdom）时归 unavailable：idb 的 openDB 会同步调用该全局，
  * 缺失时抛出的 TypeError 经 classifyWriteError 只会落到 unknown，与既有语义不符。
- * 打开失败不缓存：失败的 Promise 立即从缓存中清掉，下次调用重新尝试打开——否则一次失败会永久污染
+ * 打开失败不缓存：失败的 Promise 立即从缓存中清掉，下次调用重新尝试打开；否则一次失败会永久污染
  * 模块实例，此后每次调用都拿到同一个已 reject 的 Promise，只有刷新页面才能恢复；
  * 失败错误仍原样抛出，交由调用方按既有语义归类。
  */
@@ -148,7 +148,7 @@ function connect(): Promise<IDBPDatabase<MediumSchema>> {
  * 在单个 readwrite 事务内执行 run 并等待提交。
  *
  * @remarks
- * run 内同步抛出（非法 key / 不可克隆值）时立即 abort——此时批次内已入队的写尚未提交，abort 才能保证
+ * run 内同步抛出（非法 key / 不可克隆值）时立即 abort：此时批次内已入队的写尚未提交，abort 才能保证
  * 它们不落库（异常若仅被 catch 而事务继续，已入队的写会照常提交）。
  */
 async function runWriteTransaction(run: (tx: WriteTransaction) => void): Promise<WriteResult> {
@@ -174,7 +174,7 @@ async function runWriteTransaction(run: (tx: WriteTransaction) => void): Promise
  * 入队一条写请求并吞掉其 Promise。
  *
  * @remarks
- * 成败统一由事务 done 裁决，此处不单独处理；但请求 Promise 必须被消费——run 中途同步抛出并 abort 时，
+ * 成败统一由事务 done 裁决，此处不单独处理；但请求 Promise 必须被消费，run 中途同步抛出并 abort 时，
  * 已入队请求的 Promise 会 reject，无人接住即 unhandled rejection。
  */
 function enqueueWrite(pending: Promise<unknown>): void {

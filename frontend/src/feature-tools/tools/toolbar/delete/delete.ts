@@ -4,7 +4,7 @@
  * @remarks
  * 1. 首次点击标记待定目标，第二次点击同一目标确认删除；点击不同目标时切换待定目标。
  * 2. notification 暴露删除确认信息供视图渲染。
- * 3. 按 deriveNodeForm 分发：抽象节点 → deleteAbstractNode 递归删除整棵子图树；非抽象节点 → 普通 delete_node。
+ * 3. 按 deriveNodeForm 分发：抽象节点走 deleteAbstractNode 递归删除整棵子图树，非抽象节点走普通 delete_node。
  * 4. 待定目标的红色高亮由本工具经 renderer.setOwnerClasses 推送（owner `delete` / class `delete-target`）。
  */
 
@@ -111,7 +111,7 @@ export function createDeleteTool(): DeleteToolAPI {
         const current = pendingDeleteNodeId.value
 
         if (current === nodeId) {
-            // 再次点击同一节点 = 确认删除
+            // 再次点击同一节点即确认删除
             await executeDeleteNode(nodeId)
             clearPending()
             return
@@ -126,7 +126,7 @@ export function createDeleteTool(): DeleteToolAPI {
         const current = pendingDeleteEdgeId.value
 
         if (current === edgeId) {
-            // 再次点击同一边 = 确认删除
+            // 再次点击同一边即确认删除
             await executeDeleteEdge(edgeId)
             clearPending()
             return
@@ -157,9 +157,9 @@ export function createDeleteTool(): DeleteToolAPI {
         if (!graphStore.graphView) return
 
         const node = graphStore.graphView.nodes.find((n) => n.id === nodeId)
-        if (!node) return // 防御：节点不存在（两击确认保证在图中，正常不可达）
+        if (!node) return // 防御：节点已不在图中，正常不可达（标记时它还在）
 
-        // 抽象节点 → 递归删除整棵子图树（07.3 compose）；非抽象 → 普通 delete_node
+        // 抽象节点走引擎 deleteAbstractNode 递归删除整棵子图树；非抽象走普通 delete_node
         if (node.role === 'knowledge' && deriveNodeForm(node) === 'abstract') {
             const result = deleteAbstractNode({
                 nodeId,

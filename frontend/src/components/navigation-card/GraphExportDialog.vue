@@ -3,15 +3,14 @@
  * 导出选择弹窗：列出可导出的图谱树，用户选中一项即上报该树的导出请求。
  *
  * @remarks
- * 规则：
  * 1. 受控组件：显隐由父组件（NavigationPanel）经 visible 持有；本组件只上报
- *    selectRootGraph / close 事件，不自持显隐状态（数据向下流、事件向上流）。
+ *    selectRootGraph / close 事件，不自持显隐状态。
  * 2. 列表经 rootInfos prop 传入，本组件不读 store 与用例层，也不触发导出本身。
  * 3. 层级：遮罩为 fixed + z-index 1000，严格高于既有最高浮层（999）；经 Teleport
- *    挂到 body——导航卡片带 backdrop-filter，会成为 fixed 后代的包含块，留在
- *    组件树内会相对卡片而非视口定位。
- * 4. 遮罩上停止 pointerdown / keydown.esc 冒泡：导航卡片的文档级监听把「卡片外
- *    点击」解释为关闭面板、把 Escape 解释为关闭面板，不拦截会导致弹窗刚交互
+ *    挂到 body，因为导航卡片带 backdrop-filter，会成为 fixed 后代的包含块，
+ *    留在组件树内会相对卡片而非视口定位。
+ * 4. 遮罩上停止 pointerdown / keydown.esc 冒泡：导航卡片的文档级监听把"卡片外
+ *    点击"解释为关闭面板、把 Escape 解释为关闭面板，不拦截会导致弹窗刚交互
  *    就随面板卸载（导出请求发不出去）。
  */
 
@@ -51,11 +50,11 @@ watch(
         <Transition name="dialog-fade">
             <!--
                 遮罩层：
-                1. fixed 全屏 + z-index 1000 —— 严格高于既有最高浮层（999）。
-                2. pointerdown 停止冒泡 —— 导航卡片的文档级规则会把「卡片外点击」
+                1. fixed 全屏 + z-index 1000，严格高于既有最高浮层（999）。
+                2. pointerdown 停止冒泡：导航卡片的文档级规则会把"卡片外点击"
                    当作关闭面板，不拦截则点击弹窗时面板先卸载。
                 3. 点击遮罩空白处关闭（click.self 只认遮罩自身，卡片内点击不受影响）。
-                4. contextmenu 抑制与 Graph.vue 根容器一致 —— Teleport 后不在其子树内。
+                4. contextmenu 抑制与 Graph.vue 根容器一致：Teleport 后不在其子树内。
             -->
             <div
                 v-if="visible"

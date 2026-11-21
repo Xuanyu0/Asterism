@@ -3,13 +3,13 @@
  *
  * @remarks
  * 两个公开函数共享同一解析核心（读文件 → JSON.parse → 信封判据 → 结构守卫 → 候选校验）：
- * - inspectImportFile：**完全无副作用**的只读预检，额外做冲突检测（供 UI 生成覆盖提示）；
- *   不写持久化 / 图数据 / store 状态，亦不产生任何 console 报告（失败仅以返回值表达）。
- * - importGraphTree：把「候选校验 → 写库 → 重注册 → 复核 → 后置条件自检」整段纳入 store
- *   同一串行队列，任一后置条件不成立即返回失败；候选校验失败的响亮报告（写 lastValidationResult +
- *   开发者通道）只在它的失败路径执行 —— 队列外首次与队列内 TOCTOU 重跑两处都要。
+ * - inspectImportFile：完全无副作用的只读预检，额外做冲突检测（供 UI 生成覆盖提示）；
+ *   不写持久化 / 图数据 / store 状态，也不产生任何 console 报告（失败仅以返回值表达）。
+ * - importGraphTree：把"候选校验 → 写库 → 重注册 → 复核 → 后置条件自检"整段纳入 store
+ *   同一串行队列，任一后置条件不成立即返回失败。候选校验失败的响亮报告（写 lastValidationResult
+ *   + 开发者通道）只在它的失败路径执行：队列外首次与队列内 TOCTOU 重跑两处都要。
  *
- * 文件 I/O（File / file.text）只落在本层 —— 持久化层保持可脱离浏览器测试。
+ * 文件 I/O（File / file.text）只落在本层，持久化层保持可脱离浏览器测试。
  * 与 useNavigation / useGraphOperation 同风格：懒创建，后续调用返回同一实例。
  */
 
@@ -54,7 +54,7 @@ export type ImportResult = { ok: true } | { ok: false; reason: ImportFailureReas
  * 只读预检的结果。
  *
  * @remarks
- * 成功时给出「本次导入会覆盖哪些已有图谱」：`conflictedTitles` 为受影响根图的标题，已去重；
+ * 成功时给出"本次导入会覆盖哪些已有图谱"：`conflictedTitles` 为受影响根图的标题，已去重；
  * 无冲突为 `[]`。失败 reason 与 {@link GraphImportAPI.importGraphTree} 同集合同义。
  */
 export type ImportInspection =
@@ -66,14 +66,14 @@ export type ImportInspection =
  */
 export interface GraphImportAPI {
     /**
-     * **完全无副作用**的只读预检：解析 + 判据 + 结构守卫 + 候选校验 + 冲突检测。
+     * 完全无副作用的只读预检：解析 + 判据 + 结构守卫 + 候选校验 + 冲突检测。
      *
      * @remarks
      * 与 {@link GraphImportAPI.importGraphTree} 共享解析核心，故文件层面失败 reason 完全一致。
      * 不写持久化 / 图数据 / store 状态（lastValidationResult / storageError / baseValidationResult 均不动），
-     * 亦不产生任何 console 报告 —— 校验信息的展示统一后移到确认导入那一刻（见 importGraphTree）。
+     * 也不产生任何 console 报告：校验信息的展示统一后移到确认导入那一刻（见 importGraphTree）。
      * 冲突检测：信封内 id 与内存注册表已存在 id 的交集，逐个映射为其所属根图标题并去重。
-     * 预检结果**不缓存**（用例层不持有状态），只作提示性依据；真正导入时会在串行队列内重跑候选校验。
+     * 预检结果不缓存（用例层不持有状态），只作提示性依据；真正导入时会在串行队列内重跑候选校验。
      *
      * @param file - 用户选择的信封文件
      * @returns 成功 `{ parsedResult: true, conflictedTitles }`；失败 `{ parsedResult: false, reason }`（不抛异常）
@@ -84,26 +84,26 @@ export interface GraphImportAPI {
      * 从信封文件导入图数据。
      *
      * @remarks
-     * 顺序即契约，**校验在写库之前**：
-     * 1. 读文件文本（失败 → unreadable-file）
-     * 2. JSON.parse（失败 → malformed-json）
-     * 3. 信封判据（不符 → invalid-envelope，不写库、不读注册表）
-     * 4. 结构守卫：每个载荷元素须为非 null 对象且 id 为非空字符串，且 id 不得重复（不满足 → invalid-envelope）
+     * 顺序即契约，校验在写库之前：
+     * 1. 读文件文本，失败为 unreadable-file
+     * 2. JSON.parse，失败为 malformed-json
+     * 3. 信封判据，不符为 invalid-envelope（不写库、不读注册表）
+     * 4. 结构守卫：每个载荷元素须为非 null 对象且 id 为非空字符串，且 id 不得重复，不满足为 invalid-envelope
      * 5. 候选校验：内存注册表与信封内图按 id 叠加（信封覆盖同 id）后跑 validateRegistry；
-     *    不通过 → invalid-registry，**拒绝导入、库不变**；由本函数在失败路径写 lastValidationResult
+     *    不通过为 invalid-registry，拒绝导入、库不变；由本函数在失败路径写 lastValidationResult
      *    + 响亮报告（队列外首次与队列内 TOCTOU 重跑两处都要）
-     * 6. 通过后把「候选校验 → 写库 → 重注册 → 复核 → 后置条件自检」整段纳入 store 同一串行队列：
-     *    队列内重跑候选校验关闭预检与本步之间的 TOCTOU；三条后置条件任一不成立 → storage-failed；
+     * 6. 通过后把"候选校验 → 写库 → 重注册 → 复核 → 后置条件自检"整段纳入 store 同一串行队列：
+     *    队列内重跑候选校验，关闭预检与本步之间的 TOCTOU；三条后置条件任一不成立即为 storage-failed；
      *    队列内残余抛出（如既存畸形图令复核遍历抛 TypeError）同样归 storage-failed 并经开发者通道报告，不穿透到调用方
      *
      * 结构守卫的定位：不是图语义校验（那归 validateRegistry），而是 GraphRegistry 键类型的
-     * 前置条件——越过它会污染键空间（graph:undefined / graph:42）并在后续遍历抛未捕获 TypeError。
+     * 前置条件。越过它会污染键空间（graph:undefined / graph:42）并在后续遍历抛未捕获 TypeError。
      *
-     * 候选基底用**内存注册表**而非磁盘：启动已全量注册，且导入只 upsert 不删除，
+     * 候选基底用内存注册表而非磁盘：启动已全量注册，且导入只 upsert 不删除，
      * 故内存 ⊇ 磁盘，叠加信封即得写库后的注册表，无需先读盘。
      *
-     * 校验前移的理由：否则写库成功而校验失败 ⇒ baseValidationResult 置位 ⇒
-     * commitBatchToGraphs 守卫阻断一切写入（含 undo/redo），应用变只读且不可恢复。
+     * 校验前移的理由：否则写库成功而校验失败，baseValidationResult 置位，
+     * 应用变只读且不可恢复。
      *
      * 不切图、不刷新导航：成功后的列表刷新由 UI 层负责。
      *
@@ -168,8 +168,8 @@ function createGraphImport(): GraphImportAPI {
 
                 const store = useGraphStore()
                 // 后置条件 2：重注册后信封内每个 id 均以信封内的值存在于注册表
-                // 不只验存在性：预存 id 在「写库成功但单图回读失败 / 枚举失败」时留旧值、磁盘是新值，has 为真却分叉
-                // 值比较依据：写路径写 JSON.stringify(信封图)、回读是同一字符串的 JSON.parse，键序一致 → 正常恒真、故障恒假
+                // 不只验存在性：预存 id 在"写库成功但单图回读失败 / 枚举失败"时留旧值、磁盘是新值，has 为真却分叉
+                // 值比较依据：写路径写 JSON.stringify(信封图)、回读是同一字符串的 JSON.parse，键序一致，正常时恒真、故障时恒假
                 if (
                     envelope.graphs.some(
                         (graph) => JSON.stringify(store.graphRegistry.get(graph.id)) !== JSON.stringify(graph),
@@ -180,7 +180,7 @@ function createGraphImport(): GraphImportAPI {
 
                 lifecycle.validateRegistryOnStartup()
 
-                // 后置条件 3：复核通过（彻底关闭「报成功但应用只读」）
+                // 后置条件 3：复核通过（彻底关闭"报成功但应用只读"）
                 if (store.baseValidationResult !== null) {
                     return reportStorageFailure('unknown')
                 }
@@ -232,12 +232,12 @@ async function parseAndValidateEnvelope(file: File): Promise<EnvelopeParseResult
 }
 
 /**
- * 结构守卫 + 候选校验，整体裹 try/catch（`R1` 兜底）。
+ * 结构守卫 + 候选校验，整体裹 try/catch 兜底。
  *
  * @remarks
  * 载荷元素仅通过键类型前置条件、未必是完整 GraphData；越过守卫的畸形图仍可能在
  * validateRegistry 遍历时抛出（如 nodes 非可迭代）。此处兜住并统一归 invalid-envelope，
- * 兑现「不抛异常」承诺。
+ * 兑现"不抛异常"承诺。
  */
 function validateEnvelopeSafely(envelope: GraphExportEnvelope): EnvelopeParseResult {
     try {
@@ -269,8 +269,8 @@ function isStructurallyValidEnvelopeElement(element: unknown): boolean {
  * 结构守卫的 id 唯一性判据：载荷内 id 出现两次即判无效。
  *
  * @remarks
- * 重复 id 是**载荷歧义**、不是存储故障：写入路径 last-wins（后到者胜），而写库后的
- * 值等价比较会拿先到者比 → 报 storage-failed，把排查引向存储层。故在守卫处显式拒绝、
+ * 重复 id 是载荷歧义，不是存储故障：写入路径 last-wins（后到者胜），而写库后的
+ * 值等价比较会拿先到者比，报 storage-failed，把排查引向存储层。故在守卫处显式拒绝、
  * 归 invalid-envelope。真实导出路径有 visited 去重、产不出重复 id，该判据只对手工 / 篡改文件生效。
  */
 function hasDuplicateGraphIds(graphs: GraphExportEnvelope['graphs']): boolean {
@@ -286,8 +286,8 @@ function hasDuplicateGraphIds(graphs: GraphExportEnvelope['graphs']): boolean {
  * 候选校验：内存注册表叠加信封内图（信封覆盖同 id）后跑 validateRegistry。
  *
  * @remarks
- * **完全无副作用**：不通过时把校验结果随返回值上抛（invalid-registry + validation），
- * 不写 store、不报告 —— 响亮报告由 {@link reportCandidateInvalidRegistry} 在 importGraphTree 的失败路径执行。
+ * 完全无副作用：不通过时把校验结果随返回值上抛（invalid-registry + validation），
+ * 不写 store、不报告；响亮报告由 {@link reportCandidateInvalidRegistry} 在 importGraphTree 的失败路径执行。
  * 拆出以便 validateEnvelopeSafely 复用；串行队列内重跑的是 validateEnvelopeSafely。
  */
 function validateEnvelopeAgainstRegistry(envelope: GraphExportEnvelope): EnvelopeParseResult {
@@ -308,7 +308,7 @@ function validateEnvelopeAgainstRegistry(envelope: GraphExportEnvelope): Envelop
  *
  * @remarks
  * 只在 importGraphTree 的失败路径调用，两处都要：队列外首次候选校验失败、队列内 TOCTOU 重跑失败。
- * 只读预检 inspectImportFile 走同一共享核心但**不**调用本辅助 —— 它是完全无副作用的。
+ * 只读预检 inspectImportFile 走同一共享核心但不调用本辅助，它是完全无副作用的。
  * 非候选校验失败（读文件 / JSON / 信封判据 / 结构守卫）不带 validation，本辅助自然不作声。
  *
  * @param result - 共享核心的失败返回值
@@ -382,7 +382,7 @@ const STORAGE_FAILURE_MESSAGES: Record<WriteFailureReason, string> = {
  * 存储失败收尾：置存储错误通道并返回 storage-failed。
  *
  * @remarks
- * 「返回 storage-failed ⟺ storageError 已置位」这一契约收敛在单点，四条失败路径共用：
+ * "返回 storage-failed 当且仅当 storageError 已置位"这一契约收敛在单点，四条失败路径共用：
  * 写库失败、后置条件 2（重注册后值不等价）、后置条件 3（复核未通过）、队列内残余抛出。
  * 写库失败传真实成因；其余三条无法分辨细因，传 'unknown'。
  *

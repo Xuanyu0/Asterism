@@ -2,7 +2,6 @@
  * 默认工具：其他工具都没激活时一定处于激活态的工具。
  *
  * @remarks
- * 启动时 + `mediator.deactivate()` 会触发默认工具的激活。
  * 画布级悬停聚焦下沉在本工具的绑定里：只在默认工具激活时生效，停用时清空。
  */
 
@@ -31,7 +30,7 @@ export interface DefaultToolAPI extends ToolHandler {
     declareFocus(data: EventRuntimeData): void
 
     // ── 视图消费 ──
-    /** 浮空窗当前展示的节点或边；null = 无浮空窗。 */
+    /** 浮空窗当前展示的节点或边；null 表示无浮空窗。 */
     readonly floatingWindowData: NodeData | EdgeData | null
     /** 浮空窗确认：写入 label（知识节点另写 summary），校验失败返回 false 并保留浮空窗。 */
     onConfirmFloatingWindowEdit(label: string, summary: string): Promise<boolean>
@@ -112,12 +111,12 @@ export function createDefaultTool(): DefaultToolAPI {
     }
 
     /**
-     * 处理节点双击——按优先级导航到关联图谱。
+     * 处理节点双击：按优先级导航到关联图谱。
      *
      * @remarks
-     * 1. 引用节点（有 sourceGraphId）→ 跳转到源节点所在图。
-     * 2. 抽象节点（有 childGraphId）→ 跳转子图。
-     * 3. 其余节点 → 无操作。
+     * 1. 引用节点（有 sourceGraphId）：跳转到源节点所在图。
+     * 2. 抽象节点（有 childGraphId）：跳转子图。
+     * 3. 其余节点：无操作。
      * 4. 打开目标图后若有 focusNodeId，请求画布聚焦该节点。
      */
     async function navigate(nodeId: NodeId): Promise<void> {
@@ -151,9 +150,10 @@ export function createDefaultTool(): DefaultToolAPI {
     // ── 浮空窗确认 ──
 
     /**
-     * 将浮空窗编辑结果写入 GraphData。读取浮空窗单例的展示数据获取原实体。
+     * 将浮空窗编辑结果写入 GraphData。
      *
      * @remarks
+     * 从浮空窗单例的展示数据读出要编辑的原实体。
      * 1. 校验通过后关闭浮空窗并返回 true。
      * 2. 校验失败时浮空窗保留，返回 false。
      */
@@ -163,7 +163,7 @@ export function createDefaultTool(): DefaultToolAPI {
             return false
         }
 
-        // floatingData 经 shallowRef 持有，value 保持 raw——引擎 reversal 的 structuredClone 可直接处理
+        // floatingData 经 shallowRef 持有，value 保持 raw，引擎 reversal 的 structuredClone 可直接处理
         if (isEdgeData(data)) {
             // 更新时剔除原有的 updatedAt，时间由 commitBatchToGraphs 注入
             const { updatedAt: _updatedAt, ...edgeData } = data

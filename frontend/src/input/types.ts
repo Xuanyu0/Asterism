@@ -2,11 +2,7 @@
  * 输入类型的唯一形状来源：分声明侧与运行期侧两块。
  *
  * @remarks
- * 声明侧描述“什么样的输入”才触发一条绑定；运行期侧描述一次分派随事件交给 run 的数据。
- * 两侧互不派生——声明是条件，运行期是观测。
- *
- * 本目录零运行时依赖，仅类型导入引擎的元素 id；只认识 DOM 事件与自己定义的词汇。
- * “作用域”不在本层：工具与子工具决定取哪一组绑定，归工具层。
+ * 本文件零运行时依赖，仅类型导入引擎的元素 id；只认识 DOM 事件与自己定义的词汇。
  * 真实事件永远取具体值，模式可以取通配；通配只出现在模式一侧。
  */
 
@@ -21,7 +17,7 @@ export interface Point {
 }
 
 /**
- * 修饰键的规范组合，顺序固定 `ctrl → alt → shift`，共八种取值（含空串）。
+ * 修饰键的规范组合，顺序固定为 `ctrl`、`alt`、`shift`，共八种取值（含空串）。
  *
  * @remarks
  * 顺序固定使同一组修饰键只有一个字符串表示，`ctrl+alt` 与 `alt+ctrl` 不会同时存在。
@@ -35,7 +31,7 @@ export type PointerKey = 'left' | 'middle' | 'right'
  * 指针按键事件的形态：一次按键交互的完整生命周期。
  *
  * @remarks
- * 每次按下恰好有一个终结——松开或中止（指针被系统中止、捕获丢失、窗口失焦）。
+ * 每次按下恰好有一个终结：松开或中止（指针被系统中止、捕获丢失、窗口失焦）。
  */
 export type PointerKeyForm = 'press' | 'release' | 'click' | 'double-click' | 'abort'
 
@@ -114,9 +110,7 @@ export type PointerEventPattern =
  * 绑定声明：一条绑定要求“什么样的输入”才触发。
  *
  * @remarks
- * 只含可比较的维度，不含位置、元素 id 与滚动量——那些是运行时才发生的观测。
- * 命中与修饰键可取 `'*'`；设备、形态与按键永远精确。
- * 按设备分两支，指针一支再按形态分成四个变体，与运行期的事件层次对应。
+ * 命中与修饰键可取 `'*'`，设备、形态与按键永远精确。
  */
 export type EventPattern = KeyEventPattern | PointerEventPattern
 
@@ -140,9 +134,9 @@ export type EventSkeleton =
  * 指针设备在运行时提供的观测。
  *
  * @remarks
- * 全部字段必填，无可选——当前形态没有的观测取该字段的单位元：
+ * 全部字段必填，无可选：当前形态没有的观测取该字段的单位元：
  *
- * - 非滚轮形态不滚动 → `delta` 为 `0`（缩放的空操作）
+ * - 非滚轮形态不滚动，`delta` 为 `0`（缩放的空操作）
  *
  * `hit` 例外，它永远是采样当刻的真实结果：每次采样都会查询命中，
  * 最差是 `unknown`（空白 / 画布外 / 渲染器未就绪），而不是被人工抹零的值。
@@ -170,7 +164,7 @@ export interface PointerRuntimeData {
  * - `modifiers` 是此刻的修饰键组合，键盘事件排除正在按下的那个键自身
  *
  * 当前两者都还没有消费者。`key` 留给将来“由哪个键触发”的取用；
- * `modifiers` 留给框选收尾——按下与松开之间用户可能改变修饰键，
+ * `modifiers` 留给框选收尾：按下与松开之间用户可能改变修饰键，
  * 而声明侧的通配匹配不会告诉回调当时按着什么。
  */
 export interface KeyRuntimeData {
@@ -184,8 +178,7 @@ export interface KeyRuntimeData {
  * 一次分派随事件交给 run 的全部运行时数据。
  *
  * @remarks
- * 按设备链式组织：指针分支携带位置、命中与滚动量，键盘分支携带按键与修饰键。
- * 两个分支在任何事件上都可取——键盘事件携带真实的指针状态，指针事件携带真实的修饰键。
+ * 两个分支在任何事件上都可取：键盘事件携带真实的指针状态，指针事件携带真实的修饰键。
  * 未来新增设备（如触摸）是加字段，访问形式不变。
  *
  * 交给 run 的是快照：被调用之后新到的输入不会改写它，run 只能通过参数描述调用当刻的事实。
@@ -199,7 +192,7 @@ export interface EventRuntimeData {
  * 分派载体：一次分派同时携带条件与观测。
  *
  * @remarks
- * 只在内部分派链上流动——`matches` 只取 `pattern`，`run` 只取 `data`，
+ * 只在内部分派链上流动：`matches` 只取 `pattern`，`run` 只取 `data`，
  * 任何一方都看不到另一方的字段。
  *
  * `pattern` 与 `EventPattern` 同类型，但真值侧永不出现 `'*'`：
@@ -216,7 +209,6 @@ export interface DispatchedInput {
  * 指针状态快照：渲染坐标、命中与是否在画布内。
  *
  * @remarks
- * 不含模型坐标——由捕获者在采样当刻按相机换算，不进常驻状态。
  * `insideCanvas` 与命中是两个维度：画布空白是命中不可识别但在画布内，画布之外则它为假。
  */
 export interface PointerSnapshot {
@@ -228,7 +220,7 @@ export interface PointerSnapshot {
     insideCanvas: boolean
 }
 
-/** 输入观测：通知载荷 = 指针快照 + 此刻修饰键组合。 */
+/** 输入观测：指针快照加上此刻的修饰键组合，即通知载荷。 */
 export interface InputObservation extends PointerSnapshot {
     /** 此刻的修饰键组合。 */
     modifiers: Modifiers
@@ -252,15 +244,15 @@ export interface BindingFeedback {
     durationMs?: number
 }
 
-/** 一条 “绑定” 的 “提示” 与 “反馈”，均为纯数据，不含呈现行为。 */
+/** 一条绑定的 UI 数据：提示与反馈均为纯数据，不含呈现行为。 */
 export interface BindingUi {
-    /** 操作的前置提示：提示用户将要执行的操作形式 */
+    /** 操作的前置提示：告诉用户接下来会执行什么操作 */
     hint?: BindingHint
-    /** 操作的后置：给予用户的操作反馈；出现在指针旁 */
+    /** 操作的后置反馈：出现在指针旁 */
     feedback?: BindingFeedback
 }
 
-/** 一条绑定：事件模式 + 处理函数 + UI 反馈。 */
+/** 一条绑定：事件模式、处理函数与 UI 反馈。 */
 export interface Binding {
     /** 事件模式；真实事件的条件须落在其中。 */
     when: EventPattern
@@ -276,11 +268,9 @@ export interface Binding {
 
 // ═══════════ 分派作用域 ═══════════
 
-/** 一次查表用到的双来源绑定表；先 `global` 后 `tool` 的顺序由分派器落实。 */
+/** 一次查表用到的绑定表；先 `global` 后 `tool` 的顺序由分派器落实。 */
 export interface ActiveBindings {
-    /** 全局表：与激活工具无关，始终生效。 */
     readonly global: readonly Binding[]
-    /** 激活工具（含当前子工具）的绑定表。 */
     readonly tool: readonly Binding[]
 }
 

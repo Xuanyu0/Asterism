@@ -3,18 +3,17 @@
  * 导入选择弹窗：选择一个信封 JSON 文件，确认后把该文件作为导入请求上报。
  *
  * @remarks
- * 规则：
  * 1. 受控组件：显隐由父组件（NavigationPanel）经 visible 持有；本组件只上报
- *    selectFile / importFile / close 事件，不自持显隐状态（数据向下流、事件向上流）。
- * 2. 本组件不读 store、不调用例层、不触发导入本身 —— File 只是信号载荷，
+ *    selectFile / importFile / close 事件，不自持显隐状态。
+ * 2. 本组件不读 store、不调用例层、不触发导入本身，File 只是信号载荷，
  *    预检与导入结果（覆盖警告 / 刷新列表 / 失败反馈）全部由父组件处理。
  * 3. 选文件后立即上报 selectFile：父组件据此预检，覆盖警告经 overwriteWarning
  *    prop 回传，仅在非 null 时渲染（无冲突时不显示任何警告）。
  * 4. 层级同 GraphExportDialog：遮罩为 fixed + z-index 1000，严格高于既有最高浮层
- *    （999）；经 Teleport 挂到 body —— 导航卡片带 backdrop-filter，会成为 fixed
+ *    （999）；经 Teleport 挂到 body，因为导航卡片带 backdrop-filter，会成为 fixed
  *    后代的包含块，留在组件树内会相对卡片而非视口定位。
- * 5. 遮罩上停止 pointerdown / keydown.esc 冒泡：导航卡片的文档级监听把「卡片外
- *    点击」解释为关闭面板、把 Escape 解释为关闭面板，不拦截会导致弹窗刚交互
+ * 5. 遮罩上停止 pointerdown / keydown.esc 冒泡：导航卡片的文档级监听把"卡片外
+ *    点击"解释为关闭面板、把 Escape 解释为关闭面板，不拦截会导致弹窗刚交互
  *    就随面板卸载（导入请求发不出去）。
  */
 
@@ -36,7 +35,7 @@ const emits = defineEmits<{
 // 弹窗卡片：打开时聚焦，键盘操作起点落在弹窗内（Tab 从弹窗内继续）
 const dialogElement = ref<HTMLElement | null>(null)
 
-// 原生文件输入：display:none 的元素不可聚焦，由「选择文件」按钮代为触发
+// 原生文件输入：display:none 的元素不可聚焦，由"选择文件"按钮代为触发
 const fileInputElement = ref<HTMLInputElement | null>(null)
 
 // 已选文件：弹窗内唯一的可提交状态，每次打开重置为新的一次导入
@@ -65,13 +64,14 @@ watch(
  * 接管原生选择结果：记入待导入文件，并立即上报 selectFile。
  *
  * @remarks
- * 取到文件后立即清空 input 的 value：原生 input 的 value 不变则不派发 change，
+ * 取到文件后立即清空 input 的 value：浏览器规则是 value 不变就不派发 change，
+ * 不清空的话重选同一个文件会毫无反应（Safari 上即此现象）。
  */
 function onFileChange(event: Event): void {
     const input = event.target as HTMLInputElement
     const file = input.files?.[0] ?? null
     selectedFile.value = file
-    input.value = '' // 不清空似乎会在 Safari 浏览器上导致「重选同一个文件」无反应
+    input.value = '' // 不清空则重选同一个文件不触发 change
     if (file !== null) {
         emits('selectFile', file)
     }
@@ -89,11 +89,11 @@ function confirmImport(): void {
         <Transition name="dialog-fade">
             <!--
                 遮罩层（与 GraphExportDialog 同规格）：
-                1. fixed 全屏 + z-index 1000 —— 严格高于既有最高浮层（999）。
-                2. pointerdown 停止冒泡 —— 导航卡片的文档级规则会把「卡片外点击」
+                1. fixed 全屏 + z-index 1000，严格高于既有最高浮层（999）。
+                2. pointerdown 停止冒泡：导航卡片的文档级规则会把"卡片外点击"
                    当作关闭面板，不拦截则点击弹窗时面板先卸载。
                 3. 点击遮罩空白处关闭（click.self 只认遮罩自身，卡片内点击不受影响）。
-                4. contextmenu 抑制与 Graph.vue 根容器一致 —— Teleport 后不在其子树内。
+                4. contextmenu 抑制与 Graph.vue 根容器一致：Teleport 后不在其子树内。
             -->
             <div
                 v-if="visible"
@@ -130,7 +130,7 @@ function confirmImport(): void {
 
                     <div class="import-dialog-section-label">导入文件</div>
 
-                    <!-- 隐藏的原生 input 不可聚焦，由其代触发（见 script 中 fileInputElement 注释） -->
+                    <!-- 隐藏的原生 input 不可聚焦，由"选择文件"按钮代为触发（见 script 中 fileInputElement 注释） -->
                     <button type="button" class="import-file-picker" v-on:click="fileInputElement?.click()">
                         <ArrowDownTrayIcon class="import-file-picker-icon size-4" />
                         <span>{{ selectedFile ? '重新选择文件' : '选择文件' }}</span>
@@ -164,7 +164,7 @@ function confirmImport(): void {
                         </button>
                     </div>
 
-                    <!-- 此处用原生能力真正处理用户文件导入的交互 -->
+                    <!-- 真正的文件选择经原生 input 完成（隐藏，由上面的按钮程序化触发） -->
                     <input
                         ref="fileInputElement"
                         type="file"
@@ -348,7 +348,7 @@ function confirmImport(): void {
     display: none;
 }
 
-/* ── 覆盖警告：与面板删除按钮同族（红 = 破坏性操作） ── */
+/* ── 覆盖警告：与面板删除按钮同族，红色标记破坏性操作 ── */
 
 .import-warning {
     display: flex;

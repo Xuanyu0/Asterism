@@ -20,18 +20,15 @@
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 
 /**
- * 可复用的底部居中通知面板。
+ * 可复用的通知面板。
  *
  * @remarks
- * 1. 通过 visible 控制显隐，外部使用 v-if 语义。
- * 2. 通过 accent 切换左侧强调色。
- * 3. 通过 closable 控制是否显示关闭按钮。
- * 4. 通过 closeOnOutsideClick 决定点击面板外是否 emit close。
- * 5. 默认插槽承载主内容，actions 插槽承载操作按钮行。
- * 6. 只发信号不做决策：关闭后的清理由父组件监听 close 处理。
+ * 1. 显隐经 visible 由父组件控制（v-if 语义），accent 切换左侧强调色。
+ * 2. closeOnOutsideClick 开启时，点击面板外会 emit close。
+ * 3. 主内容与操作按钮行分别经默认插槽、actions 插槽传入。
+ * 4. 定位为 fixed，固定在视口顶部水平居中。
  */
 
-// 输入：父组件传入 visible / accent / closable / closeOnOutsideClick
 interface NotificationPanelProps {
     visible: boolean
     accent?: 'red' | 'blue'
@@ -39,22 +36,19 @@ interface NotificationPanelProps {
     closeOnOutsideClick?: boolean
 }
 
-// 设置：accent 默认红色，closable 默认不显示，点击外部默认不关闭
 const props = withDefaults(defineProps<NotificationPanelProps>(), {
     accent: 'red',
     closable: false,
     closeOnOutsideClick: false,
 })
 
-// 输出：父组件监听 close 事件
 const emit = defineEmits<{
     (event: 'close'): void
 }>()
 
-// 衍生：accent 值决定左侧边框色
 const accentClass = computed(() => `accent-${props.accent}`)
 
-// 状态：面板根元素，用于判断点击是否落在面板内
+// 面板根元素：判断点击是否落在面板内
 const panelElement = ref<HTMLElement | null>(null)
 
 /** 面板可见且开启了外部点击关闭时，点击面板外 emit close。 */

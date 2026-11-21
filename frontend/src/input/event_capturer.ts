@@ -2,13 +2,9 @@
  * 事件捕获者：全应用唯一的浏览器原生事件监听持有者。
  *
  * @remarks
- * 把容器（按下 / 双击 / 滚轮 / 离开）与 window（移动 / 松开 / 中止 / 键盘）的原生事件
- * 收成同一族五维事件骨架，补全条件后与运行期观测组装成分派载体，经 `dispatch` 交给分派器。
  * 模型坐标只在采样时按当刻相机换算一次，随采样结果供本帧的全部分派复用；换算函数由装配层注入。
- * 移动另有 `onPointerMove` 这条不查表的无条件出口：相机跟手之类的连续消费方接在这里。
  * 移动挂在 window 上、离开仍挂容器：拖出画布要能继续采位，容器的边界只用来判命中。
  * 命中变化单独合成一条悬停事件：移动只表达位移，两者因此不共用一条查表。
- * 只做事件的规范化与形态合成，不判断键位语义、不查表、不决定谁响应。
  *
  * 单指针模型：全模块只维护一份按钮掩码与一个持有者 id，因此同一时刻只支持一个指针
  * （鼠标，或单独一根手指 / 一支笔）。多指并存时按键会混进同一份掩码；
@@ -20,9 +16,9 @@ import type { DispatchedInput, EventSkeleton, Hit, PointerKey, Point, EventRunti
 import { useInputState } from './input_state'
 import { hitsEqual } from './utils'
 
-/** 按声明顺序排列：位掩码差分与投递都用它（左 → 中 → 右）。 */
+/** 按声明顺序排列：位掩码差分与投递都按它遍历（左、中、右）。 */
 const BUTTON_ORDER: readonly PointerKey[] = ['left', 'middle', 'right']
-/** DOM `event.buttons` 的位值：1 = 左、2 = 右、4 = 中（与 `button` 的 0 / 1 / 2 序号不同）。 */
+/** DOM `event.buttons` 的位值：1 是左、2 是右、4 是中，与 `button` 的 0 / 1 / 2 序号不同。 */
 const BUTTON_BITS: Readonly<Record<PointerKey, number>> = { left: 1, middle: 4, right: 2 }
 /** 三个按钮位的并集：每次写掩码都只保留这三位，侧键等无关位直接丢弃。 */
 const BUTTON_MASK_ALL = BUTTON_BITS.left | BUTTON_BITS.middle | BUTTON_BITS.right
@@ -40,7 +36,7 @@ export interface CapturerDependencies {
     toModelPosition(position: Point): Point
     /** 分派一条载体；返回是否被接住（键盘据此决定要不要拦浏览器默认）。 */
     dispatch(dispatched: DispatchedInput): boolean
-    /** 针对于平移的无条件执行出口：每次移动在本次事件分派之后调用一次；位置为渲染坐标（容器外可为负），不查表、不参与冲突判定。 */
+    /** 相机跟手这类连续消费方的无条件出口：每次移动都在本次事件分派之后调用一次；位置为渲染坐标（容器外可为负），不查表、不参与冲突判定。 */
     onPointerMove?(position: Point): void
 }
 
@@ -215,7 +211,7 @@ export function attachEventCapturer(dependencies: CapturerDependencies): Capture
         const held = BUTTON_ORDER.filter((button) => isButtonHeld(buttonMask, button))
         const sample = sampleFromState()
 
-        // 没有采样过：只清状态，不投递——否则会凭空造出一次终结
+        // 没有采样过：只清状态，不投递，否则会凭空造出一次终结
         if (lastHit !== null) {
             for (const button of held) {
                 completeSkeletonAndDispatch({ device: 'pointer', key: button, form: 'abort' }, sample)
@@ -297,7 +293,7 @@ export function attachEventCapturer(dependencies: CapturerDependencies): Capture
         emitHoverIfChanged(previous.hit, { ...sample, hit: { kind: 'unknown' } })
     }
 
-    /** 与上一份命中比较，变了就投一条悬停——观测取采样结果当刻的命中。 */
+    /** 与上一份命中比较，变了就投一条悬停：观测的是采样结果当刻的命中。 */
     function emitHoverIfChanged(previousHit: Hit, sample: PointerSample): void {
         if (hitsEqual(previousHit, sample.hit)) return
 
@@ -361,7 +357,7 @@ export function attachEventCapturer(dependencies: CapturerDependencies): Capture
         return BUTTON_ORDER[event.button]
     }
 
-    /** 坐标是否落在容器边界内；边界只能在这里判——`resolveHit` 只认坐标，不知道容器多大。 */
+    /** 坐标是否落在容器边界内；边界只能在这里判，`resolveHit` 只认坐标，不知道容器多大。 */
     function isInsideContainer(position: Point, bounds: DOMRect): boolean {
         return position.x >= 0 && position.y >= 0 && position.x <= bounds.width && position.y <= bounds.height
     }
@@ -442,7 +438,7 @@ function normalizeWheelDelta(event: WheelEvent): number {
     return event.deltaY
 }
 
-/** 仅关注左右中键的事件 */
+/** 把 DOM `buttons` 值截到左、中、右三位，其余位丢弃。 */
 function maskOf(buttons: number | undefined): number {
     return typeof buttons === 'number' ? buttons & BUTTON_MASK_ALL : 0
 }

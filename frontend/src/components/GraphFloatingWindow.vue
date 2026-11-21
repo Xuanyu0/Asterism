@@ -1,8 +1,8 @@
 <template>
-    <!-- 挂 body，逻辑仍组件树；popper 注入 left/top 实现锚定到目标 -->
+    <!-- 挂到 body 渲染，逻辑仍属本组件树；left/top 由 popper 注入，实现锚定 -->
     <Teleport to="body">
-        <!-- 浮空窗外围遮罩 -->
-        <!-- Teleport 更晚绘制所以盖住工具栏与画布。不用拦 Cytoscape mousedown -->
+        <!-- 外围遮罩 -->
+        <!-- Teleport 更晚绘制，盖住工具栏与画布；不拦 Cytoscape mousedown -->
         <div
             v-if="editingWindowOpen"
             class="fixed inset-0 z-999"
@@ -19,8 +19,7 @@
             v-on:pointerdown.stop
             v-on:contextmenu.prevent="cancel"
         >
-            <!-- 锚点指示三角形 -->
-            <!-- 圆角正三角尖端朝左指向被操作对象，SVG polygon + stroke-linejoin round 实现圆角 -->
+            <!-- 锚点指示三角形：尖端朝左指向被操作对象 -->
             <svg
                 viewBox="-2 0 22 20"
                 class="h-4.5 w-5 fill-current stroke-current text-(--card-color)"
@@ -37,11 +36,10 @@
                 </h3>
             </div>
 
-            <!-- 辅助额外显示快捷键提示信息 -->
+            <!-- 竖排容器：功能面板 + 撤销提示 -->
             <div class="flex flex-col">
-                <!-- 功能面板 -->
-                <!-- 元素标签 + 元素摘要 -->
-                <!-- 白色内容卡内嵌其上。托盘为文档流元素，flex items-center 自动对齐其中心 -->
+                <!-- 功能面板：元素标签 + 摘要卡 -->
+                <!-- 摘要卡为文档流元素，托盘靠 flex items-center 自动对齐其中心 -->
                 <div class="rounded-2xl bg-(--card-color) p-1 pt-1 shadow-md">
                     <!-- 标签输入区域 -->
                     <div class="flex items-center gap-1 px-2 pb-1">
@@ -58,9 +56,7 @@
                     <div class="w-60 rounded-xl bg-white px-4 py-1 shadow-md">
                         <template v-if="formModel.showSummary">
                             <label class="mb-1 flex items-center justify-between text-sm font-semibold text-stone-800">
-                                <!-- 左边：标题文字 -->
                                 <span>摘要</span>
-                                <!-- 右边：换行提示 + 字数统计 -->
                                 <span class="flex items-center gap-2 text-[10px] font-normal text-stone-300">
                                     <kbd>
                                         <kbd
@@ -108,8 +104,8 @@
                 </div>
             </div>
 
-            <!-- 操作双钮：仅新建草稿。-->
-            <!-- 编辑窗改为点窗外 / Enter 保存，Esc / 右键取消。 -->
+            <!-- 操作双钮：仅草稿模式出现 -->
+            <!-- 编辑窗无按钮：点窗外 / Enter 保存，Esc / 右键取消 -->
             <div
                 v-if="formModel.showActions"
                 class="flex flex-col items-center gap-1 rounded-full border border-stone-200 bg-stone-100/50 px-1 py-1.5 shadow-sm backdrop-blur-sm"
@@ -137,7 +133,7 @@
 
 <script setup lang="ts">
 /**
- * 节点/边浮空窗——新建草稿（DraftNode）与已有节点/边编辑共用同一模板。
+ * 节点 / 边浮空窗：新建草稿与编辑已有元素共用同一模板。
  */
 
 import { computed, watch, ref, onBeforeUnmount, nextTick } from 'vue'
@@ -161,7 +157,7 @@ const renderer = useRenderer()
 
 const draftNode = computed(() => mediator.activeHandler.value?.draftNode ?? null)
 
-// 数据源切换：经 default handler 门面转发单例状态
+// 已有元素的数据源：default 工具持有的浮空窗数据
 const defaultHandler = mediator.defaultHandler
 const floatingData = computed(() => defaultHandler.floatingWindowData ?? null)
 
@@ -313,7 +309,7 @@ async function handleFloatingConfirm(): Promise<void> {
 
     const saved = await mediator.activeHandler.value?.onConfirmFloatingWindowEdit?.(label, summary)
 
-    // 失败时保留 editingData，输入不弹回旧值。成功时 close 已置空 floatingData，watch 会清草稿。
+    // 失败时保留 editingData，输入不弹回旧值。成功时 close 已置空 floatingData，watch 随之清掉 editingData。
     if (saved) {
         emit('saved')
     }
@@ -359,7 +355,7 @@ function onScrimPointerDown(event: PointerEvent): void {
     // 右键走 contextmenu 取消，不能当成保存
     if (event.button !== 0) return
 
-    // 停住冒泡：同一次点击否则会进错误面板的「点外面清校验」，把这次提交刚写上的失败结果清掉
+    // 停住冒泡：否则这次点击会触发错误面板的"点外面清校验"，把刚写上的失败结果清掉
     event.preventDefault()
     event.stopPropagation()
     void confirm()
@@ -399,7 +395,7 @@ function onWindowKeydown(event: KeyboardEvent): void {
         return
     }
 
-    // 搜索框、改名框等窗外汇入不抢 Enter
+    // 搜索框、改名框等窗外的输入字段不抢 Enter
     if (isForeignField(target)) return
 
     event.preventDefault()
@@ -465,7 +461,7 @@ watch(
  * 当前锚定句柄（单实例）。
  *
  * @remarks
- * 重建（目标切换）与组件卸载前必须先 destroy——否则 Cytoscape 事件监听泄漏。
+ * 重建（目标切换）与组件卸载前必须先 destroy，否则 Cytoscape 事件监听泄漏。
  */
 let popperHandle: { update(): void; destroy(): void } | null = null
 
@@ -477,9 +473,7 @@ let popperHandle: { update(): void; destroy(): void } | null = null
  */
 const windowRootEl = ref<HTMLElement | null>(null)
 
-/**
- * 锚定目标 id：草稿窗取预览节点 nodeId，编辑窗取实体 id（node.id / edge.id）。
- */
+/** 浮空窗的两个锚定目标 id */
 const anchorTargetId = computed<string | null>(() => {
     if (draftNode.value) {
         return draftNode.value.nodeId ?? null
@@ -501,9 +495,9 @@ watch(
     { flush: 'post', immediate: true },
 )
 
-// 目标 id 或根元素变化 → 重建锚定。flush: 'post' 保证根元素 ref 已就位（v-if 窗口渲染完成后）。
-// 同时依赖 windowRootEl：组件重挂载时浮空窗状态（模块级单例）存活而根元素 ref 重建，
-// 若只 watch 目标 id，immediate 触发时根元素未就位会漏建锚定。
+// 目标 id 或根元素变化即重建锚定；flush: 'post' 等 v-if 窗口渲染完成后根元素 ref 就位
+// 同时依赖 windowRootEl：组件重挂载时单例状态存活而根元素 ref 重建，
+// 只 watch 目标 id 的话，immediate 触发时根元素未就位，会漏建锚定
 watch(
     [anchorTargetId, windowRootEl],
     ([targetId]) => {
@@ -528,10 +522,9 @@ onBeforeUnmount(() => {
 /**
  * 浮空窗根元素注册回调：捕获锚定根。
  *
- * @param el - ref 回调参数（本窗口根元素是原生 div，卸载时为 null）
+ * @param el - ref 回调参数；根元素是原生 div，卸载时为 null
  */
 function registerWindowRoot(el: Element | ComponentPublicInstance | null): void {
-    // Vue 的 ref 回调参数类型较宽；本窗口根元素是原生 div，卸载时为 null
     const htmlEl = el instanceof HTMLElement ? el : null
     windowRootEl.value = htmlEl
 }

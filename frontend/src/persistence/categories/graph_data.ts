@@ -1,9 +1,5 @@
 /**
  * 图数据类别：自持 `graph:<id>` 键方案与 GraphData 序列化，委托介质存取。
- *
- * @remarks
- * 本层不知道介质是谁（不引用 storage API），只把 key + 字符串交给 medium/。
- * 介质为 IndexedDB，故本类别的存取公开函数均返回 Promise；序列化是内存纯函数，保持同步。
  */
 
 import type { GraphData, GraphId } from '@my-project/graph-engine'
@@ -54,7 +50,7 @@ export async function loadGraph(graphId: GraphId): Promise<ReadResult<GraphData>
  *
  * @remarks
  * 只返回 key 前缀匹配 `graph:` 的条目，不反序列化 GraphData；调用方按需逐条 loadGraph。
- * 介质枚举失败报 unavailable，**不返回空列表**——空列表会掩盖读取失败（用户会以为数据没了）。
+ * 介质枚举失败报 unavailable，不返回空列表：空列表会掩盖读取失败（用户会以为数据没了）。
  * 返回的 ID 列表无序。
  *
  * @returns 成功 `{ ok: true, value }`；介质不可用 `{ ok: false, reason: 'unavailable' }`。
@@ -79,13 +75,12 @@ export async function listGraphIds(): Promise<ReadResult<GraphId[]>> {
  * 扫描持久化中所有已保存图谱，仅返回 kind === 'root' 的图 ID。
  *
  * @remarks
- * 待归位：反序列化全库图以读 kind 属域查询而非存储职责，混在类别层会让「抽取」与「归位」
- * 互相污染，故本步骤原样搬入、暂不归位。
+ * 待归位：为读 kind 而反序列化全库图，属领域查询而非存储职责；暂留此处，后续再迁移。
  *
  * 规则：
- * 1. 需要反序列化 GraphData——开销大于 listGraphIds。
- * 2. 不会注册或修改 graphRegistry；返回的 ID 列表无序。
- * 3. 单图 missing / corrupted 跳过（原语义）；介质不可用则整体失败，不掩盖。
+ * 1. 需要反序列化 GraphData，开销大于 listGraphIds。
+ * 2. 不注册、不修改 graphRegistry；返回的 ID 列表无序。
+ * 3. 单图 missing / corrupted 跳过（保留既有语义）；介质不可用则整体失败，不掩盖。
  *
  * @returns 成功 `{ ok: true, value }`；枚举或读取遇介质不可用 `{ ok: false, reason: 'unavailable' }`。
  */

@@ -1,17 +1,11 @@
 /**
- * useAutoFade.ts
+ * 依指针位置的通用自动淡化能力：指针离开区域后延迟淡化，preventFade 为 true 时保持不淡化。
  *
- * 功能：
- *
- *     通用自动淡化能力。
- *     根据 pointer 是否处在有效区域内判断淡化与否
- *
- * 规则：
- *
- *     1. onPointerLeave 内部检查 preventFade——若为 true，不启动淡化计时器。
- *     2. 监听 preventFade 变化：变为 true 时清除计时器并撤销淡化；
- *        变为 false 时若指针不在区域内，重新启动淡化计时器。
- *     3. 指针在区域内时，preventFade 的变化不会错误启动计时器。
+ * @remarks
+ * 1. onPointerLeave 启动计时器前检查 preventFade，为 true 时不启动。
+ * 2. 监听 preventFade 变化：变为 true 时清除计时器并撤销淡化；
+ *    变回 false 且指针不在区域内时重新启动计时器。
+ * 3. 指针在区域内时，preventFade 的变化不会误启计时器。
  */
 
 import { ref, watch } from 'vue'
@@ -22,17 +16,14 @@ export function useAutoFade(options: {
     delay?: number
     /**
      * 阻止淡化的响应式条件。
-     *
-     * 规则：
-     *     从 true→false 时若指针不在区域内则重启计时器。
      */
     preventFade: Ref<boolean>
 }): {
     /** 是否处于淡化状态。 */
     isFaded: Ref<boolean>
-    /** pointer 进入区域——清除计时器，立即取消淡化。 */
+    /** pointer 进入区域：清除计时器，立即取消淡化。 */
     onPointerEnter: () => void
-    /** pointer 离开区域——启动淡化计时器（preventFade 时不启动）。 */
+    /** pointer 离开区域：启动淡化计时器（preventFade 时不启动）。 */
     onPointerLeave: () => void
 } {
     const { delay = 3000, preventFade } = options
