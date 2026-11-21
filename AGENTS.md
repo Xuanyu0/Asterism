@@ -357,7 +357,7 @@ Asterism
         ≝ 消费 CyElements 并把图绘制到画布的渲染器
 ```
 
-> 契约：本文件各层 `s.t.` 行与代码头「调用契约」。层间依赖**单向向下**：上层可 import 下层，反向禁止；`Runtime` 不得 import 上层，`cytoscape` 不得写 `graph_store`，`graph-engine` 不得 import `frontend`。
+> 契约：层间依赖**单向向下**：上层可 import 下层，反向禁止；`Runtime` 不得 import 上层，`cytoscape` 不得写 `graph_store`，`graph-engine` 不得 import `frontend`。各层契约以图中 `s.t.` 行为唯一权威表述，代码注释不复述。
 
 **Architecture Graph Last Update At** `2026-11-19`
 
