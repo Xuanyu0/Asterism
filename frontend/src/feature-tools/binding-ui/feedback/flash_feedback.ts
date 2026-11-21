@@ -102,7 +102,6 @@ export function createFlashFeedback(): FlashFeedback {
     function placeAtPointer(): void {
         if (element === null || element.textContent === '') return
 
-        // transform 只走合成、不触发布局；同坐标跳过写入
         const x = lastPosition.x + FLASH_OFFSET_PX
         const y = lastPosition.y + FLASH_OFFSET_PX
         if (x === placedX && y === placedY) return
@@ -143,7 +142,6 @@ function createElement(): HTMLDivElement {
     const created = document.createElement('div')
     created.className =
         'pointer-events-none fixed z-[60] text-xs leading-none text-slate-500 opacity-0 transition-opacity duration-200 select-none'
-    // 定位一律走 transform：left/top 固定为零，避免每帧触发布局
     created.style.left = '0'
     created.style.top = '0'
     created.style.willChange = 'transform'

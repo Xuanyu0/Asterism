@@ -124,15 +124,7 @@ interface RendererAPI {
      * 将 DOM 元素锚定到指定 Cytoscape 元素（节点/边），跟随目标位移与画布平移缩放。
      *
      * @remarks
-     * 委托 {@link attachElementPopper}。调用契约：
-     * - cy 未挂载或目标元素不存在时返回 no-op 句柄（update/destroy 空实现），不抛错
-     * - 调用方必须持有返回句柄，并在关闭 / 切换目标 / 卸载时调 destroy，否则监听泄漏
-     * - 节点锚定包围盒中心，边锚定包围盒中心（即中点）
-     *
-     * @param elementId - 目标节点/边的 ID
-     * @param contentEl - 被锚定的 DOM 元素
-     * @param options - 透传给 floating-ui 的选项（placement / strategy / middleware）
-     * @returns 可重算的锚定句柄 { update, destroy }
+     * 委托 {@link attachElementPopper}，句柄契约见本目录 AGENTS.md。
      */
     attachPopper(elementId: string, contentEl: HTMLElement, options?: PopperAnchorOptions): PopperAnchorHandle
 
@@ -150,9 +142,6 @@ interface RendererAPI {
 
     /**
      * 把渲染坐标换算为模型坐标。
-     *
-     * @remarks
-     * 读取当前 pan / zoom 求逆变换。
      *
      * @param position - 渲染坐标
      * @returns 同一位置在模型坐标系下的取值

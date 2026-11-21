@@ -3,15 +3,7 @@
  * 导出选择弹窗：列出可导出的图谱树，用户选中一项即上报该树的导出请求。
  *
  * @remarks
- * 1. 受控组件：显隐由父组件（NavigationPanel）经 visible 持有；本组件只上报
- *    selectRootGraph / close 事件，不自持显隐状态。
- * 2. 列表经 rootInfos prop 传入，本组件不读 store 与用例层，也不触发导出本身。
- * 3. 层级：遮罩为 fixed + z-index 1000，严格高于既有最高浮层（999）；经 Teleport
- *    挂到 body，因为导航卡片带 backdrop-filter，会成为 fixed 后代的包含块，
- *    留在组件树内会相对卡片而非视口定位。
- * 4. 遮罩上停止 pointerdown / keydown.esc 冒泡：导航卡片的文档级监听把"卡片外
- *    点击"解释为关闭面板、把 Escape 解释为关闭面板，不拦截会导致弹窗刚交互
- *    就随面板卸载（导出请求发不出去）。
+ * 列表经 rootInfos prop 传入，本组件不读 store 与用例层，也不触发导出本身。
  */
 
 import { ref, watch, nextTick } from 'vue'
@@ -33,7 +25,6 @@ const emits = defineEmits<{
     close: []
 }>()
 
-// 弹窗卡片：打开时聚焦，键盘操作起点落在弹窗内（Tab 从弹窗内继续）
 const dialogElement = ref<HTMLElement | null>(null)
 
 watch(
@@ -48,14 +39,7 @@ watch(
 <template>
     <Teleport to="body">
         <Transition name="dialog-fade">
-            <!--
-                遮罩层：
-                1. fixed 全屏 + z-index 1000，严格高于既有最高浮层（999）。
-                2. pointerdown 停止冒泡：导航卡片的文档级规则会把"卡片外点击"
-                   当作关闭面板，不拦截则点击弹窗时面板先卸载。
-                3. 点击遮罩空白处关闭（click.self 只认遮罩自身，卡片内点击不受影响）。
-                4. contextmenu 抑制与 Graph.vue 根容器一致：Teleport 后不在其子树内。
-            -->
+            <!-- 遮罩层 -->
             <div
                 v-if="visible"
                 class="export-dialog-overlay"
@@ -124,7 +108,6 @@ watch(
 .export-dialog-overlay {
     position: fixed;
     inset: 0;
-    /* 置顶：既有最高为 999（导航卡片 / 模式选择器），通知面板为 998 */
     z-index: 1000;
     display: flex;
     align-items: center;
@@ -201,7 +184,6 @@ watch(
     color: #334155;
 }
 
-/* 分区标签：与 NavigationPanel 的 .panel-section-label 同规格 */
 .export-dialog-section-label {
     padding: 0 2px;
     color: #94a3b8;
@@ -301,7 +283,7 @@ watch(
     font-size: 11px;
 }
 
-/* ── 出入场：遮罩淡入淡出，卡片轻微上浮 ── */
+/* ── 出入场 ── */
 
 .dialog-fade-enter-active,
 .dialog-fade-leave-active {

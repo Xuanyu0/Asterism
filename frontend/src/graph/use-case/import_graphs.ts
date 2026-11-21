@@ -10,7 +10,6 @@
  *   + 开发者通道）只在它的失败路径执行：队列外首次与队列内 TOCTOU 重跑两处都要。
  *
  * 文件 I/O（File / file.text）只落在本层，持久化层保持可脱离浏览器测试。
- * 与 useNavigation / useGraphOperation 同风格：懒创建，后续调用返回同一实例。
  */
 
 import { validateRegistry } from '@my-project/graph-engine'

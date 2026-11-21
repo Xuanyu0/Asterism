@@ -3,10 +3,8 @@
  *
  * @remarks
  * 用 `idb` 完成请求与事务的 Promise 化，本层只保留介质语义与结果翻译。
- * 本层只存取字符串，不解析数据、不认识数据类别（契约落点与 local_storage 介质相同）。
  * 连接策略为模块级复用同一条连接（只开一次，不每次用完即关）：清库走 object store 的
  * `clear()`，不依赖重开连接，故复用连接不影响清库；悬挂连接只会阻塞版本升级 / 删库，本层不做这两件事。
- * 介质异常在这里翻译成结果 reason，上层只见到判别联合，不感知 DOMException。
  */
 
 import { openDB, type IDBPDatabase, type IDBPTransaction } from 'idb'
@@ -182,7 +180,7 @@ function enqueueWrite(pending: Promise<unknown>): void {
 }
 
 /**
- * 把介质写入异常归类为 reason。
+ * 把 IndexedDB 写入异常归类为 reason。
  *
  * @remarks
  * 连接不可用（InvalidStateError / VersionError / SecurityError）与配额溢出（QuotaExceededError）分开，

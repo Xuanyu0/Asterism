@@ -5,7 +5,6 @@
  * 编排"根图谱 → 下载文件"的完整流程：树成员收集（本层枚举/读取 + 域层纯算法）→
  * 组装信封（持久化层）→ 序列化 → 触发浏览器下载。
  * 文件 I/O（Blob / URL.createObjectURL / <a download>）只落在本层，持久化层保持可脱离浏览器测试。
- * 与 useNavigation / useGraphOperation 同风格：懒创建，后续调用返回同一实例。
  */
 
 import type { GraphData, GraphId } from '@my-project/graph-engine'

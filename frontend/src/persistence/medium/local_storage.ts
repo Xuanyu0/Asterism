@@ -1,9 +1,5 @@
 /**
  * localStorage 介质：按 key 存取字符串，服务视图状态。
- *
- * @remarks
- * 本层不解析数据（不认识 GraphData / JSON 结构），只搬运字符串。
- * 介质异常在这里翻译成结果 reason，上层只见到判别联合，不感知 DOMException。
  */
 
 /** 写失败的成因。 */
@@ -62,7 +58,7 @@ export function resetMediumForTests(): void {
 }
 
 /**
- * 把介质写入异常归类为 reason。
+ * 把 localStorage 写入异常归类为 reason。
  *
  * @remarks
  * 配额溢出兼容旧 code：标准为 name === 'QuotaExceededError'，

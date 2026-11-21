@@ -92,12 +92,6 @@ export function popperFactory(ref: PopperRef, content: HTMLElement, options?: Po
 /**
  * 将 contentEl 锚定到元素 elementId 上，返回 update / destroy 句柄。
  *
- * @remarks
- * 调用契约：
- * - 目标元素不存在时返回 no-op 句柄（update/destroy 空实现），不抛错
- * - update 重算锚定位置；destroy 解绑 position / pan / zoom / resize 事件并清理 popper
- * - 调用方必须持有句柄并在关闭 / 切换目标 / 卸载时调 destroy，否则监听泄漏
- *
  * @param cy - 已注册 popper 扩展的 Cytoscape 实例
  * @param elementId - 目标节点/边的 ID
  * @param contentEl - 被锚定的 DOM 元素
