@@ -19,6 +19,9 @@
 ```bash
 # 启动前端开发服务器
 pnpm dev
+# 手机联调：建立 adb 端口转发
+# 运行前提（数据线连接 + RNDIS + USB 调试已授权 + platform-tools + dev server 已启动）
+./scripts/phone_dev.sh
 # 跑所有前端测试
 pnpm --filter frontend test
 # 跑所有 GE 测试
