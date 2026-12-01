@@ -14,6 +14,10 @@ export function createCytoscapeStyle() {
                 width: 'data(nodeDiameter)',
                 height: 'data(nodeDiameter)',
                 'font-size': 'data(fontSize)',
+                'line-height': 1.3,
+                // 与浮空窗输入框同源：拉丁 Consolas、汉字 Noto Sans SC
+                // 值受 Cytoscape 的 fontFamily 正则限制：族名只能用双引号
+                'font-family': 'Consolas, "Noto Sans SC", "Microsoft YaHei", monospace',
                 'background-color': `#f0f0f0`,
                 'border-color': '#3d3d3d',
                 'border-width': 2,
@@ -24,6 +28,10 @@ export function createCytoscapeStyle() {
                 'text-opacity': 0.45,
                 'text-outline-color': '#f0f0f0',
                 'text-outline-width': 2,
+                // 标签硬换行：Cytoscape 只在 text-wrap=wrap 时按 \n 分行；
+                // text-max-width 暂设极大值，本轮只让 \n 生效，不引入软折行
+                'text-wrap': 'wrap' as const,
+                'text-max-width': '9999px',
                 'transition-property': 'text-opacity',
                 'transition-duration': 200,
             },
@@ -57,10 +65,16 @@ export function createCytoscapeStyle() {
                 // 边标签：与节点同源 data(label)；白底半透明保证跨线可读
                 label: 'data(label)',
                 'font-size': 16,
+                'line-height': 1.3,
+                // 与节点、浮空窗输入框同源
+                'font-family': 'Consolas, "Noto Sans SC", "Microsoft YaHei", monospace',
                 color: '#6b7280',
                 'text-background-color': '#ffffff',
                 'text-background-opacity': 0.75,
                 'text-background-padding': '2px',
+                // 与节点同源：硬换行需要 text-wrap=wrap，软折行阈值暂设极大值
+                'text-wrap': 'wrap' as const,
+                'text-max-width': '9999px',
             },
         },
         {
