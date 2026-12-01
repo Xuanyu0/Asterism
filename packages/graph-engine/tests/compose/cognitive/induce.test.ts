@@ -87,14 +87,14 @@ describe('induce', () => {
         expect(parent.nodes.some((n) => n.id === 'ind-X')).toBe(true)
         expect(parent.nodes.some((n) => n.id === 'ind-Y')).toBe(true)
 
-        // 抽象节点：knowledge + childGraphId 指向子图，label 已截断 ≤ 8
+        // 抽象节点：knowledge + childGraphId 指向子图，label 为被选标签的拼接（不再截断）
         const abstractNode = parent.nodes.find(
             (n): n is KnowledgeNodeData & { childGraphId: GraphId } =>
                 n.role === 'knowledge' && n.childGraphId !== undefined,
         )
         expect(abstractNode).toBeDefined()
         expect(abstractNode!.role).toBe('knowledge')
-        expect(abstractNode!.label.length).toBeLessThanOrEqual(8)
+        expect(abstractNode!.label).toBe('被选A / 被选B / 被选C')
 
         // 抽象节点连接两个未选邻居
         expect(parent.edges.filter((e) => e.source === abstractNode!.id || e.target === abstractNode!.id)).toHaveLength(

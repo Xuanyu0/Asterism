@@ -392,11 +392,7 @@ export function induce(params: InduceParams): {
     // ── 构造父图 ops ──
 
     // TODO 临时 label 构造：需要交给用户后续自行命名
-    // 暂时截断到 ≤ 8 字符以通过 NODE_LABEL_TOO_LONG
-    const abstractLabel = selectedNodes
-        .map((node) => node.label)
-        .join(' / ')
-        .slice(0, 8)
+    const abstractLabel = selectedNodes.map((node) => node.label).join(' / ')
 
     const abstractNode = {
         id: abstractId,
