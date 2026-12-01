@@ -1,133 +1,84 @@
 <template>
     <!-- 挂到 body 渲染，逻辑仍属本组件树；left/top 由 popper 注入，实现锚定 -->
     <Teleport to="body">
-        <!-- 外围遮罩 -->
-        <!-- Teleport 更晚绘制，盖住工具栏与画布；不拦 Cytoscape mousedown -->
-        <div
-            v-if="editingWindowOpen"
-            class="fixed inset-0 z-999"
-            v-on:pointerdown="onScrimPointerDown"
-            v-on:contextmenu.prevent="cancel"
-        />
-
         <!-- 浮空窗本体 -->
-        <!-- 拼接式布局：标题卡片 + 功能面板；草稿模式另有双圆钮 -->
-        <div
-            v-if="formModel"
-            v-bind:ref="registerWindowRoot"
-            class="floating-window fixed z-999 flex items-center gap-2"
-            v-on:pointerdown.stop
-            v-on:contextmenu.prevent="cancel"
-        >
-            <!-- 锚点指示三角形：尖端朝左指向被操作对象 -->
-            <svg
-                viewBox="-2 0 22 20"
-                class="h-4.5 w-5 fill-current stroke-current text-(--card-color)"
-                stroke-width="4"
-            >
-                <polygon points="4,10 18,2 18,18" stroke-linejoin="round" />
-            </svg>
-
-            <!-- 浮空窗功能标题 -->
-            <!-- 橙底白字，圆角 -->
-            <div class="flex items-center rounded-2xl bg-(--card-color) px-1 py-3 font-bold text-white shadow-md">
-                <h3 class="text-base font-semibold tracking-widest text-white [writing-mode:vertical-rl]">
-                    {{ formModel.title }}
-                </h3>
-            </div>
-
-            <!-- 竖排容器：功能面板 + 撤销提示 -->
-            <div class="flex flex-col">
-                <!-- 功能面板：元素标签 + 摘要卡 -->
-                <!-- 摘要卡为文档流元素，托盘靠 flex items-center 自动对齐其中心 -->
-                <div class="rounded-2xl bg-(--card-color) p-1 pt-1 shadow-md">
-                    <!-- 标签输入区域 -->
-                    <div class="flex items-center gap-1 px-2 pb-1">
-                        <label class="text-sm font-semibold text-white">标签：</label>
-                        <input
-                            ref="labelInputEl"
-                            class="flex-1 rounded-md px-2 py-0.5 text-center text-sm text-white outline-none"
-                            v-bind:value="formModel.label"
-                            v-on:input="formModel.onLabelInput"
-                        />
-                    </div>
-
-                    <!-- 白色内容区域 -->
-                    <div class="w-60 rounded-xl bg-white px-4 py-1 shadow-md">
-                        <template v-if="formModel.showSummary">
-                            <label class="mb-1 flex items-center justify-between text-sm font-semibold text-stone-800">
-                                <span>摘要</span>
-                                <span class="flex items-center gap-2 text-[10px] font-normal text-stone-300">
-                                    <kbd>
-                                        <kbd
-                                            class="rounded border border-stone-200 bg-stone-50 px-0.5 py-0.5 font-mono text-[10px] text-stone-500"
-                                            >Ctrl</kbd
-                                        >
-                                        +
-                                        <kbd
-                                            class="rounded border border-stone-200 bg-stone-50 px-0.5 py-0.5 font-mono text-[10px] text-stone-500"
-                                            >Enter</kbd
-                                        >
-                                    </kbd>
-                                    <span> 换行&nbsp; </span>
-                                    <span class="font-mono text-xs text-stone-400">
-                                        {{ formModel.summary.length }}/80
-                                    </span>
-                                </span>
-                            </label>
-                            <textarea
-                                rows="3"
-                                maxlength="80"
-                                class="[field-sizing:content] max-h-40 min-h-15 w-full resize-none border border-stone-200 px-1 py-1 text-sm text-slate-800 outline-none"
-                                v-bind:value="formModel.summary"
-                                v-on:input="formModel.onSummaryInput"
-                            />
-                        </template>
-                    </div>
-                </div>
-
-                <!-- 撤销提示 -->
-                <div class="flex-col-reverse pt-1.5 text-[10px] leading-none text-stone-400">
-                    <kbd>
-                        <kbd
-                            class="rounded border border-stone-200 bg-stone-50 px-0.5 py-0.5 font-mono text-[10px] text-stone-500"
-                        >
-                            Esc</kbd
-                        >
-                        <span> 或 </span>
-                        <kbd
-                            class="rounded border border-stone-200 bg-stone-50 px-0.5 py-0.5 font-mono text-[10px] text-stone-500"
-                            >right-click
-                        </kbd>
-                    </kbd>
-                    <span>放弃更改</span>
-                </div>
-            </div>
-
-            <!-- 操作双钮：仅草稿模式出现 -->
-            <!-- 编辑窗无按钮：点窗外 / Enter 保存，Esc / 右键取消 -->
+        <!-- 拼接式布局：标题卡片 + 功能面板 -->
+        <!-- 只淡入淡出透明度：不做位移/缩放，避免锚定位置在动画期间漂移 -->
+        <Transition name="floating-window-fade">
             <div
-                v-if="formModel.showActions"
-                class="flex flex-col items-center gap-1 rounded-full border border-stone-200 bg-stone-100/50 px-1 py-1.5 shadow-sm backdrop-blur-sm"
+                v-if="formModel"
+                v-bind:ref="registerWindowRoot"
+                class="floating-window fixed z-999 flex items-center gap-2"
+                v-on:pointerdown.stop
+                v-on:contextmenu.prevent="cancel"
             >
-                <button
-                    type="button"
-                    class="flex h-8 w-8 cursor-pointer items-center justify-center rounded-full border border-stone-300 bg-stone-50 text-red-400 transition-colors duration-150 hover:bg-stone-100"
-                    v-bind:aria-label="'取消'"
-                    v-on:click="formModel.onClose"
+                <!-- 锚点指示三角形：尖端朝左指向被操作对象 -->
+                <svg
+                    viewBox="-2 0 22 20"
+                    class="h-4.5 w-5 fill-current stroke-current text-(--card-color)"
+                    stroke-width="4"
                 >
-                    <XMarkIcon class="pointer-events-none size-5 stroke-2" />
-                </button>
-                <button
-                    type="button"
-                    class="flex h-8 w-8 cursor-pointer items-center justify-center rounded-full border border-stone-300 bg-stone-50 text-green-400 transition-colors duration-150 hover:bg-stone-100"
-                    v-bind:aria-label="'确认'"
-                    v-on:click="formModel.onConfirm"
-                >
-                    <CheckIcon class="pointer-events-none size-5 stroke-2" />
-                </button>
+                    <polygon points="4,10 18,2 18,18" stroke-linejoin="round" />
+                </svg>
+
+                <!-- 浮空窗功能标题 -->
+                <!-- 橙底白字，圆角 -->
+                <div class="flex items-center rounded-2xl bg-(--card-color) px-1 py-3 font-bold text-white shadow-md">
+                    <h3 class="text-xs font-semibold tracking-widest text-white [writing-mode:vertical-rl]">
+                        {{ formModel.title }}
+                    </h3>
+                </div>
+
+                <!-- 竖排容器：功能面板 + 撤销提示 -->
+                <div class="flex flex-col">
+                    <!-- 功能面板：橘色外壳 + 白色输入区 -->
+                    <div class="flex flex-col items-start">
+                        <!-- 页签：橘色底，与面板同色融合，贴在上缘左侧 -->
+                        <!-- 切换功能未实现：当前只承载分区名，点击无行为 -->
+                        <div
+                            class="relative z-10 -mb-0.5 ml-2 rounded-t-lg bg-(--card-color) px-2 py-0.5 text-xs font-semibold text-white"
+                        >
+                            标签
+                        </div>
+
+                        <!-- 面板外壳：橘色底，内嵌白色圆角输入区 -->
+                        <!-- 宽度随内容伸缩，上限保持原来的 w-60 -->
+                        <div class="w-fit max-w-60 rounded-lg bg-(--card-color) p-1.5 shadow-md">
+                            <textarea
+                                ref="labelInputEl"
+                                rows="1"
+                                class="label-input block [field-sizing:content] max-h-24 w-auto max-w-[14.25rem] min-w-[calc(8em+1rem)] resize-none rounded-md bg-white px-2 py-1 text-center text-sm text-stone-800 outline-none"
+                                v-bind:value="formModel.label"
+                                v-on:input="formModel.onLabelInput"
+                            />
+                        </div>
+                    </div>
+
+                    <!-- 帮助：白底黑问号，指针悬停时临时列出快捷键 -->
+                    <!-- 浮层不接收指针事件，避免挡住画布的悬停与拖拽 -->
+                    <div class="group relative self-start pt-1.5 pl-1">
+                        <button
+                            type="button"
+                            class="flex size-5 items-center justify-center rounded-full bg-white text-xs font-bold text-stone-600 shadow-md outline-none"
+                            v-bind:aria-label="'快捷键帮助'"
+                        >
+                            ?
+                        </button>
+
+                        <div
+                            class="pointer-events-none absolute top-full left-0 z-20 mt-2 grid w-max grid-cols-[auto_auto] gap-x-2 gap-y-1 rounded-md bg-white px-2 py-2 text-[10px] leading-none text-stone-600 opacity-0 shadow-md transition-opacity duration-120 group-focus-within:opacity-100 group-hover:opacity-100"
+                        >
+                            <kbd class="font-mono text-stone-700">Enter</kbd>
+                            <span>保存</span>
+                            <kbd class="font-mono text-stone-700">Esc / 右键</kbd>
+                            <span>取消</span>
+                            <kbd class="font-mono text-stone-700">Ctrl+Enter</kbd>
+                            <span>换行</span>
+                        </div>
+                    </div>
+                </div>
             </div>
-        </div>
+        </Transition>
     </Teleport>
 </template>
 
@@ -137,8 +88,6 @@
  */
 
 import { computed, watch, ref, onBeforeUnmount, nextTick } from 'vue'
-
-import { XMarkIcon, CheckIcon } from '@heroicons/vue/24/outline'
 
 import { useToolMediator } from '@/feature-tools/mediator'
 import { useFloatingWindow } from '@/composables/useFloatingWindow'
@@ -188,13 +137,7 @@ const isKnowledgeNode = computed(() => {
 interface FloatingFormModel {
     title: string
     label: string
-    summary: string
-    showSummary: boolean
-    showActions: boolean
     onLabelInput: (event: Event) => void
-    onSummaryInput: (event: Event) => void
-    onConfirm: () => void
-    onClose: () => void
 }
 
 const formModel = computed<FloatingFormModel | null>(() => {
@@ -203,15 +146,7 @@ const formModel = computed<FloatingFormModel | null>(() => {
         return {
             title: '新建节点',
             label: draft.label,
-            summary: draft.summary,
-            showSummary: true,
-            showActions: true,
-            onLabelInput: handleDraftLabelInput,
-            onSummaryInput: handleDraftSummaryInput,
-            onConfirm: () => {
-                void confirm()
-            },
-            onClose: cancel,
+            onLabelInput: onLabelInput,
         }
     }
 
@@ -220,15 +155,7 @@ const formModel = computed<FloatingFormModel | null>(() => {
         return {
             title: '编辑',
             label: editingData.value?.label ?? data.label ?? '',
-            summary: isKnowledgeNode.value ? (((editingData.value ?? data) as KnowledgeNodeData).summary ?? '') : '',
-            showSummary: isKnowledgeNode.value,
-            showActions: false,
-            onLabelInput: handleFloatingLabelInput,
-            onSummaryInput: handleFloatingSummaryInput,
-            onConfirm: () => {
-                void confirm()
-            },
-            onClose: cancel,
+            onLabelInput: onLabelInput,
         }
     }
 
@@ -238,23 +165,33 @@ const formModel = computed<FloatingFormModel | null>(() => {
 /** 编辑窗开着（非草稿）。遮罩只在这条分支出现。 */
 const editingWindowOpen = computed(() => formModel.value !== null && draftNode.value === null)
 
+// --- 字段写入（草稿与编辑共用）---
+
+function onLabelInput(event: Event): void {
+    writeLabel((event.target as HTMLTextAreaElement).value)
+}
+
+/**
+ * 写入标签文本。
+ *
+ * @remarks
+ * 草稿优先：活跃 handler 持有草稿时写草稿，否则写浮空窗的编辑副本。
+ */
+function writeLabel(text: string): void {
+    const active = mediator.activeHandler.value
+
+    if (active?.draftNode) {
+        active.updateDraftNode?.({ label: text })
+        return
+    }
+
+    const data = floatingData.value
+    if (!data) return
+
+    editingData.value = { ...(editingData.value ?? data), label: text }
+}
+
 // --- 草稿模式（新建节点）---
-
-function handleDraftLabelInput(event: Event): void {
-    const target = event.target as HTMLInputElement
-
-    mediator.activeHandler.value?.updateDraftNode?.({
-        label: target.value,
-    })
-}
-
-function handleDraftSummaryInput(event: Event): void {
-    const target = event.target as HTMLTextAreaElement
-
-    mediator.activeHandler.value?.updateDraftNode?.({
-        summary: target.value,
-    })
-}
 
 async function handleConfirmDraftNode(): Promise<void> {
     const active = mediator.activeHandler.value
@@ -269,34 +206,6 @@ function handleCancelDraftNode(): void {
 
 // --- 编辑模式（已有节点/边） ---
 
-function handleFloatingLabelInput(event: Event): void {
-    const target = event.target as HTMLInputElement
-    const data = floatingData.value
-
-    if (!data) return
-
-    if (!editingData.value) {
-        editingData.value = { ...data }
-    }
-
-    editingData.value = { ...editingData.value, label: target.value }
-}
-
-function handleFloatingSummaryInput(event: Event): void {
-    const target = event.target as HTMLTextAreaElement
-
-    if (!isKnowledgeNode.value) return
-
-    if (!editingData.value) {
-        editingData.value = { ...floatingData.value! }
-    }
-
-    editingData.value = {
-        ...(editingData.value as KnowledgeNodeData),
-        summary: target.value,
-    }
-}
-
 async function handleFloatingConfirm(): Promise<void> {
     if (!editingData.value) {
         // 无任何编辑则关闭浮空窗，不产生无变更的操作记录，也不提示已保存
@@ -304,8 +213,10 @@ async function handleFloatingConfirm(): Promise<void> {
         return
     }
 
+    // 摘要编辑已移除：判定时沿用元素原有摘要，保持数据不变
+    const data = floatingData.value
     const label = editingData.value.label ?? ''
-    const summary = isKnowledgeNode.value ? ((editingData.value as KnowledgeNodeData).summary ?? '') : ''
+    const summary = data && isKnowledgeNode.value ? ((data as KnowledgeNodeData).summary ?? '') : ''
 
     const saved = await mediator.activeHandler.value?.onConfirmFloatingWindowEdit?.(label, summary)
 
@@ -351,7 +262,17 @@ function cancel(): void {
     closeFloatingWindow()
 }
 
-function onScrimPointerDown(event: PointerEvent): void {
+// --- 窗外点击 ---
+
+/**
+ * 窗外的左键按下：视为确认保存。
+ *
+ * @remarks
+ * 用文档捕获阶段监听替代全屏遮罩，滚轮、悬停因此仍能到达画布。
+ */
+function onOutsidePointerDown(event: PointerEvent): void {
+    if (isInsideWindow(event.target)) return
+
     // 右键走 contextmenu 取消，不能当成保存
     if (event.button !== 0) return
 
@@ -361,9 +282,34 @@ function onScrimPointerDown(event: PointerEvent): void {
     void confirm()
 }
 
+/** 窗外的右键：取消编辑。 */
+function onOutsideContextmenu(event: MouseEvent): void {
+    if (isInsideWindow(event.target)) return
+
+    event.preventDefault()
+    event.stopPropagation()
+    cancel()
+}
+
+/** 窗外的 click / dblclick：只拦不发，避免同一次手势既确认又落到画布或工具栏。 */
+function swallowOutsideClick(event: MouseEvent): void {
+    if (isInsideWindow(event.target)) return
+
+    event.stopPropagation()
+}
+
+/**
+ * 事件目标是否落在浮空窗内。
+ *
+ * @param target - 事件目标
+ */
+function isInsideWindow(target: EventTarget | null): boolean {
+    return target instanceof Node && (windowRootEl.value?.contains(target) ?? false)
+}
+
 // --- 键盘 ---
 
-const labelInputEl = ref<HTMLInputElement | null>(null)
+const labelInputEl = ref<HTMLTextAreaElement | null>(null)
 
 /**
  * 窗开着时的确认/取消键。捕获阶段拦截，避免导航卡片的文档级 Esc 再关侧栏。
@@ -403,24 +349,17 @@ function onWindowKeydown(event: KeyboardEvent): void {
     void confirm()
 }
 
+/**
+ * 在当前光标处插入硬换行。
+ *
+ * @param textarea - 触发本次插入的输入框，用于定位光标与写回文本
+ */
 function insertNewline(textarea: HTMLTextAreaElement): void {
     const start = textarea.selectionStart
     const end = textarea.selectionEnd
     const next = textarea.value.slice(0, start) + '\n' + textarea.value.slice(end)
-    if (next.length > 80) return
 
-    if (draftNode.value) {
-        mediator.activeHandler.value?.updateDraftNode?.({ summary: next })
-    } else if (isKnowledgeNode.value && floatingData.value) {
-        if (!editingData.value) {
-            editingData.value = { ...floatingData.value }
-        }
-
-        editingData.value = {
-            ...(editingData.value as KnowledgeNodeData),
-            summary: next,
-        }
-    }
+    writeLabel(next)
 
     void nextTick(() => {
         textarea.setSelectionRange(start + 1, start + 1)
@@ -451,6 +390,23 @@ watch(
         }
 
         document.removeEventListener('keydown', onWindowKeydown, true)
+    },
+    { immediate: true },
+)
+
+// 编辑窗的"点窗外保存 / 右键取消"：捕获阶段监听，取代全屏遮罩
+watch(
+    editingWindowOpen,
+    (open) => {
+        if (open) {
+            document.addEventListener('pointerdown', onOutsidePointerDown, true)
+            document.addEventListener('contextmenu', onOutsideContextmenu, true)
+            document.addEventListener('click', swallowOutsideClick, true)
+            document.addEventListener('dblclick', swallowOutsideClick, true)
+            return
+        }
+
+        removeOutsideListeners()
     },
     { immediate: true },
 )
@@ -515,9 +471,18 @@ watch(
 
 onBeforeUnmount(() => {
     document.removeEventListener('keydown', onWindowKeydown, true)
+    removeOutsideListeners()
     popperHandle?.destroy()
     popperHandle = null
 })
+
+/** 移除编辑窗的窗外事件监听（关窗与卸载两条路径共用）。 */
+function removeOutsideListeners(): void {
+    document.removeEventListener('pointerdown', onOutsidePointerDown, true)
+    document.removeEventListener('contextmenu', onOutsideContextmenu, true)
+    document.removeEventListener('click', swallowOutsideClick, true)
+    document.removeEventListener('dblclick', swallowOutsideClick, true)
+}
 
 /**
  * 浮空窗根元素注册回调：捕获锚定根。
@@ -534,5 +499,33 @@ function registerWindowRoot(el: Element | ComponentPublicInstance | null): void 
 /* 托盘背景 / 标题卡背景 / 锚点圆点共用一处定义 */
 .floating-window {
     --card-color: #ffb578;
+}
+
+/* 开关淡入淡出：只动 opacity，120ms；离场期间不接收指针事件，避免"残影挡住画布" */
+.floating-window-fade-enter-active,
+.floating-window-fade-leave-active {
+    transition: opacity 100ms ease-out;
+}
+
+.floating-window-fade-enter-from,
+.floating-window-fade-leave-to {
+    opacity: 0;
+}
+
+.floating-window-fade-leave-active {
+    pointer-events: none;
+}
+
+/* 标签输入字体：拉丁取 Consolas，汉字回退 Noto Sans SC（Consolas 不含 CJK） */
+.label-input {
+    font-family: Consolas, 'Noto Sans SC', 'Microsoft YaHei', monospace;
+}
+
+/* 尊重系统"减少动态效果"设置：关掉过渡，不影响按键节奏 */
+@media (prefers-reduced-motion: reduce) {
+    .floating-window-fade-enter-active,
+    .floating-window-fade-leave-active {
+        transition: none;
+    }
 }
 </style>
