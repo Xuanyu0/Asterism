@@ -12,7 +12,7 @@ import { useGraphStore } from '@/graph/graph_store'
 import { useGraphOperation } from '@/graph/use-case/useGraphOperation'
 import { gateEdgeAddition } from '@/graph/use-case/semantic_gate'
 import { useRenderer } from '@/cytoscape/useRenderer'
-import { previewAddEdge } from '@/feature-tools/preview/preview_engine'
+import { previewAddEdge } from '@/feature-tools/preview/preview_add_edge'
 import { generateEdgeId } from '@my-project/graph-engine'
 
 import type { EventRuntimeData } from '@/input/types'

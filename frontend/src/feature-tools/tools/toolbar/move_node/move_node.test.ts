@@ -62,6 +62,46 @@ vi.mock('@/cytoscape/useRenderer', () => {
 /** 最近一次观测的位置；未给位置的单击沿用它，模拟"就在此刻的位置按下"。 */
 let currentPosition: Point = { x: 0, y: 0 }
 
+/**
+ * 可驱动的 rAF 替身：补间断言靠手动排帧，不依赖真实时间。
+ *
+ * @remarks
+ * `flush(now)` 执行当前排队的全部回调并把时间戳显式交给补间，
+ * 因此测试可以按任意节奏检查首帧 / 中间帧 / 末帧。
+ */
+const raf = vi.hoisted(() => {
+    let nextId = 1
+    const pending = new Map<number, FrameRequestCallback>()
+
+    return {
+        pending,
+        request(callback: FrameRequestCallback): number {
+            const id = nextId++
+            pending.set(id, callback)
+            return id
+        },
+        cancel(id: number): void {
+            pending.delete(id)
+        },
+        flush(now: number): void {
+            const callbacks = [...pending.values()]
+            pending.clear()
+            for (const callback of callbacks) callback(now)
+        },
+        reset(): void {
+            pending.clear()
+            nextId = 1
+        },
+    }
+})
+
+/** 跑完一次 100ms 的拾取/回弹补间：首帧、半程、末帧。 */
+function runGlide(base = 1000): void {
+    raf.flush(base)
+    raf.flush(base + 50)
+    raf.flush(base + 100)
+}
+
 /** 由命中与位置构造观测；渲染坐标与模型坐标同值。 */
 function observe(hit: Hit, position: Point): EventRuntimeData {
     return {
@@ -128,6 +168,14 @@ beforeEach(async () => {
     currentPosition = { x: 0, y: 0 }
     vi.clearAllMocks()
     resetNodePositionsToGolden()
+
+    raf.reset()
+    vi.stubGlobal('requestAnimationFrame', raf.request)
+    vi.stubGlobal('cancelAnimationFrame', raf.cancel)
+})
+
+afterEach(() => {
+    vi.unstubAllGlobals()
 })
 
 describe('createMoveNodeTool 子工具', () => {
@@ -202,30 +250,34 @@ describe('idle → picked 状态转换', () => {
         expect(renderer.setOwnerClasses).toHaveBeenCalledWith('move', ['node-g1'], 'move-picked')
     })
 
-    test('拾取吸附：syncFromGraphData 收到含 node-g1 @ (300,400) 的预览图', async () => {
+    test('拾取补间：从原位滑向指针，末帧落在 (300,400)', async () => {
         const renderer = useRenderer()
 
         move(handler, { x: 300, y: 400 })
         await clickNode(handler, 'node-g1')
+        runGlide()
 
         const syncMock = vi.mocked(renderer.syncFromGraphData)
-        expect(syncMock).toHaveBeenCalledTimes(1)
-        const previewGraph = syncMock.mock.calls[0]![0]
-        const moved = previewGraph.nodes.find((node: { id: string }) => node.id === 'node-g1')!
-        expect(moved.position).toEqual({ x: 300, y: 400 })
+        const positions = syncMock.mock.calls.map(
+            ([graph]) => graph.nodes.find((node: { id: string }) => node.id === 'node-g1')!.position,
+        )
+
+        // 首帧仍在原位、末帧精确落位，中间帧位于两者之间——不是瞬移
+        expect(positions.at(0)).toEqual({ x: 50, y: 200 })
+        expect(positions.at(-1)).toEqual({ x: 300, y: 400 })
+        expect(positions.some((position) => position!.x > 50 && position!.x < 300)).toBe(true)
         expect(renderer.setOwnerClasses).toHaveBeenCalledWith('move', ['node-g1'], 'move-picked')
     })
 
-    test('拾取后移动：syncFromGraphData 被调用且 move-picked 保持', async () => {
+    test('拾取后移动：补间结束后直接跟随指针，move-picked 保持', async () => {
         const renderer = useRenderer()
         await clickNode(handler, 'node-g1')
+        runGlide()
 
         move(handler, { x: 500, y: 300 })
         move(handler, { x: 600, y: 350 })
 
         const syncMock = vi.mocked(renderer.syncFromGraphData)
-        // 拾取当刻吸附一次，随后两次移动各刷新一次
-        expect(syncMock).toHaveBeenCalledTimes(3)
         const lastGraph = syncMock.mock.calls.at(-1)![0]
         const moved = lastGraph.nodes.find((node: { id: string }) => node.id === 'node-g1')!
         expect(moved.position).toEqual({ x: 600, y: 350 })
@@ -235,17 +287,20 @@ describe('idle → picked 状态转换', () => {
     test('移动到碰撞位置 → preview-collision 集合含该节点', async () => {
         const renderer = useRenderer()
         await clickNode(handler, 'node-g1')
+        runGlide()
 
         move(handler, { x: 350, y: 200 })
 
-        // 拾取当刻吸附一次，移动后再刷新一次
-        expect(renderer.syncFromGraphData).toHaveBeenCalledTimes(2)
+        const lastGraph = vi.mocked(renderer.syncFromGraphData).mock.calls.at(-1)![0]
+        const moved = lastGraph.nodes.find((node: { id: string }) => node.id === 'node-g1')!
+        expect(moved.position).toEqual({ x: 350, y: 200 })
         expect(renderer.setOwnerClasses).toHaveBeenCalledWith('move', ['node-g1'], 'preview-collision')
     })
 
     test('移动到空位 → preview-collision 集合为空', async () => {
         const renderer = useRenderer()
         await clickNode(handler, 'node-g1')
+        runGlide()
 
         move(handler, { x: 1000, y: 400 })
 
@@ -255,6 +310,7 @@ describe('idle → picked 状态转换', () => {
     test('碰撞后移动到不碰撞位置 → preview-collision 最后一次声明为空', async () => {
         const renderer = useRenderer()
         await clickNode(handler, 'node-g1')
+        runGlide()
 
         move(handler, { x: 350, y: 200 })
         move(handler, { x: 1000, y: 400 })
@@ -285,6 +341,7 @@ describe('picked → idle 无碰撞放置', () => {
 
         move(handler, { x: 2000, y: 2000 })
         await clickNode(handler, 'node-g1')
+        runGlide()
     })
 
     test('无碰撞放置后节点位置写入 GraphData', async () => {
@@ -324,6 +381,7 @@ describe('cancelPick（弹回）', () => {
 
         move(handler, { x: 350, y: 200 })
         await clickNode(handler, 'node-g1')
+        runGlide()
         // 触发放置尝试 → 引擎检测到碰撞 → notification 非 null
         await clickAny(handler, { x: 350, y: 200 })
     })
@@ -334,15 +392,19 @@ describe('cancelPick（弹回）', () => {
         expect(handler.notification!.message).toContain('碰撞')
     })
 
-    test('cancelPick 调用 syncFromGraphData(真实图)，node-g1 恢复 (50,200)', () => {
+    test('cancelPick 用补间弹回，结束后同步真实图且 node-g1 恢复 (50,200)', () => {
         const renderer = useRenderer()
         handler.notification!.onCancel()
+        runGlide(2000)
 
         const calls = vi.mocked(renderer.syncFromGraphData).mock.calls
-        expect(calls).toHaveLength(2)
-        const realGraph = calls[1]![0]
-        const g1 = realGraph.nodes.find((node: { id: string }) => node.id === 'node-g1')!
-        expect(g1.position).toEqual({ x: 50, y: 200 })
+        const positions = calls.map(
+            ([graph]) => graph.nodes.find((node: { id: string }) => node.id === 'node-g1')!.position,
+        )
+
+        // 回弹途中先经过中间位置，末次同步落在真实位置
+        expect(positions.some((position) => position!.x > 50 && position!.x < 350)).toBe(true)
+        expect(positions.at(-1)).toEqual({ x: 50, y: 200 })
     })
 
     test('cancelPick 把两个视觉集合声明为空并回到 crosshair', () => {
@@ -355,13 +417,28 @@ describe('cancelPick（弹回）', () => {
         expect(handler.notification).toBeNull()
     })
 
-    test('deactivate 在 picked 状态时触发弹回', () => {
+    test('deactivate 在 picked 状态时收敛到真实图', () => {
         const renderer = useRenderer()
         handler.deactivate()
 
         expect(renderer.setOwnerClasses).toHaveBeenCalledWith('move', [], 'move-picked')
         expect(renderer.setOwnerClasses).toHaveBeenCalledWith('move', [], 'preview-collision')
-        expect(renderer.syncFromGraphData).toHaveBeenCalledTimes(2)
+
+        const calls = vi.mocked(renderer.syncFromGraphData).mock.calls
+        const lastGraph = calls.at(-1)![0]
+        const g1 = lastGraph.nodes.find((node: { id: string }) => node.id === 'node-g1')!
+        expect(g1.position).toEqual({ x: 50, y: 200 })
+    })
+
+    test('deactivate 丢弃未完成的回弹补间：不再产生帧', () => {
+        const renderer = useRenderer()
+        handler.notification!.onCancel()
+
+        handler.deactivate()
+        const countAfterDeactivate = vi.mocked(renderer.syncFromGraphData).mock.calls.length
+
+        runGlide(3000)
+        expect(vi.mocked(renderer.syncFromGraphData).mock.calls.length).toBe(countAfterDeactivate)
     })
 })
 

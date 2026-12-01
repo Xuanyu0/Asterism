@@ -30,7 +30,7 @@ vi.mock('@/cytoscape/useRenderer', () => ({
     }),
 }))
 
-vi.mock('@/feature-tools/preview/preview_engine', () => ({
+vi.mock('@/feature-tools/preview/preview_add_edge', () => ({
     previewAddEdge: mockPreviewAddEdge,
 }))
 

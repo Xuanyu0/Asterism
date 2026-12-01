@@ -17,7 +17,7 @@ import { gateNodeAddition } from '@/graph/use-case/semantic_gate'
 import { computeNodeRadiusOverrides } from '@/graph/utils/node_radius'
 import { generateNodeId } from '@my-project/graph-engine'
 import { useRenderer } from '@/cytoscape/useRenderer'
-import { previewAddNode } from '@/feature-tools/preview/preview_engine'
+import { previewAddNode } from '@/feature-tools/preview/preview_add_node'
 
 import type { EventRuntimeData } from '@/input/types'
 import type { KnowledgeNodeData, KnowledgeNodeKind, NodeId, NodePosition } from '@my-project/graph-engine'

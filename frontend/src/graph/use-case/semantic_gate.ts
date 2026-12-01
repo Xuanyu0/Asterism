@@ -20,7 +20,7 @@
  * "为什么有意不调"；"谁调用了"不在登记职责内（反查引用即可得，且手写镜像会腐烂）。
  *
  * - `add_node` onCanvasClick 落点：不调 `NODE_COLLISION`；理由：已有 `previewAddNode` 的碰撞拦截（既有例外），confirm 处由 `gateNodeAddition` 兜底。
- * - `preview_engine.ts`：不调任何语义规则；理由：只读模拟投影、不落库，碰撞探测走 `hasCollisionAt`。
+ * - `preview/` 的预览管线：不调任何语义规则；理由：只读模拟投影、不落库，碰撞探测走 `hasCollisionAt`。
  * - heuristic 端点：不调 `HEURISTIC_NODE_EDGE_TYPE_INVALID`；理由：当前无调用点，前端工具栏只有 real / virtual 四变体，无 heuristic 入口。
  * - 重边 / 自环：不调；理由：二者是引擎恒跑的不变量（非语义族），自环另由 `add_edge` 本地判断。
  * - `fold` 展开分支：不调折叠前提两条；理由：展开无折叠前提，且重跑前提会误伤（前提可随中间编辑失效）。
