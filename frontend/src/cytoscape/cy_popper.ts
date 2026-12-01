@@ -79,8 +79,9 @@ export function popperFactory(ref: PopperRef, content: HTMLElement, options?: Po
             strategy: 'fixed',
             ...options,
         }).then(({ x, y }) => {
-            content.style.left = `${x}px`
-            content.style.top = `${y}px`
+            // 取整到整像素：亚像素定位会让文字落到半像素网格上，被抗锯齿抹灰
+            content.style.left = `${Math.round(x)}px`
+            content.style.top = `${Math.round(y)}px`
         })
     }
 
