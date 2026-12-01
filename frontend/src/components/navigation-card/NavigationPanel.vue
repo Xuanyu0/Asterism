@@ -503,7 +503,6 @@ function reportFileLevelImportFailure(reason: ImportFailureReason): void {
     background: #eff6ff;
     border-color: #bfdbfe;
     color: #1d4ed8;
-    font-weight: 600;
 }
 
 .root-item-icon {
@@ -521,6 +520,7 @@ function reportFileLevelImportFailure(reason: ImportFailureReason): void {
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+    font-weight: 600;
 }
 
 /* 行内编辑：替换标题区的输入行（与 .root-item 同规格，行高一致） */
