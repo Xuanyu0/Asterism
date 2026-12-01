@@ -32,8 +32,9 @@ export function createCytoscapeStyle() {
                 // text-max-width 暂设极大值，本轮只让 \n 生效，不引入软折行
                 'text-wrap': 'wrap' as const,
                 'text-max-width': '9999px',
-                'transition-property': 'text-opacity',
-                'transition-duration': 200,
+                // 过渡同时覆盖标签透明度与元素不透明度；Cytoscape 无缓动函数，一律线性
+                'transition-property': 'text-opacity, opacity',
+                'transition-duration': 150,
             },
         },
         {
@@ -163,10 +164,11 @@ export function createCytoscapeStyle() {
             },
         },
         // 移动工具：已拾取节点半透明（“拾取”不是“多选选中”，不与 multi-selected 共用视觉）
+        // 值对齐拖拽中的导航卡片：0.6，过渡 150ms（见节点基础样式的 transition-*）
         {
             selector: '.move-picked',
             style: {
-                opacity: 0.4,
+                opacity: 0.6,
             },
         },
         // 搜索定位提示（centerOnElement 施加，1.2s 后移除）
