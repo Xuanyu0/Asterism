@@ -1,1 +1,11 @@
 @import 'tailwindcss';
+
+/*
+ * 全局字体栈：拉丁由系统无衬线渲染，汉字回退 Noto Sans SC。
+ * 覆盖 Tailwind 的 --font-sans 即改变所有未显式指定 font-family 的元素。
+ * 等宽场景（画布标签、浮空窗输入框）各自在局部声明 Consolas，不经过这里。
+ */
+@theme {
+    --font-sans:
+        ui-sans-serif, system-ui, 'Noto Sans SC', 'Microsoft YaHei', sans-serif, 'Apple Color Emoji', 'Segoe UI Emoji';
+}
