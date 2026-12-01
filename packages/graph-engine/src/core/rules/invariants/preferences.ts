@@ -1,5 +1,5 @@
 /**
- * 图不变量偏好规则声明（体验类，7 条）。
+ * 图不变量偏好规则声明（体验类，4 条）。
  *
  * @remarks
  * 偏好规则违反后数据仍合法，仅体验 / 性能差异，属可配置项：默认全开，经偏好开关表选择性关闭。
@@ -16,16 +16,7 @@ import { indexNodesById } from '../../utils/graph_index'
 // ═══════════ 阈值内联 ═══════════
 
 // 偏好规则使用阈值集中内联于本文件（模块私有，无跨文件消费方）：
-// 标签/摘要长度、节点规模限制各归其规则直接读取。
-
-/** 节点标签最大长度（NODE_LABEL_TOO_LONG 使用）。 */
-const NODE_LABEL_MAX_LENGTH = 50
-
-/** 边标签最大长度（EDGE_LABEL_TOO_LONG 使用）。 */
-const EDGE_LABEL_MAX_LENGTH = 20
-
-/** 节点摘要 / 上下文摘要最大长度（NODE_SUMMARY_TOO_LONG 使用）。 */
-const SUMMARY_MAX_LENGTH = 80
+// 节点规模限制由对应规则直接读取。
 
 /** 节点数软限制（NODE_COUNT_SOFT_LIMIT_EXCEEDED 使用）。 */
 const NODE_SOFT_LIMIT = 50
@@ -35,58 +26,6 @@ const NODE_WARNING_LIMIT = 100
 
 /** 节点数硬限制（NODE_COUNT_HARD_LIMIT_EXCEEDED 使用）。 */
 const NODE_HARD_LIMIT = 150
-
-// ═══════════ 节点字段规则 ═══════════
-
-export function validateNodeLabels(graph: GraphData): ValidationIssue[] {
-    const issues: ValidationIssue[] = []
-
-    for (const node of graph.nodes) {
-        if ((node.label ?? '').length > NODE_LABEL_MAX_LENGTH) {
-            issues.push({
-                severity: 'error',
-                code: 'NODE_LABEL_TOO_LONG',
-                message: `节点标签不能超过 ${NODE_LABEL_MAX_LENGTH} 个中文字符。`,
-                targetType: 'node',
-                targetId: node.id,
-            })
-        }
-    }
-
-    return issues
-}
-
-export function validateNodeSummaries(graph: GraphData): ValidationIssue[] {
-    const issues: ValidationIssue[] = []
-
-    for (const node of graph.nodes) {
-        if (node.role === 'knowledge') {
-            if ((node.summary ?? '').length > SUMMARY_MAX_LENGTH) {
-                issues.push({
-                    severity: 'error',
-                    code: 'NODE_SUMMARY_TOO_LONG',
-                    message: `节点摘要不能超过 ${SUMMARY_MAX_LENGTH} 字。`,
-                    targetType: 'node',
-                    targetId: node.id,
-                })
-            }
-        }
-
-        if (node.role === 'reference' && node.referenceKind === 'heuristic') {
-            if ((node.contextSummary ?? '').length > SUMMARY_MAX_LENGTH) {
-                issues.push({
-                    severity: 'error',
-                    code: 'NODE_SUMMARY_TOO_LONG',
-                    message: `上下文摘要不能超过 ${SUMMARY_MAX_LENGTH} 字。`,
-                    targetType: 'node',
-                    targetId: node.id,
-                })
-            }
-        }
-    }
-
-    return issues
-}
 
 // ═══════════ 节点数量规则 ═══════════
 
@@ -144,26 +83,6 @@ export function validateNodeCountHardLimit(graph: GraphData): ValidationIssue[] 
     return []
 }
 
-// ═══════════ 边字段规则 ═══════════
-
-export function validateEdgeLabels(graph: GraphData): ValidationIssue[] {
-    const issues: ValidationIssue[] = []
-
-    for (const edge of graph.edges) {
-        if ((edge.label ?? '').length > EDGE_LABEL_MAX_LENGTH) {
-            issues.push({
-                severity: 'error',
-                code: 'EDGE_LABEL_TOO_LONG',
-                message: `边标签不能超过 ${EDGE_LABEL_MAX_LENGTH} 个中文字符。`,
-                targetType: 'edge',
-                targetId: edge.id,
-            })
-        }
-    }
-
-    return issues
-}
-
 // ═══════════ 虚节点连接规则 ═══════════
 
 export function validateVirtualNodeNeighborCount(graph: GraphData): ValidationIssue[] {
@@ -213,9 +132,6 @@ export const PREFERENCE_RULES: Array<{
     code: string
     check: (graph: GraphData) => ValidationIssue[]
 }> = [
-    { code: 'NODE_LABEL_TOO_LONG', check: validateNodeLabels },
-    { code: 'NODE_SUMMARY_TOO_LONG', check: validateNodeSummaries },
-    { code: 'EDGE_LABEL_TOO_LONG', check: validateEdgeLabels },
     {
         code: 'VIRTUAL_NODE_TOO_MANY_VIRTUAL_NEIGHBORS',
         check: validateVirtualNodeNeighborCount,

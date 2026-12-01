@@ -170,7 +170,7 @@ describe('applyBatch', () => {
         expect(result.graph.edges.length).toBe(0)
     })
 
-    test('preferenceRulesTable 可关闭偏好规则（标签过长放行）', () => {
+    test('标签无长度上限（超长标签直接放行）', () => {
         const graph = makeBase()
         const ops = [
             {
@@ -178,24 +178,12 @@ describe('applyBatch', () => {
                 node: createNode({
                     id: 'n-long' as NodeId,
                     graphId: G,
-                    label: 'x'.repeat(21), // 超过 NODE_LABEL_MAX_LENGTH(20)
+                    label: 'x'.repeat(200),
                 }),
             },
         ]
 
-        // 默认：偏好规则 NODE_LABEL_TOO_LONG 拦截
-        const blocked = applyBatch(graph, ops, { executedAt: TEST_NOW })
-        expect(blocked.validation.valid).toBe(false)
-        expect(blocked.validation.issues.some((i) => i.code === 'NODE_LABEL_TOO_LONG')).toBe(true)
-        expect(blocked.graph.nodes.length).toBe(2)
-
-        // 关闭偏好规则 → 放行
-        const result = applyBatch(graph, ops, {
-            executedAt: TEST_NOW,
-            preferenceRulesTable: {
-                NODE_LABEL_TOO_LONG: false,
-            },
-        })
+        const result = applyBatch(graph, ops, { executedAt: TEST_NOW })
         expect(result.validation.valid).toBe(true)
         expect(result.graph.nodes.length).toBe(3)
     })

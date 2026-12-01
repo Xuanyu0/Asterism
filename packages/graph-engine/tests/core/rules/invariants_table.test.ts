@@ -81,17 +81,17 @@ describe('preference table（偏好开关表语义）', () => {
         expect(issues.length).toBe(0)
     })
 
-    test('checkInvariants 可关闭偏好规则（NODE_LABEL_TOO_LONG）', () => {
+    test('checkInvariants 可关闭偏好规则（NODE_COUNT_SOFT_LIMIT_EXCEEDED）', () => {
         const graph = makeBase()
-        graph.nodes[0]!.label = 'x'.repeat(21)
+        graph.nodes = Array.from({ length: 51 }, (_, i) => createNode({ id: `n${i}` as NodeId, graphId: G }))
 
         const issuesWithRule = checkInvariants(graph)
-        expect(issuesWithRule.some((i) => i.code === 'NODE_LABEL_TOO_LONG')).toBe(true)
+        expect(issuesWithRule.some((i) => i.code === 'NODE_COUNT_SOFT_LIMIT_EXCEEDED')).toBe(true)
 
         const issuesWithoutRule = checkInvariants(graph, {
-            NODE_LABEL_TOO_LONG: false,
+            NODE_COUNT_SOFT_LIMIT_EXCEEDED: false,
         })
-        expect(issuesWithoutRule.some((i) => i.code === 'NODE_LABEL_TOO_LONG')).toBe(false)
+        expect(issuesWithoutRule.some((i) => i.code === 'NODE_COUNT_SOFT_LIMIT_EXCEEDED')).toBe(false)
     })
 
     test('checkInvariants 硬性规则不可关（传 SELF_LOOP_FORBIDDEN: false 仍检出自环）', () => {
