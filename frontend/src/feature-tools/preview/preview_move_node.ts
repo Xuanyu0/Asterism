@@ -14,7 +14,7 @@ import { hasErrors } from '@/graph/utils/issue_guard'
 import type { GraphData, NodeId, NodePosition } from '@my-project/graph-engine'
 
 /** 节点位移补间的默认时长（ms）：拾取吸附与取消回弹共用。 */
-export const NODE_MOVE_GLIDE_DURATION_MS = 100
+export const NODE_MOVE_GLIDE_DURATION_MS = 50
 
 /**
  * 模拟将 nodeId 节点移动到 desiredPosition，返回预览图与碰撞判定。
