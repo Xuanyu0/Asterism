@@ -116,6 +116,8 @@ const editingData = ref<NodeData | EdgeData | null>(null)
 
 watch(floatingData, () => {
     editingData.value = null
+    // 目标已换：先前那次提交的闸门不再适用于新窗，否则新窗按 Enter 会被吞
+    confirming = false
 })
 
 const isEdge = computed(() => {
@@ -265,10 +267,11 @@ function cancel(): void {
 // --- 窗外点击 ---
 
 /**
- * 窗外的左键按下：视为确认保存。
+ * 窗外的左键按下：视为确认保存，并把这次手势原样留给下层。
  *
  * @remarks
- * 用文档捕获阶段监听替代全屏遮罩，滚轮、悬停因此仍能到达画布。
+ * 用文档捕获阶段监听替代全屏遮罩：不阻断传播，滚轮、悬停、控件点击与画布交互
+ * 都与无窗时一致；同一次手势因此可以既保存当前窗、又响应被点的控件或元素。
  */
 function onOutsidePointerDown(event: PointerEvent): void {
     if (isInsideWindow(event.target)) return
@@ -276,9 +279,6 @@ function onOutsidePointerDown(event: PointerEvent): void {
     // 右键走 contextmenu 取消，不能当成保存
     if (event.button !== 0) return
 
-    // 停住冒泡：否则这次点击会触发错误面板的"点外面清校验"，把刚写上的失败结果清掉
-    event.preventDefault()
-    event.stopPropagation()
     void confirm()
 }
 
@@ -289,13 +289,6 @@ function onOutsideContextmenu(event: MouseEvent): void {
     event.preventDefault()
     event.stopPropagation()
     cancel()
-}
-
-/** 窗外的 click / dblclick：只拦不发，避免同一次手势既确认又落到画布或工具栏。 */
-function swallowOutsideClick(event: MouseEvent): void {
-    if (isInsideWindow(event.target)) return
-
-    event.stopPropagation()
 }
 
 /**
@@ -401,8 +394,6 @@ watch(
         if (open) {
             document.addEventListener('pointerdown', onOutsidePointerDown, true)
             document.addEventListener('contextmenu', onOutsideContextmenu, true)
-            document.addEventListener('click', swallowOutsideClick, true)
-            document.addEventListener('dblclick', swallowOutsideClick, true)
             return
         }
 
@@ -480,8 +471,6 @@ onBeforeUnmount(() => {
 function removeOutsideListeners(): void {
     document.removeEventListener('pointerdown', onOutsidePointerDown, true)
     document.removeEventListener('contextmenu', onOutsideContextmenu, true)
-    document.removeEventListener('click', swallowOutsideClick, true)
-    document.removeEventListener('dblclick', swallowOutsideClick, true)
 }
 
 /**
