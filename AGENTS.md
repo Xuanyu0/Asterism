@@ -104,7 +104,7 @@ python3 scripts/format_architecture_blocks.py --check
 
 > 分工：**文件 / 文件夹 / 分层的定义看架构图；代码标识符的检索看开发术语表。**
 
-当前版本 tag：`v0.2.0`。
+当前版本 tag：`v0.3.0`。
 
 ### 目录就地规则（AGENTS.md）
 
