@@ -163,6 +163,9 @@ export function createDefaultTool(): DefaultToolAPI {
             return false
         }
 
+        // 提交是异步的：记下目标 id，收尾只在窗口仍展示它时关闭，避免误关期间新打开的元素
+        const targetId = data.id
+
         // floatingData 经 shallowRef 持有，value 保持 raw，引擎 reversal 的 structuredClone 可直接处理
         if (isEdgeData(data)) {
             // 更新时剔除原有的 updatedAt，时间由 commitBatchToGraphs 注入
@@ -175,7 +178,7 @@ export function createDefaultTool(): DefaultToolAPI {
                 return false
             }
 
-            floatingWindow.close()
+            floatingWindow.closeIfCurrent(targetId)
             return true
         }
 
@@ -193,7 +196,7 @@ export function createDefaultTool(): DefaultToolAPI {
             return false
         }
 
-        floatingWindow.close()
+        floatingWindow.closeIfCurrent(targetId)
         return true
     }
 

@@ -34,6 +34,17 @@ interface FloatingWindowAPI {
      * 但清校验是真实副作用。
      */
     close(): void
+
+    /**
+     * 仅当浮空窗仍展示该实体时才关闭。
+     *
+     * @remarks
+     * 供提交收尾使用：提交是异步的，期间用户可能已切到另一个元素，
+     * 此时无条件关闭会把新窗一起关掉。
+     *
+     * @param id - 提交时所针对的实体 id
+     */
+    closeIfCurrent(id: string): void
 }
 
 let singleton: FloatingWindowAPI | null = null
@@ -66,9 +77,16 @@ function createFloatingWindow(): FloatingWindowAPI {
         floatingData.value = null
     }
 
+    function closeIfCurrent(id: string): void {
+        if (floatingData.value?.id !== id) return
+
+        close()
+    }
+
     return {
         floatingData,
         open,
         close,
+        closeIfCurrent,
     }
 }
