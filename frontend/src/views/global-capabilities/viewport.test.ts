@@ -27,6 +27,19 @@ test('getZoom：转出注入原语的当前级别', () => {
     expect(createViewport(primitives).getZoom()).toBe(1.75)
 })
 
+test('isPanning：跟随 beginPan / endPan 的会话边界', () => {
+    const { primitives } = fakePrimitives()
+    const viewport = createViewport(primitives)
+
+    expect(viewport.isPanning()).toBe(false)
+
+    viewport.beginPan({ x: 0, y: 0 })
+    expect(viewport.isPanning()).toBe(true)
+
+    viewport.endPan()
+    expect(viewport.isPanning()).toBe(false)
+})
+
 test('zoomByDelta(0)：不调用缩放原语', () => {
     const { primitives, zoomTo } = fakePrimitives()
     const viewport = createViewport(primitives)

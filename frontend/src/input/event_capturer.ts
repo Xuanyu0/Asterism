@@ -36,6 +36,8 @@ export interface CapturerDependencies {
     toModelPosition(position: Point): Point
     /** 分派一条载体；返回是否被接住（键盘据此决定要不要拦浏览器默认）。 */
     dispatch(dispatched: DispatchedInput): boolean
+    /** 是否求命中：为假时沿用上一次的命中结果；省略时恒求。 */
+    shouldResolveHit?(): boolean
     /** 相机跟手这类连续消费方的无条件出口：每次移动都在本次事件分派之后调用一次；位置为渲染坐标（容器外可为负），不查表、不参与冲突判定。 */
     onPointerMove?(position: Point): void
 }
@@ -268,8 +270,15 @@ export function attachEventCapturer(dependencies: CapturerDependencies): Capture
         const inside = isInsideContainer(renderedPosition, bounds)
         pointerOutside = !inside
 
-        const hit: Hit = inside ? dependencies.resolveHit(modelPosition) : { kind: 'unknown' }
         const previous = inputState.pointerState()
+
+        // 命中只服务悬停：跳过时沿用上一次结果，避免拖拽期间每帧都做一次命中测试
+        const hit: Hit = !inside
+            ? { kind: 'unknown' }
+            : (dependencies.shouldResolveHit?.() ?? true)
+              ? dependencies.resolveHit(modelPosition)
+              : previous.hit
+
         inputState.setPointerState(renderedPosition, hit, inside)
         lastHit = hit
 

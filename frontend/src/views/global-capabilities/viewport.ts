@@ -26,6 +26,8 @@ export interface ViewportPrimitives {
 export interface Viewport {
     /** 级别由原语直接给出，能力不缓存 */
     getZoom(): number
+    /** 是否有进行中的平移会话 */
+    isPanning(): boolean
     /** 开始平移，记录起点 */
     beginPan(position: Point): void
     /** 跟随平移；没有进行中的会话时忽略 */
@@ -50,6 +52,10 @@ export function createViewport(primitives: ViewportPrimitives): Viewport {
         return primitives.getZoom()
     }
 
+    function isPanning(): boolean {
+        return lastPan !== null
+    }
+
     function beginPan(position: Point): void {
         lastPan = position
     }
@@ -71,5 +77,5 @@ export function createViewport(primitives: ViewportPrimitives): Viewport {
         primitives.zoomTo(primitives.getZoom() * Math.exp(-delta * ZOOM_PER_DELTA), anchor)
     }
 
-    return { getZoom, beginPan, followPan, endPan, zoomByDelta }
+    return { getZoom, isPanning, beginPan, followPan, endPan, zoomByDelta }
 }

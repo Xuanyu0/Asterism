@@ -53,6 +53,8 @@ const inputWiring = useInputWiring({
     container: () => cyContainer.value,
     onPointerMove: (position) => viewport.followPan(position),
     toModelPosition: (position) => renderer.toModelPosition(position),
+    // 平移期间没有命中消费者：跳过命中测试，省掉每帧数百次元素查询
+    shouldResolveHit: () => !viewport.isPanning(),
 })
 
 /** 画布光标样式：取当前激活工具的 cursorClass。 */

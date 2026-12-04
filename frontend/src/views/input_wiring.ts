@@ -29,6 +29,8 @@ interface InputWiringDependencies {
     onPointerMove(position: Point): void
     /** 渲染坐标 → 模型坐标；由视图注入渲染层原语，透传给捕获者。 */
     toModelPosition(position: Point): Point
+    /** 是否求命中：由装配层决定，平移会话中可跳过；省略时恒求。 */
+    shouldResolveHit?(): boolean
 }
 
 /** 输入通路的两个出口。 */
@@ -86,6 +88,7 @@ export function useInputWiring(dependencies: InputWiringDependencies): InputWiri
             container,
             resolveHit: (modelPosition) => renderer.resolveHit(modelPosition),
             toModelPosition: dependencies.toModelPosition,
+            shouldResolveHit: dependencies.shouldResolveHit,
             dispatch: (dispatched) => dispatcher.dispatch(dispatched),
             onPointerMove: dependencies.onPointerMove,
         })

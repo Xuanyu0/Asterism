@@ -26,6 +26,10 @@ interface Harness {
     handle: CapturerHandle
     setHit(hit: Hit): void
     setAccepted(accepted: boolean): void
+    /** 命中查询的累计调用次数 */
+    hitCalls(): number
+    /** 控制是否允许求命中 */
+    setResolveHit(enabled: boolean): void
 }
 
 interface PointerOptions {
@@ -56,13 +60,19 @@ function createHarness(): Harness {
 
     let hit: Hit = { kind: 'unknown' }
     let accepted = true
+    let resolveHitEnabled = true
+    let resolveHitCalls = 0
     const events: DispatchedInput[] = []
     const moves: Point[] = []
     const order: string[] = []
     const handle = attachEventCapturer({
         container,
-        resolveHit: () => hit,
+        resolveHit: () => {
+            resolveHitCalls++
+            return hit
+        },
         toModelPosition: (position) => position,
+        shouldResolveHit: () => resolveHitEnabled,
         dispatch: (dispatched) => {
             events.push(dispatched)
             order.push('dispatch')
@@ -85,6 +95,10 @@ function createHarness(): Harness {
         },
         setAccepted: (next) => {
             accepted = next
+        },
+        hitCalls: () => resolveHitCalls,
+        setResolveHit: (enabled) => {
+            resolveHitEnabled = enabled
         },
     }
 }
@@ -169,6 +183,19 @@ describe('event_capturer', () => {
 
         harness.container.dispatchEvent(pointerEvent('pointerup', { button: 0, buttons: 0 }))
         expect(forms(harness.events)).toEqual(['move', 'release'])
+    })
+
+    test('跳过命中：沿用上一次结果，不再查询命中', () => {
+        harness.setHit({ kind: 'node', id: 'n1' })
+        harness.container.dispatchEvent(pointerEvent('pointermove', { clientX: 10, clientY: 10 }))
+        expect(harness.hitCalls()).toBe(1)
+
+        harness.setResolveHit(false)
+        harness.container.dispatchEvent(pointerEvent('pointermove', { clientX: 20, clientY: 20 }))
+
+        expect(harness.hitCalls()).toBe(1)
+        expect(hitKinds(eventsOfForm('hover'))).toEqual(['node'])
+        expect(useInputState().pointerState().hit).toEqual({ kind: 'node', id: 'n1' })
     })
 
     test('最后一次松开才投递松开；每个按下恰好一个终结', () => {

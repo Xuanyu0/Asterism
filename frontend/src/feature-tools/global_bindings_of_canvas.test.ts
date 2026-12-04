@@ -66,7 +66,7 @@ function fakeViewport(initialZoom = 1): {
     const endPan = vi.fn<() => void>()
 
     return {
-        viewport: { getZoom: () => zoom, beginPan, followPan: vi.fn(), endPan, zoomByDelta },
+        viewport: { getZoom: () => zoom, isPanning: () => false, beginPan, followPan: vi.fn(), endPan, zoomByDelta },
         zoomByDelta,
         beginPan,
         endPan,
