@@ -15,6 +15,7 @@ import { disablePanLatencyProbe, enablePanLatencyProbe, reportPanLatency } from 
 const VIEWPORT = 800
 
 let renderCallback: ((willDraw: boolean, startTime: number) => void) | null = null
+let renderEndCallback: (() => void) | null = null
 const pan = { x: 0, y: 0 }
 
 const container = document.createElement('div')
@@ -23,12 +24,18 @@ container.getBoundingClientRect = () =>
 ;(container as unknown as { _cyreg: unknown })._cyreg = {
     cy: {
         pan: () => pan,
+        zoom: () => 1,
+        extent: () => ({ w: 800, h: 600 }),
+        elements: () => ({ length: 0 }),
         container: () => container,
         renderer: () => ({
             beforeRender: (callback: (willDraw: boolean, startTime: number) => void) => {
                 renderCallback = callback
             },
         }),
+        on: (event: string, handler: () => void) => {
+            if (event === 'render') renderEndCallback = handler
+        },
     },
 }
 
@@ -62,6 +69,7 @@ test('pan 与指针同步时位置偏差为 0，pan 落后时等于两者的位�
     // 原地改：cy.pan() 返回内部对象本身，探针须在按下时拷贝起点
     pan.x = 60
     renderCallback?.(true, performance.now())
+    renderEndCallback?.()
 
     reportPanLatency()
     expect(lastRow(table, '指针与 pan 位移差 (px)')?.max).toBe('0.0')
@@ -69,6 +77,7 @@ test('pan 与指针同步时位置偏差为 0，pan 落后时等于两者的位�
     // 指针再右移 100，pan 不动：偏差等于这 100
     dispatchPointer('pointermove', 260, 100)
     renderCallback?.(true, performance.now())
+    renderEndCallback?.()
 
     reportPanLatency()
     expect(lastRow(table, '指针与 pan 位移差 (px)')?.max).toBe('100.0')

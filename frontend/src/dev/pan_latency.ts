@@ -13,6 +13,8 @@
 
 import type { Point } from '@/input/types'
 
+import { DEFAULT_LAYOUT_PARAMETERS } from '@my-project/graph-engine'
+
 declare global {
     interface Window {
         panLatency: PanLatencyProbe
@@ -39,8 +41,10 @@ interface FrameSample {
     gap: number
     /** 距离上一次绘制的间隔；远大于刷新周期说明掉帧 */
     frameGap: number
-    /** 上一帧的绘制耗时（Cytoscape 统计） */
+    /** 上一帧的绘制耗时（Cytoscape 统计，只含主画布） */
     drawCost: number
+    /** 本帧从 render 开始到 render 事件结束：主画布 + 挂在 render 上的其他绘制 */
+    renderTotal: number
     /** 指针位移与 pan 位移之差；同步累加下应恒为 0 */
     positionLag: number
 }
@@ -63,8 +67,12 @@ interface ProbedRenderer {
 /** 探针用到的 Cytoscape 子集。 */
 interface ProbedCy {
     pan(): Point
+    zoom(): number
+    extent(): { w: number; h: number }
+    elements(): { length: number }
     container(): HTMLElement | null
     renderer(): ProbedRenderer
+    on(event: string, handler: () => void): void
 }
 
 /** Cytoscape 把实例挂在容器元素上。 */
@@ -76,12 +84,22 @@ let enabled = false
 let panning = false
 let cy: ProbedCy | null = null
 let hookedRenderer: ProbedRenderer | null = null
+let hookedCy: ProbedCy | null = null
 let pointerStart: Point = { x: 0, y: 0 }
 let panStart: Point = { x: 0, y: 0 }
 let lastSampledAt: number | null = null
 let lastDrawAt: number | null = null
 let pending: PendingMark | null = null
+let frameInFlight: FrameSample | null = null
+let renderStartedAt: number | null = null
 let run: FrameSample[] = []
+
+/** 浏览器自己的帧探针：不依赖 Cytoscape 是否绘制。 */
+let rafHandle: number | null = null
+let lastRafAt: number | null = null
+let frameGaps: number[] = []
+let vsyncLags: number[] = []
+let moveCount = 0
 const history: FrameSample[] = []
 
 /**
@@ -98,6 +116,7 @@ export function enablePanLatencyProbe(): void {
     enabled = true
     pending = null
     run = []
+    startFrameProbe()
     console.info('[panLatency] 开始采集：按住中键拖拽，松开后打印')
 }
 
@@ -106,7 +125,13 @@ export function disablePanLatencyProbe(): void {
     enabled = false
     panning = false
     pending = null
+    frameInFlight = null
+    renderStartedAt = null
     run = []
+    frameGaps = []
+    vsyncLags = []
+    moveCount = 0
+    stopFrameProbe()
 }
 
 /** 打印至今累计的统计。 */
@@ -120,7 +145,8 @@ export function reportPanLatency(): void {
         { 指标: '采样 → 本帧开画 (ms)', ...describe(history.map((sample) => sample.inputToDraw)) },
         { 指标: '相邻采样间隔 (ms)', ...describe(history.map((sample) => sample.gap)) },
         { 指标: '相邻绘制间隔 (ms)', ...describe(history.map((sample) => sample.frameGap)) },
-        { 指标: '上一帧绘制耗时 (ms)', ...describe(history.map((sample) => sample.drawCost)) },
+        { 指标: '主画布绘制耗时 (ms)', ...describe(history.map((sample) => sample.drawCost)) },
+        { 指标: '整帧渲染耗时 (ms)', ...describe(history.map((sample) => sample.renderTotal)) },
         { 指标: '指针与 pan 位移差 (px)', ...describe(history.map((sample) => sample.positionLag)) },
     ])
     console.info(`[panLatency] 累计 ${history.length} 帧`)
@@ -143,6 +169,11 @@ function ensureHooked(): boolean {
         renderer.beforeRender(onBeforeRender, -1e9)
         hookedRenderer = renderer
     }
+    // render 事件回调排在格点层之后：注册顺序决定，先挂的先跑
+    if (hookedCy !== found) {
+        found.on('render', onRenderEnd)
+        hookedCy = found
+    }
     return true
 }
 
@@ -161,6 +192,12 @@ function handlePointerDown(event: PointerEvent): void {
     lastSampledAt = null
     lastDrawAt = null
     pending = null
+    frameInFlight = null
+    renderStartedAt = null
+    frameGaps = []
+    vsyncLags = []
+    moveCount = 0
+    lastRafAt = null
     pointerStart = { x: event.clientX, y: event.clientY }
     // cy.pan() 返回内部对象本身，直接持有会被后续 panBy 改写
     panStart = { ...cy.pan() }
@@ -174,6 +211,7 @@ function handlePointerMove(event: PointerEvent): void {
     const sampledAt = latest.timeStamp
     const gap = lastSampledAt === null ? 0 : sampledAt - lastSampledAt
     lastSampledAt = sampledAt
+    moveCount++
 
     pending = {
         sampledAt,
@@ -202,20 +240,30 @@ function onBeforeRender(willDraw: boolean): void {
     const frameGap = lastDrawAt === null ? 0 : drawAt - lastDrawAt
     lastDrawAt = drawAt
 
-    const sample: FrameSample = {
+    frameInFlight = {
         inputDelay: mark.arrivedAt - mark.sampledAt,
         inputToDraw: drawAt - mark.sampledAt,
         gap: mark.gap,
         frameGap,
         drawCost: hookedRenderer?.lastRedrawTime ?? 0,
+        renderTotal: 0,
         positionLag: Math.hypot(
             pan.x - panStart.x - (mark.position.x - pointerStart.x),
             pan.y - panStart.y - (mark.position.y - pointerStart.y),
         ),
     }
+    renderStartedAt = drawAt
+}
 
-    run.push(sample)
-    history.push(sample)
+/** render 事件收尾：此时挂在 render 上的绘制（如格点层）也跑完了。 */
+function onRenderEnd(): void {
+    if (frameInFlight === null || renderStartedAt === null) return
+
+    frameInFlight.renderTotal = performance.now() - renderStartedAt
+    run.push(frameInFlight)
+    history.push(frameInFlight)
+    frameInFlight = null
+    renderStartedAt = null
 }
 
 /** 打印上一轮拖拽并清空。 */
@@ -226,10 +274,20 @@ function printRun(): void {
         { 指标: '采样 → 到达 JS (ms)', ...describe(run.map((sample) => sample.inputDelay)) },
         { 指标: '采样 → 本帧开画 (ms)', ...describe(run.map((sample) => sample.inputToDraw)) },
         { 指标: '相邻采样间隔 (ms)', ...describe(run.map((sample) => sample.gap)) },
+        { 指标: '浏览器帧间隔 (ms)', ...describe(frameGaps) },
+        { 指标: 'vsync 后开工 (ms)', ...describe(vsyncLags) },
         { 指标: '相邻绘制间隔 (ms)', ...describe(run.map((sample) => sample.frameGap)) },
-        { 指标: '上一帧绘制耗时 (ms)', ...describe(run.map((sample) => sample.drawCost)) },
+        { 指标: '主画布绘制耗时 (ms)', ...describe(run.map((sample) => sample.drawCost)) },
+        { 指标: '整帧渲染耗时 (ms)', ...describe(run.map((sample) => sample.renderTotal)) },
         { 指标: '指针与 pan 位移差 (px)', ...describe(run.map((sample) => sample.positionLag)) },
     ])
+    console.info(
+        `[panLatency] ${run.length} 帧 | move ${moveCount} 次（${(moveCount / Math.max(run.length, 1)).toFixed(1)}/帧）` +
+            ` | 窗口 ${innerWidth}×${innerHeight} | dpr ${window.devicePixelRatio}` +
+            ` | zoom ${cy?.zoom().toFixed(2) ?? '?'} | 元素 ${cy?.elements().length ?? '?'}` +
+            ` | 视口模型范围 ${cy ? `${Math.round(cy.extent().w)}×${Math.round(cy.extent().h)}` : '?'}` +
+            ` | 格点约 ${gridDotCount()} 点/帧`,
+    )
     run = []
 }
 
@@ -241,10 +299,42 @@ function describe(values: number[]): { P50: string; P95: string; max: string; n:
     return { P50: at(0.5).toFixed(1), P95: at(0.95).toFixed(1), max: at(1).toFixed(1), n: sorted.length }
 }
 
+/** 当前视口下格点层每帧要画的点数量。 */
+function gridDotCount(): number {
+    if (cy === null) return 0
+
+    const { w, h } = cy.extent()
+    const unit = DEFAULT_LAYOUT_PARAMETERS.unitDistance
+    return Math.round(w / unit) * Math.round(h / unit)
+}
+
 /** 取合并事件里最新的一条采样：它对应指针此刻的位置。 */
 function pickLatestSample(event: PointerEvent): PointerEvent {
     const coalesced = event.getCoalescedEvents?.() ?? []
     return coalesced.at(-1) ?? event
+}
+
+/** 浏览器自己的帧节奏：与 Cytoscape 是否绘制无关，只在拖拽中记账。 */
+function startFrameProbe(): void {
+    if (rafHandle !== null) return
+
+    const tick = (timestamp: number): void => {
+        const now = performance.now()
+        if (panning) {
+            if (lastRafAt !== null) frameGaps.push(now - lastRafAt)
+            vsyncLags.push(now - timestamp)
+        }
+        lastRafAt = now
+        rafHandle = requestAnimationFrame(tick)
+    }
+
+    rafHandle = requestAnimationFrame(tick)
+}
+
+function stopFrameProbe(): void {
+    if (rafHandle !== null) cancelAnimationFrame(rafHandle)
+    rafHandle = null
+    lastRafAt = null
 }
 
 /** 遍历容器找 Cytoscape 的挂载点。 */
