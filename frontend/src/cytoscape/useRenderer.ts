@@ -156,6 +156,13 @@ interface RendererAPI {
     getZoom(): number
 
     /**
+     * 读取缩放级别的截断范围。
+     *
+     * @returns 构造配置的 minZoom / maxZoom；未挂载时为 `null`
+     */
+    getZoomLimits(): { min: number; max: number } | null
+
+    /**
      * 按渲染坐标位移平移视口。
      *
      * @param delta - 渲染坐标位移；未挂载时静默忽略
@@ -427,6 +434,10 @@ export function useRenderer(containerRef?: Ref<HTMLElement | null>): RendererAPI
         return cy ? cy.zoom() : 1
     }
 
+    function getZoomLimits(): { min: number; max: number } | null {
+        return cy ? { min: cy.minZoom(), max: cy.maxZoom() } : null
+    }
+
     function panBy(delta: Point): void {
         cy?.panBy(delta)
     }
@@ -540,6 +551,7 @@ export function useRenderer(containerRef?: Ref<HTMLElement | null>): RendererAPI
         resolveHit,
         toModelPosition,
         getZoom,
+        getZoomLimits,
         panBy,
         zoomTo,
     }

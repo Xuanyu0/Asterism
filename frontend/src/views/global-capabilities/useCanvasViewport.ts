@@ -25,6 +25,7 @@ export function useCanvasViewport(): Viewport {
         const renderer = useRenderer()
         camera = createViewport({
             getZoom: () => renderer.getZoom(),
+            getZoomLimits: () => renderer.getZoomLimits(),
             panBy: (delta) => renderer.panBy(delta),
             zoomTo: (level, anchor) => renderer.zoomTo(level, anchor),
         })
