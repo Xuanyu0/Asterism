@@ -1,9 +1,9 @@
 <template>
-    <div class="flex items-center gap-2 rounded-full border border-slate-200 bg-white px-2 py-1 shadow-sm">
+    <div class="flex items-center gap-2 rounded-xl bg-white px-2 py-1.5 shadow-md">
         <button
             v-for="btn in buttons"
             v-bind:key="btn.id"
-            class="cursor-pointer rounded-full border border-slate-300 bg-white px-2 py-2 text-xs whitespace-nowrap transition-all duration-150 hover:-translate-y-px hover:bg-blue-50 hover:shadow-sm data-active:border-blue-500 data-active:bg-blue-200"
+            class="cursor-pointer rounded-xl border border-slate-200 bg-white px-2 py-2 text-xs whitespace-nowrap shadow-sm transition-all duration-150 hover:bg-blue-100 hover:shadow-sm data-active:translate-y-px data-active:border-blue-200 data-active:bg-blue-200 data-active:shadow-xs"
             v-bind:data-active="activeToolId === btn.id ? '' : undefined"
             v-bind:title="btn.label"
             v-on:click="onClick(btn, $event)"

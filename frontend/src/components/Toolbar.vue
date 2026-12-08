@@ -1,8 +1,13 @@
 <template>
-    <!-- 常驻操作栏（视口下边缘中央）：模式工具栏与固定工具栏分成两个胶囊 -->
-    <div class="permanent-toolbar absolute bottom-4 left-1/2 z-999 flex -translate-x-1/2 items-center gap-3">
+    <!-- 常驻操作栏（视口下边缘中央）：模式工具栏居中，固定工具栏挂在其右侧 -->
+    <div class="permanent-toolbar absolute bottom-4 left-1/2 z-999 -translate-x-1/2">
         <ModeToolbar v-bind:buttons="modeButtons" v-bind:active-tool-id="activeToolId" v-on:activate="activateTool" />
-        <FixedToolbar v-bind:buttons="fixedButtons" v-bind:active-tool-id="activeToolId" v-on:activate="activateTool" />
+        <FixedToolbar
+            class="absolute top-0 left-full ml-6"
+            v-bind:buttons="fixedButtons"
+            v-bind:active-tool-id="activeToolId"
+            v-on:activate="activateTool"
+        />
     </div>
 </template>
 
