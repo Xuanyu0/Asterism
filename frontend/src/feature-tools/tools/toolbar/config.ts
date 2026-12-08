@@ -23,9 +23,10 @@ import type { Binding } from '@/input/types'
 import type { ToolId, ToolbarEntry } from '../../types'
 
 export const toolbarConfig: ReadonlyMap<ToolId, ToolbarEntry> = new Map<ToolId, ToolbarEntry>([
-    // ── 节点组 ──
+    // ── 实线组 ──
     ['add-real-node', {
-        group: 'node',
+        toolbar: 'mode',
+        group: 'real',
         icon: PlusCircleIcon,
         label: '添加实节点',
         handler: () => useAddNodeTool('real'),
@@ -38,23 +39,9 @@ export const toolbarConfig: ReadonlyMap<ToolId, ToolbarEntry> = new Map<ToolId, 
             ]],
         ]),
     }],
-    ['add-virtual-node', {
-        group: 'node',
-        icon: VirtualNodeIcon,
-        label: '添加虚节点',
-        handler: () => useAddNodeTool('virtual'),
-        bindings: () => new Map<string, readonly Binding[]>([
-            [TOP_TOOL, [
-                // 空白单击：在指针处定格草稿
-                onPointer('left', 'click', { hitKind: 'unknown', run: (data) => useAddNodeTool('virtual').freezeDraftAtPointer(data) }),
-                // 移动：没有草稿时刷新光标下的占位预览
-                onMove({ run: (data) => useAddNodeTool('virtual').previewDraftAtPointer(data) }),
-            ]],
-        ]),
-    }],
-    // ── 边组 ──
     ['add-real-directed-edge', {
-        group: 'edgeReal',
+        toolbar: 'mode',
+        group: 'real',
         icon: ArrowRightIcon,
         label: '添加有向实边',
         handler: () => useAddEdgeTool('real', 'directed'),
@@ -72,7 +59,8 @@ export const toolbarConfig: ReadonlyMap<ToolId, ToolbarEntry> = new Map<ToolId, 
         ]),
     }],
     ['add-real-undirected-edge', {
-        group: 'edgeReal',
+        toolbar: 'mode',
+        group: 'real',
         icon: MinusIcon,
         label: '添加无向实边',
         handler: () => useAddEdgeTool('real', 'undirected'),
@@ -89,8 +77,26 @@ export const toolbarConfig: ReadonlyMap<ToolId, ToolbarEntry> = new Map<ToolId, 
             ]],
         ]),
     }],
+
+    // ── 虚线组 ──
+    ['add-virtual-node', {
+        toolbar: 'mode',
+        group: 'virtual',
+        icon: VirtualNodeIcon,
+        label: '添加虚节点',
+        handler: () => useAddNodeTool('virtual'),
+        bindings: () => new Map<string, readonly Binding[]>([
+            [TOP_TOOL, [
+                // 空白单击：在指针处定格草稿
+                onPointer('left', 'click', { hitKind: 'unknown', run: (data) => useAddNodeTool('virtual').freezeDraftAtPointer(data) }),
+                // 移动：没有草稿时刷新光标下的占位预览
+                onMove({ run: (data) => useAddNodeTool('virtual').previewDraftAtPointer(data) }),
+            ]],
+        ]),
+    }],
     ['add-virtual-directed-edge', {
-        group: 'edgeVirtual',
+        toolbar: 'mode',
+        group: 'virtual',
         icon: VirtualDirectedIcon,
         label: '添加有向虚边',
         handler: () => useAddEdgeTool('virtual', 'directed'),
@@ -108,7 +114,8 @@ export const toolbarConfig: ReadonlyMap<ToolId, ToolbarEntry> = new Map<ToolId, 
         ]),
     }],
     ['add-virtual-undirected-edge', {
-        group: 'edgeVirtual',
+        toolbar: 'mode',
+        group: 'virtual',
         icon: VirtualUndirectedIcon,
         label: '添加无向虚边',
         handler: () => useAddEdgeTool('virtual', 'undirected'),
@@ -125,9 +132,10 @@ export const toolbarConfig: ReadonlyMap<ToolId, ToolbarEntry> = new Map<ToolId, 
             ]],
         ]),
     }],
-    // ── 工具组 ──
+
+    // 固定工具栏工具
     ['delete', {
-        group: 'fixedTool',
+        toolbar: 'fixed',
         icon: TrashIcon,
         label: '删除',
         handler: () => useDeleteTool(),
@@ -141,7 +149,7 @@ export const toolbarConfig: ReadonlyMap<ToolId, ToolbarEntry> = new Map<ToolId, 
         ]),
     }],
     ['move', {
-        group: 'fixedTool',
+        toolbar: 'fixed',
         icon: ArrowsPointingOutIcon,
         label: '移动节点',
         handler: () => useMoveNodeTool(),
@@ -161,7 +169,8 @@ export const toolbarConfig: ReadonlyMap<ToolId, ToolbarEntry> = new Map<ToolId, 
     // 折叠工具：入口刻意隐藏（visible: false），工具与绑定表保留，去掉该标记即可恢复
     ['fold', {
         visible: false,
-        group: 'node',
+        toolbar: 'mode',
+        group: 'real',
         icon: ArrowsPointingInIcon,
         label: '折叠节点',
         handler: () => useFoldTool(),

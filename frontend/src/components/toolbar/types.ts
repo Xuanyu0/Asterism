@@ -7,11 +7,12 @@
 
 import type { Component } from 'vue'
 
-import type { ToolGroup, ToolId } from '@/feature-tools/types'
+import type { ToolbarKind, ToolGroup, ToolId } from '@/feature-tools/types'
 
 export interface ToolbarButton {
     id: ToolId
-    group: ToolGroup
+    toolbar: ToolbarKind
+    group?: ToolGroup
     icon: Component
     label: string
 }

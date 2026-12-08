@@ -93,8 +93,11 @@ export interface Tool {
     bindings: ToolBindings
 }
 
-/** 工具栏按钮的视觉分组。渲染层按组边界自动插入分隔线。 */
-export type ToolGroup = 'node' | 'edgeReal' | 'edgeVirtual' | 'fixedTool'
+/** 模式工具栏内部的视觉分组。渲染层按组边界自动插入分隔线。 */
+export type ToolGroup = 'real' | 'virtual'
+
+/** 工具所属的工具栏。 */
+export type ToolbarKind = 'mode' | 'fixed'
 
 /**
  * 工具注册项：把一个工具与它的完整绑定表惰性绑定在一起。
@@ -116,8 +119,10 @@ export interface ToolEntry {
 export interface ToolbarEntry extends ToolEntry {
     /** 是否出现在工具栏；false 时仍注册与启用，只隐藏入口。缺省可见。 */
     visible?: boolean
-    /** 视觉分组；渲染层按组边界插入分隔线。 */
-    group: ToolGroup
+    /** 所属工具栏。 */
+    toolbar: ToolbarKind
+    /** 模式工具栏内部的视觉分组；固定工具不需要。 */
+    group?: ToolGroup
     /** 按钮图标组件。 */
     icon: Component
     /** 悬浮提示文本。 */

@@ -41,15 +41,16 @@ const buttons: ToolbarButton[] = [...toolbarConfig.entries()]
     .filter(([, entry]) => entry.visible !== false)
     .map(([id, entry]) => ({
         id,
+        toolbar: entry.toolbar,
         group: entry.group,
         icon: entry.icon,
         label: entry.label,
     }))
 
-/** 模式工具栏：随当前操作模式变化，目前是节点、实边、虚边。 */
-const modeButtons = buttons.filter((btn) => btn.group !== 'fixedTool')
+/** 模式工具栏：随当前操作模式变化，目前是实线组与虚线组。 */
+const modeButtons = buttons.filter((btn) => btn.toolbar === 'mode')
 /** 固定工具栏：删除与移动，不随模式变化。 */
-const fixedButtons = buttons.filter((btn) => btn.group === 'fixedTool')
+const fixedButtons = buttons.filter((btn) => btn.toolbar === 'fixed')
 
 /**
  * 激活或取消该按钮对应的工具。

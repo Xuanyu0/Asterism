@@ -12,7 +12,7 @@ import type { ToolId } from '../../types'
 
 /** 当前可见的模式工具 id，顺序即模式工具栏从左到右。 */
 export const visibleModeToolIds: readonly ToolId[] = [...toolbarConfig.entries()]
-    .filter(([, entry]) => entry.visible !== false && entry.group !== 'fixedTool')
+    .filter(([, entry]) => entry.visible !== false && entry.toolbar === 'mode')
     .map(([id]) => id)
 
 /**
