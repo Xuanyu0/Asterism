@@ -11,12 +11,24 @@ import { createGlobalBindingsOfCanvas } from './global_bindings_of_canvas'
 import type { Point, EventRuntimeData } from '@/input/types'
 import type { Viewport } from '@/views/global-capabilities/viewport'
 
-const { fakeOnRightClick, fakeOnClearSelection, fakeOnConfirmSelection, fakeUndo, fakeRedo } = vi.hoisted(() => ({
+const {
+    fakeOnRightClick,
+    fakeOnClearSelection,
+    fakeOnConfirmSelection,
+    fakeUndo,
+    fakeRedo,
+    fakeActiveToolId,
+    fakeActivate,
+    fakeDeactivate,
+} = vi.hoisted(() => ({
     fakeOnRightClick: vi.fn(),
     fakeOnClearSelection: vi.fn(),
     fakeOnConfirmSelection: vi.fn(),
     fakeUndo: vi.fn(),
     fakeRedo: vi.fn(),
+    fakeActiveToolId: { value: 'default' },
+    fakeActivate: vi.fn(),
+    fakeDeactivate: vi.fn(),
 }))
 
 vi.mock('@/feature-tools/mediator', () => ({
@@ -24,6 +36,9 @@ vi.mock('@/feature-tools/mediator', () => ({
         onRightClick: fakeOnRightClick,
         onClearSelection: fakeOnClearSelection,
         onConfirmSelection: fakeOnConfirmSelection,
+        activeToolId: fakeActiveToolId,
+        activate: fakeActivate,
+        deactivate: fakeDeactivate,
     }),
 }))
 
@@ -51,6 +66,9 @@ beforeEach(() => {
     fakeOnConfirmSelection.mockReset()
     fakeUndo.mockReset()
     fakeRedo.mockReset()
+    fakeActiveToolId.value = 'default'
+    fakeActivate.mockReset()
+    fakeDeactivate.mockReset()
 })
 
 function fakeViewport(initialZoom = 1): {
@@ -76,7 +94,7 @@ function fakeViewport(initialZoom = 1): {
     }
 }
 
-test('产出十条绑定：相机三条、缩放一条、右键一条、键盘五条，按此顺序', () => {
+test('产出 22 条绑定：视口四条、回溯两条、工具切换十四条、杂项四条', () => {
     const { viewport } = fakeViewport()
 
     const bindings = createGlobalBindingsOfCanvas({ viewport })
@@ -86,27 +104,70 @@ test('产出十条绑定：相机三条、缩放一条、右键一条、键盘�
         'release',
         'abort',
         'wheel',
+        'press',
+        'press',
+        'press',
+        'press',
+        'press',
+        'press',
+        'press',
+        'press',
+        'press',
+        'press',
+        'press',
+        'press',
+        'press',
+        'press',
         'click',
-        'press',
-        'press',
         'press',
         'press',
         'press',
     ])
     // 悬停三行已下沉到默认工具，本表不再有悬停
     expect(bindings.every((binding) => binding.when.form !== 'hover')).toBe(true)
-    // 相机四条不看修饰键：与旧的手势实现等价
+    // 视口四条不看修饰键
     expect(bindings.slice(0, 4).map((binding) => binding.when.modifiers)).toEqual(['*', '*', '*', '*'])
-    expect(bindings[4]?.when).toMatchObject({ device: 'pointer', key: 'right', form: 'click', modifiers: '*' })
-    expect(bindings.slice(5).map((binding) => ('key' in binding.when ? binding.when.key : undefined))).toEqual([
+    // 回溯精确匹配 ctrl；数字与字母键精确匹配
+    expect(bindings.slice(4, 18).map((binding) => ('key' in binding.when ? binding.when.key : undefined))).toEqual([
+        'z',
+        'y',
+        '1',
+        '2',
+        '3',
+        '4',
+        '5',
+        '6',
+        '7',
+        '8',
+        '9',
+        '0',
+        'd',
+        'v',
+    ])
+    expect(bindings.slice(4, 18).map((binding) => binding.when.modifiers)).toEqual([
+        'ctrl',
+        'ctrl',
+        '',
+        '',
+        '',
+        '',
+        '',
+        '',
+        '',
+        '',
+        '',
+        '',
+        '',
+        '',
+    ])
+    // 杂项：右键任意命中；Esc / Space / Enter 不看修饰键
+    expect(bindings[18]?.when).toMatchObject({ device: 'pointer', key: 'right', form: 'click', modifiers: '*' })
+    expect(bindings.slice(19).map((binding) => ('key' in binding.when ? binding.when.key : undefined))).toEqual([
         'escape',
         'space',
         'enter',
-        'z',
-        'y',
     ])
-    // Esc / Space / Enter 不看修饰键；撤销 / 重做精确匹配 ctrl
-    expect(bindings.slice(5).map((binding) => binding.when.modifiers)).toEqual(['*', '*', '*', 'ctrl', 'ctrl'])
+    expect(bindings.slice(19).map((binding) => binding.when.modifiers)).toEqual(['*', '*', '*'])
 })
 
 test('中键按下：以观测的渲染坐标开始平移会话', () => {
@@ -158,20 +219,20 @@ test('滚轮绑定：反馈文本为缩放完成后的整数百分比', () => {
 
 test('右键单击：节点上的单击也退出工具，一次单击只退出一次', () => {
     const { viewport } = fakeViewport()
-    const [, , , , rightClick] = createGlobalBindingsOfCanvas({ viewport })
+    const bindings = createGlobalBindingsOfCanvas({ viewport })
 
-    rightClick?.run(observe({ hit: { kind: 'node', id: 'n1' } }))
+    bindings[18]?.run(observe({ hit: { kind: 'node', id: 'n1' } }))
 
     expect(fakeOnRightClick).toHaveBeenCalledTimes(1)
 })
 
 test('Esc 清空选中，Space 与 Enter 各确认一次，均不看修饰键', () => {
     const { viewport } = fakeViewport()
-    const [, , , , , escape, space, enter] = createGlobalBindingsOfCanvas({ viewport })
+    const bindings = createGlobalBindingsOfCanvas({ viewport })
 
-    escape?.run(observe())
-    space?.run(observe())
-    enter?.run(observe())
+    bindings[19]?.run(observe())
+    bindings[20]?.run(observe())
+    bindings[21]?.run(observe())
 
     expect(fakeOnClearSelection).toHaveBeenCalledTimes(1)
     expect(fakeOnConfirmSelection).toHaveBeenCalledTimes(2)
@@ -179,10 +240,10 @@ test('Esc 清空选中，Space 与 Enter 各确认一次，均不看修饰键', 
 
 test('Ctrl+Z 撤销、Ctrl+Y 重做：各触发一次', async () => {
     const { viewport } = fakeViewport()
-    const [, , , , , , , , undoBinding, redoBinding] = createGlobalBindingsOfCanvas({ viewport })
+    const bindings = createGlobalBindingsOfCanvas({ viewport })
 
-    await undoBinding?.run(observe())
-    await redoBinding?.run(observe())
+    await bindings[4]?.run(observe())
+    await bindings[5]?.run(observe())
 
     expect(fakeUndo).toHaveBeenCalledTimes(1)
     expect(fakeRedo).toHaveBeenCalledTimes(1)

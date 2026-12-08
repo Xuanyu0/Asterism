@@ -12,6 +12,7 @@ import type { Binding } from '@/input/types'
 
 import { useGraphOperation } from '@/graph/use-case/useGraphOperation'
 import { onKey, onPointer, onWheel } from '@/input/binding_builders'
+import { toggleModeToolAt, toggleTool } from './tools/toolbar/toggle_tool'
 import { useToolMediator } from './mediator'
 
 import type { Viewport } from '@/views/global-capabilities/viewport'
@@ -33,6 +34,7 @@ export function createGlobalBindingsOfCanvas(dependencies: GlobalBindingsOfCanva
     const graphOperation = useGraphOperation()
 
     return [
+        // 视口绑定
         // 平移：中键按下，记录起点
         onPointer('middle', 'press', { modifiers: '*', run: (data) => dependencies.viewport.beginPan(data.pointer.renderedPosition) }),
         // 平移：中键松开，结束会话
@@ -41,6 +43,33 @@ export function createGlobalBindingsOfCanvas(dependencies: GlobalBindingsOfCanva
         onPointer('middle', 'abort', { modifiers: '*', run: () => dependencies.viewport.endPan() }),
         // 缩放：按滚动量与指针锚点改级别，并在指针旁显示整数百分比
         onWheel({ run: (data) => dependencies.viewport.zoomByDelta(data.pointer.wheelDelta, data.pointer.renderedPosition), ui: { feedback: { text: () => `${Math.round(dependencies.viewport.getZoom() * 100)}%` } } }),
+
+        // 操作回溯绑定
+        // Ctrl+Z：撤销最近一次操作
+        onKey('z', 'press', { modifiers: 'ctrl', run: async () => { await graphOperation.undo() } }),
+        // Ctrl+Y：重做最近一次撤销
+        onKey('y', 'press', { modifiers: 'ctrl', run: async () => { await graphOperation.redo() } }),
+
+        // 模式工具栏绑定
+        // 数字 x：切换模式工具栏从左数第 x 个工具；没有对应工具时静默
+        onKey('1', 'press', { run: () => toggleModeToolAt(0) }),
+        onKey('2', 'press', { run: () => toggleModeToolAt(1) }),
+        onKey('3', 'press', { run: () => toggleModeToolAt(2) }),
+        onKey('4', 'press', { run: () => toggleModeToolAt(3) }),
+        onKey('5', 'press', { run: () => toggleModeToolAt(4) }),
+        onKey('6', 'press', { run: () => toggleModeToolAt(5) }),
+        onKey('7', 'press', { run: () => toggleModeToolAt(6) }),
+        onKey('8', 'press', { run: () => toggleModeToolAt(7) }),
+        onKey('9', 'press', { run: () => toggleModeToolAt(8) }),
+        onKey('0', 'press', { run: () => toggleModeToolAt(9) }),
+
+        // 固定工具栏绑定
+        // D：切换删除工具
+        onKey('d', 'press', { run: () => toggleTool('delete') }),
+        // V：切换移动工具
+        onKey('v', 'press', { run: () => toggleTool('move') }),
+
+        // 杂项绑定
         // 右键单击：退出当前工具，任意命中都触发
         onPointer('right', 'click', { modifiers: '*', run: () => mediator.onRightClick() }),
         // Esc：清空当前多选
@@ -49,9 +78,5 @@ export function createGlobalBindingsOfCanvas(dependencies: GlobalBindingsOfCanva
         onKey('space', 'press', { modifiers: '*', run: () => mediator.onConfirmSelection() }),
         // Enter：确认当前选中
         onKey('enter', 'press', { modifiers: '*', run: () => mediator.onConfirmSelection() }),
-        // Ctrl+Z：撤销最近一次操作
-        onKey('z', 'press', { modifiers: 'ctrl', run: async () => { await graphOperation.undo() } }),
-        // Ctrl+Y：重做最近一次撤销
-        onKey('y', 'press', { modifiers: 'ctrl', run: async () => { await graphOperation.redo() } }),
     ]
 }

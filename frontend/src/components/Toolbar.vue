@@ -24,6 +24,7 @@
 import { computed } from 'vue'
 
 import { toolbarConfig } from '@/feature-tools/tools/toolbar/config'
+import { toggleTool } from '@/feature-tools/tools/toolbar/toggle_tool'
 import { useToolMediator } from '@/feature-tools/mediator'
 
 import type { ToolId } from '@/feature-tools/types'
@@ -58,10 +59,6 @@ const fixedButtons = buttons.filter((btn) => btn.group === 'fixedTool')
  * Alt 的默认行为也会绕过键盘守卫。
  */
 function activateTool(id: ToolId): void {
-    if (activeToolId.value === id) {
-        mediator.deactivate()
-    } else {
-        mediator.activate(id)
-    }
+    toggleTool(id)
 }
 </script>
