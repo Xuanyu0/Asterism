@@ -94,7 +94,7 @@ export interface Tool {
 }
 
 /** 工具栏按钮的视觉分组。渲染层按组边界自动插入分隔线。 */
-export type ToolGroup = 'node' | 'edgeReal' | 'edgeVirtual' | 'otherTool'
+export type ToolGroup = 'node' | 'edgeReal' | 'edgeVirtual' | 'fixedTool'
 
 /**
  * 工具注册项：把一个工具与它的完整绑定表惰性绑定在一起。

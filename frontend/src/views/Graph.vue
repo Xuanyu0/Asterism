@@ -35,7 +35,7 @@ import { useInputWiring } from './input_wiring'
 
 import GraphNodeWindow from '@/components/GraphFloatingWindow.vue'
 import NotificationPanel from '@/components/NotificationPanel.vue'
-import GraphPermanentToolbar from '@/components/GraphPermanentToolbar.vue'
+import Toolbar from '@/components/Toolbar.vue'
 import GraphNavigationCard from '@/components/GraphNavigationCard.vue'
 
 const cyContainer = ref<HTMLDivElement | null>(null)
@@ -227,7 +227,7 @@ onBeforeUnmount(() => {
         <GraphNodeWindow v-on:saved="saveNoticeVisible = true" />
 
         <!-- 常驻操作栏：承接用户激活工具的意图 -->
-        <GraphPermanentToolbar />
+        <Toolbar />
 
         <!--
             导航卡片：显示当前图谱位置（根图名称 + 子图路径），

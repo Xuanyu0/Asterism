@@ -127,7 +127,7 @@ export const toolbarConfig: ReadonlyMap<ToolId, ToolbarEntry> = new Map<ToolId, 
     }],
     // ── 工具组 ──
     ['delete', {
-        group: 'otherTool',
+        group: 'fixedTool',
         icon: TrashIcon,
         label: '删除',
         handler: () => useDeleteTool(),
@@ -141,7 +141,7 @@ export const toolbarConfig: ReadonlyMap<ToolId, ToolbarEntry> = new Map<ToolId, 
         ]),
     }],
     ['move', {
-        group: 'otherTool',
+        group: 'fixedTool',
         icon: ArrowsPointingOutIcon,
         label: '移动节点',
         handler: () => useMoveNodeTool(),
