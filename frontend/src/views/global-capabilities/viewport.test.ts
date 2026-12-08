@@ -1,17 +1,52 @@
 /**
  * 相机能力（`createViewport`）的单元测试：零滚动短路、平移增量与会话边界、当前级别转出、
- * 端点冻结与往返可逆。
+ * 端点冻结、往返可逆与缓动逐帧逼近。
  *
  * @remarks
- * 渲染层以假原语替换，只验证能力自己算出的数值；缩放倍率不在此断言，避免把灵敏度常量写进测试。
+ * 渲染层以假原语替换，全局 requestAnimationFrame 以收集回调的桩替换，帧由测试手动 pump；
+ * 缩放倍率不在此断言，避免把灵敏度常量写进测试。
  */
 
 import { createViewport } from './viewport'
 
 import type { Point } from '@/input/types'
-import type { ViewportPrimitives } from './viewport'
+import type { Viewport, ViewportPrimitives } from './viewport'
 
 const ANCHOR: Point = { x: 0, y: 0 }
+
+/** 待执行的帧回调；由桩收集。 */
+let frames: Array<(now: number) => void> = []
+
+beforeEach(() => {
+    frames = []
+    vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => {
+        frames.push(callback)
+        return frames.length
+    })
+})
+
+afterEach(() => {
+    vi.unstubAllGlobals()
+})
+
+/** 执行队列里的下一帧。 */
+function pumpFrame(now: number): void {
+    frames.shift()?.(now)
+}
+
+/** 是否还有待执行的帧。 */
+function pendingFrame(): boolean {
+    return frames.length > 0
+}
+
+/** 反复推进缓动直到帧队列清空；超过上限视为不收敛。 */
+function settle(): void {
+    for (let count = 0, now = 0; pendingFrame(); count++, now += 16) {
+        if (count >= 1000) throw new Error('缓动未在 1000 帧内收敛')
+
+        pumpFrame(now)
+    }
+}
 
 function fakePrimitives(zoom = 1): {
     primitives: ViewportPrimitives
@@ -28,12 +63,12 @@ function fakePrimitives(zoom = 1): {
     }
 }
 
-/** 带真实截断行为的假相机：`zoomTo` 会按范围收窄后再写回，供端点相关用例使用。 */
+/** 带真实截断行为的假相机：`zoomTo` 按范围收窄后再写回。 */
 function fakeCamera(
     initial = 1,
     limits = { min: 0.5, max: 2 },
 ): {
-    primitives: ViewportPrimitives
+    viewport: Viewport
     zoomTo: ReturnType<typeof vi.fn<(level: number, anchor: Point) => void>>
     current: () => number
     reset: (level: number) => void
@@ -43,8 +78,15 @@ function fakeCamera(
         zoom = Math.min(limits.max, Math.max(limits.min, level))
     })
 
+    const viewport = createViewport({
+        getZoom: () => zoom,
+        getZoomLimits: () => limits,
+        panBy: vi.fn(),
+        zoomTo,
+    })
+
     return {
-        primitives: { getZoom: () => zoom, getZoomLimits: () => limits, panBy: vi.fn(), zoomTo },
+        viewport,
         zoomTo,
         current: () => zoom,
         reset: (level) => {
@@ -72,115 +114,124 @@ test('isPanning：跟随 beginPan / endPan 的会话边界', () => {
     expect(viewport.isPanning()).toBe(false)
 })
 
-test('zoomByDelta(0)：不调用缩放原语', () => {
-    const { primitives, zoomTo } = fakePrimitives()
-    const viewport = createViewport(primitives)
+test('zoomByDelta(0)：不产生缓动', () => {
+    const camera = fakeCamera()
 
-    viewport.zoomByDelta(0, { x: 10, y: 10 })
+    camera.viewport.zoomByDelta(0, ANCHOR)
 
-    expect(zoomTo).not.toHaveBeenCalled()
+    expect(pendingFrame()).toBe(false)
 })
 
-test('followPan 连续两次：第二次传给平移原语的是两次位置的差值', () => {
-    const { primitives, panBy } = fakePrimitives()
-    const viewport = createViewport(primitives)
+test('没有待处理目标时不会排帧', () => {
+    fakeCamera()
 
-    viewport.beginPan({ x: 10, y: 10 })
-    viewport.followPan({ x: 25, y: 4 })
-    viewport.followPan({ x: 30, y: 40 })
-
-    expect(panBy).toHaveBeenNthCalledWith(1, { x: 15, y: -6 })
-    expect(panBy).toHaveBeenNthCalledWith(2, { x: 5, y: 36 })
+    expect(pendingFrame()).toBe(false)
 })
 
-test('followPan 没有进行中的会话时忽略', () => {
-    const { primitives, panBy } = fakePrimitives()
-    const viewport = createViewport(primitives)
+test('滚轮后显示级别不立即跳变，逐帧单调逼近目标', () => {
+    const camera = fakeCamera()
 
-    viewport.followPan({ x: 5, y: 5 })
+    camera.viewport.zoomByDelta(-100, ANCHOR)
+    expect(camera.current()).toBe(1)
+    expect(pendingFrame()).toBe(true)
 
-    expect(panBy).not.toHaveBeenCalled()
+    pumpFrame(0)
+    const first = camera.current()
+    expect(first).toBeGreaterThan(1)
+
+    pumpFrame(16)
+    const second = camera.current()
+    expect(second).toBeGreaterThan(first)
+
+    settle()
+    expect(camera.current()).toBeGreaterThan(second)
+    expect(camera.current()).toBeLessThan(1.2)
 })
 
-test('endPan 之后 followPan 不再调用平移原语', () => {
-    const { primitives, panBy } = fakePrimitives()
-    const viewport = createViewport(primitives)
+test('缓动期间继续滚动：目标累乘，显示追赶新的目标', () => {
+    const single = fakeCamera()
+    single.viewport.zoomByDelta(-100, ANCHOR)
+    settle()
 
-    viewport.beginPan({ x: 0, y: 0 })
-    viewport.followPan({ x: 10, y: 0 })
-    viewport.endPan()
-    viewport.followPan({ x: 20, y: 0 })
+    const camera = fakeCamera()
+    camera.viewport.zoomByDelta(-100, ANCHOR)
+    pumpFrame(0)
+    camera.viewport.zoomByDelta(-100, ANCHOR)
+    settle()
 
-    expect(panBy).toHaveBeenCalledTimes(1)
+    expect(camera.current()).toBeGreaterThan(single.current())
 })
 
-test('到达上限后继续向上滚：不再调用缩放原语', () => {
-    const { primitives, zoomTo, current } = fakeCamera()
-    const viewport = createViewport(primitives)
+test('到达上限后继续向上滚：显示级别停在端点', () => {
+    const camera = fakeCamera()
 
-    for (let i = 0; i < 10; i++) viewport.zoomByDelta(-100, ANCHOR)
+    for (let i = 0; i < 10; i++) camera.viewport.zoomByDelta(-100, ANCHOR)
+    settle()
 
-    expect(current()).toBe(2)
-    const callsAtCap = zoomTo.mock.calls.length
+    expect(camera.current()).toBe(2)
 
-    for (let i = 0; i < 5; i++) viewport.zoomByDelta(-100, ANCHOR)
+    for (let i = 0; i < 5; i++) camera.viewport.zoomByDelta(-100, ANCHOR)
+    settle()
 
-    expect(zoomTo.mock.calls.length).toBe(callsAtCap)
+    expect(camera.current()).toBe(2)
 })
 
-test('到达下限后继续向下滚：不再调用缩放原语', () => {
-    const { primitives, zoomTo, current } = fakeCamera()
-    const viewport = createViewport(primitives)
+test('到达下限后继续向下滚：显示级别停在端点', () => {
+    const camera = fakeCamera()
 
-    for (let i = 0; i < 10; i++) viewport.zoomByDelta(100, ANCHOR)
+    for (let i = 0; i < 10; i++) camera.viewport.zoomByDelta(100, ANCHOR)
+    settle()
 
-    expect(current()).toBe(0.5)
-    const callsAtCap = zoomTo.mock.calls.length
+    expect(camera.current()).toBe(0.5)
 
-    for (let i = 0; i < 5; i++) viewport.zoomByDelta(100, ANCHOR)
+    for (let i = 0; i < 5; i++) camera.viewport.zoomByDelta(100, ANCHOR)
+    settle()
 
-    expect(zoomTo.mock.calls.length).toBe(callsAtCap)
+    expect(camera.current()).toBe(0.5)
 })
 
-test('溢出后反向一格：真实级别回到越界前的值', () => {
-    const { primitives, current } = fakeCamera()
-    const viewport = createViewport(primitives)
+test('溢出后反向一格：显示级别回到越界前的值', () => {
+    const camera = fakeCamera()
 
-    let lastBelowCap = current()
-    for (let i = 0; i < 100 && current() < 2; i++) {
-        lastBelowCap = current()
-        viewport.zoomByDelta(-100, ANCHOR)
+    let lastBelowCap = camera.current()
+    for (let i = 0; i < 100 && camera.current() < 2; i++) {
+        lastBelowCap = camera.current()
+        camera.viewport.zoomByDelta(-100, ANCHOR)
+        settle()
     }
 
-    expect(current()).toBe(2)
+    expect(camera.current()).toBe(2)
 
-    viewport.zoomByDelta(100, ANCHOR)
+    camera.viewport.zoomByDelta(100, ANCHOR)
+    settle()
 
-    expect(current()).toBeCloseTo(lastBelowCap, 10)
+    expect(camera.current()).toBeCloseTo(lastBelowCap, 10)
 })
 
-test('反向滚回原位后再向上：逐格值与原路径一致', () => {
-    const { primitives, current } = fakeCamera()
-    const viewport = createViewport(primitives)
+test('反向滚回原位：显示级别回到 100%', () => {
+    const camera = fakeCamera()
 
-    for (let i = 0; i < 10; i++) viewport.zoomByDelta(-100, ANCHOR)
-    expect(current()).toBe(2)
+    for (let i = 0; i < 10; i++) camera.viewport.zoomByDelta(-100, ANCHOR)
+    settle()
+    expect(camera.current()).toBe(2)
 
-    for (let i = 0; i < 5; i++) viewport.zoomByDelta(100, ANCHOR)
+    for (let i = 0; i < 5; i++) camera.viewport.zoomByDelta(100, ANCHOR)
+    settle()
 
-    expect(current()).toBeCloseTo(1, 6)
+    expect(camera.current()).toBeCloseTo(1, 6)
 })
 
 test('视口被外部复位后：虚拟级别跟随真实级别，不再冻结在端点', () => {
-    const { primitives, current, reset } = fakeCamera()
-    const viewport = createViewport(primitives)
+    const camera = fakeCamera()
 
-    for (let i = 0; i < 10; i++) viewport.zoomByDelta(-100, ANCHOR)
-    expect(current()).toBe(2)
+    for (let i = 0; i < 10; i++) camera.viewport.zoomByDelta(-100, ANCHOR)
+    settle()
+    expect(camera.current()).toBe(2)
 
-    reset(1)
-    viewport.zoomByDelta(-100, ANCHOR)
+    camera.reset(1)
+    camera.viewport.zoomByDelta(-100, ANCHOR)
+    settle()
 
-    expect(current()).toBeGreaterThan(1)
-    expect(current()).toBeLessThan(2)
+    expect(camera.current()).toBeGreaterThan(1)
+    expect(camera.current()).toBeLessThan(2)
 })

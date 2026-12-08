@@ -30,7 +30,7 @@ import { useToolMediator } from '@/feature-tools/mediator'
 import { toolConfigs } from '@/feature-tools/tools/config'
 import { createGlobalBindingsOfCanvas } from '@/feature-tools/global_bindings_of_canvas'
 
-import { useCanvasViewport } from './global-capabilities/useCanvasViewport'
+import { useCanvasViewport } from './global-capabilities/viewport'
 import { useInputWiring } from './input_wiring'
 
 import GraphNodeWindow from '@/components/GraphFloatingWindow.vue'
