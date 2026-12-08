@@ -72,6 +72,9 @@ const panelOpensUpward = computed(() => cardPosition.value.y > viewportHeight.va
 const panelAlignRight = computed(() => cardPosition.value.x + 290 > viewportWidth.value)
 const panelTransitionName = computed(() => (panelOpensUpward.value ? 'panel-rise' : 'panel-drop'))
 
+/** 展开箭头是否朝上：箭头始终指向面板下一次运动的方向。 */
+const chevronPointsUp = computed(() => panelOpensUpward.value !== (activePanel.value === 'navigation'))
+
 // ── 自动淡化 ──
 const { isFaded, onPointerEnter, onPointerLeave } = useAutoFade({
     preventFade: computed(() => hasOpenPanel.value || isDragging.value),
@@ -193,6 +196,7 @@ onBeforeUnmount(() => {
             v-bind:parent-graph-id="parentGraphId"
             v-bind:is-at-root="isAtRoot"
             v-bind:active-panel="activePanel"
+            v-bind:chevron-points-up="chevronPointsUp"
             v-bind:drag-handlers="dragHandlers"
             v-on:go-parent-graph="goUpOneLevel"
             v-on:go-root-graph="goToRoot"

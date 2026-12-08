@@ -25,6 +25,8 @@ const props = defineProps<{
     parentGraphId: GraphId | null
     isAtRoot: boolean
     activePanel: PanelKind
+    /** 展开箭头是否朝上：由父组件按面板位置与展开状态决定 */
+    chevronPointsUp: boolean
     dragHandlers: {
         onPointerdown: (e: PointerEvent) => void
         onPointermove: (e: PointerEvent) => void
@@ -136,7 +138,7 @@ watch(
             v-bind:title="activePanel === 'navigation' ? '收起导航面板' : '展开导航面板'"
             v-on:click="emits('toggleNavigation')"
         >
-            <ChevronDownIcon class="chevron-icon size-4" v-bind:class="{ rotated: activePanel === 'navigation' }" />
+            <ChevronDownIcon class="chevron-icon size-4" v-bind:class="{ rotated: chevronPointsUp }" />
         </button>
     </div>
 </template>
@@ -201,6 +203,16 @@ watch(
     color: #1e293b;
 }
 
+/* 去掉浏览器默认的黑色焦点框，键盘导航时用蓝色细环替代 */
+.icon-btn:focus {
+    outline: none;
+}
+
+.icon-btn:focus-visible {
+    outline: 2px solid #3b82f6;
+    outline-offset: 1px;
+}
+
 .icon-btn:disabled {
     color: #cbd5e1;
     cursor: not-allowed;
@@ -222,7 +234,7 @@ watch(
     color: #2563eb;
 }
 
-/* 展开箭头：旋转过渡代替图标切换 */
+/* 展开箭头：rotated 表示朝上，方向由父组件按面板位置与展开状态决定 */
 .chevron-icon {
     transition: transform 0.25s ease;
 }
