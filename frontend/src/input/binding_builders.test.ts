@@ -13,7 +13,7 @@ const observation: EventRuntimeData = {
         renderedPosition: { x: 1, y: 2 },
         modelPosition: { x: 3, y: 4 },
         hit: { kind: 'node', id: 'n1' },
-        delta: 0,
+        wheelDelta: 0,
     },
     key: { key: '', modifiers: '' },
 }

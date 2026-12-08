@@ -231,7 +231,7 @@ function dispatched(): DispatchedInput {
                 renderedPosition: { x: 0, y: 0 },
                 modelPosition: { x: 0, y: 0 },
                 hit: { kind: 'unknown' },
-                delta: 0,
+                wheelDelta: 0,
             },
             key: { key: '', modifiers: '' },
         },

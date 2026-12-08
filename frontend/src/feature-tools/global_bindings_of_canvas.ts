@@ -40,7 +40,7 @@ export function createGlobalBindingsOfCanvas(dependencies: GlobalBindingsOfCanva
         // 平移：指针被系统中止 / 捕获丢失 / 窗口失焦，结束会话
         onPointer('middle', 'abort', { modifiers: '*', run: () => dependencies.viewport.endPan() }),
         // 缩放：按滚动量与指针锚点改级别，并在指针旁显示整数百分比
-        onWheel({ run: (data) => dependencies.viewport.zoomByDelta(data.pointer.delta, data.pointer.renderedPosition), ui: { feedback: { text: () => `${Math.round(dependencies.viewport.getZoom() * 100)}%` } } }),
+        onWheel({ run: (data) => dependencies.viewport.zoomByDelta(data.pointer.wheelDelta, data.pointer.renderedPosition), ui: { feedback: { text: () => `${Math.round(dependencies.viewport.getZoom() * 100)}%` } } }),
         // 右键单击：退出当前工具，任意命中都触发
         onPointer('right', 'click', { modifiers: '*', run: () => mediator.onRightClick() }),
         // Esc：清空当前多选

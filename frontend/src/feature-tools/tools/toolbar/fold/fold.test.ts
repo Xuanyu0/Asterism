@@ -21,7 +21,7 @@ function observe(hit: Hit, position: Point = { x: 0, y: 0 }): EventRuntimeData {
             renderedPosition: position,
             modelPosition: position,
             hit,
-            delta: 0,
+            wheelDelta: 0,
         },
         key: { key: '', modifiers: '' },
     }

@@ -43,7 +43,7 @@ function observe(position: Point): EventRuntimeData {
             renderedPosition: position,
             modelPosition: position,
             hit: { kind: 'unknown' },
-            delta: 0,
+            wheelDelta: 0,
         },
         key: { key: '', modifiers: '' },
     }

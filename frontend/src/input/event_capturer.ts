@@ -245,7 +245,7 @@ export function attachEventCapturer(dependencies: CapturerDependencies): Capture
     function completeSkeletonAndDispatch(skeleton: EventSkeleton, sample: PointerSample, delta = 0): boolean {
         const pattern = inputState.completePattern(skeleton)
         const data: EventRuntimeData = {
-            pointer: { ...sample, delta },
+            pointer: { ...sample, wheelDelta: delta },
             key: {
                 key: skeleton.device === 'key' ? skeleton.key : '',
                 modifiers: inputState.modifiersOf(skeleton),

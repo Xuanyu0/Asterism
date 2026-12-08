@@ -8,7 +8,7 @@
 
 import { createGlobalBindingsOfCanvas } from './global_bindings_of_canvas'
 
-import type { PointerRuntimeData, Point, EventRuntimeData } from '@/input/types'
+import type { Point, EventRuntimeData } from '@/input/types'
 import type { Viewport } from '@/views/global-capabilities/viewport'
 
 const { fakeOnRightClick, fakeOnClearSelection, fakeOnConfirmSelection, fakeUndo, fakeRedo } = vi.hoisted(() => ({
@@ -32,13 +32,13 @@ vi.mock('@/graph/use-case/useGraphOperation', () => ({
 }))
 
 /** 由观测字段覆盖项构造运行期观测；缺省为未识别命中、零滚动、原点。 */
-function observe(overrides: Partial<PointerRuntimeData> = {}): EventRuntimeData {
+function observe(overrides: Partial<EventRuntimeData['pointer']> = {}): EventRuntimeData {
     return {
         pointer: {
             renderedPosition: { x: 0, y: 0 },
             modelPosition: { x: 0, y: 0 },
             hit: { kind: 'unknown' },
-            delta: 0,
+            wheelDelta: 0,
             ...overrides,
         },
         key: { key: '', modifiers: '' },
@@ -132,7 +132,7 @@ test('滚轮绑定：滚动量原样交给相机能力', () => {
     const { viewport, zoomByDelta } = fakeViewport()
     const [, , , wheel] = createGlobalBindingsOfCanvas({ viewport })
 
-    wheel?.run(observe({ renderedPosition: { x: 42, y: 17 }, delta: -120 }))
+    wheel?.run(observe({ renderedPosition: { x: 42, y: 17 }, wheelDelta: -120 }))
 
     expect(zoomByDelta).toHaveBeenCalledTimes(1)
     expect(zoomByDelta).toHaveBeenCalledWith(-120, { x: 42, y: 17 })
@@ -142,7 +142,7 @@ test('滚轮绑定：锚点取自观测的渲染坐标，模型坐标不参与',
     const { viewport, zoomByDelta } = fakeViewport()
     const [, , , wheel] = createGlobalBindingsOfCanvas({ viewport })
 
-    wheel?.run(observe({ renderedPosition: { x: 7, y: 9 }, modelPosition: { x: 500, y: 500 }, delta: 100 }))
+    wheel?.run(observe({ renderedPosition: { x: 7, y: 9 }, modelPosition: { x: 500, y: 500 }, wheelDelta: 100 }))
 
     expect(zoomByDelta).toHaveBeenCalledWith(100, { x: 7, y: 9 })
 })

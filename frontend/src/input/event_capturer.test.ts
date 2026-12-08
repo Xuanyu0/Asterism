@@ -328,14 +328,14 @@ describe('event_capturer', () => {
         const line = wheelEvent({ deltaY: 3, deltaMode: 1 })
         harness.container.dispatchEvent(line)
         expect(harness.events[0]?.pattern.form).toBe('wheel')
-        expect(harness.events[0]?.data.pointer.delta).toBe(48)
+        expect(harness.events[0]?.data.pointer.wheelDelta).toBe(48)
         expect(line.defaultPrevented).toBe(true)
 
         harness.container.dispatchEvent(wheelEvent({ deltaY: 2, deltaMode: 2 }))
-        expect(harness.events[1]?.data.pointer.delta).toBe(200)
+        expect(harness.events[1]?.data.pointer.wheelDelta).toBe(200)
 
         harness.container.dispatchEvent(wheelEvent({ deltaY: 7, deltaMode: 0 }))
-        expect(harness.events[2]?.data.pointer.delta).toBe(7)
+        expect(harness.events[2]?.data.pointer.wheelDelta).toBe(7)
     })
 
     test('双击：只搬运原生事件，命中取投递时刻的值', () => {
