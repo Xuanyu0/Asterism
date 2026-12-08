@@ -363,7 +363,7 @@ describe('event_capturer', () => {
                         renderedPosition: { x: 500, y: 10 },
                         modelPosition: { x: 500, y: 10 },
                         hit: { kind: 'unknown' },
-                        delta: 0,
+                        wheelDelta: 0,
                     },
                     key: { key: '', modifiers: '' },
                 },
