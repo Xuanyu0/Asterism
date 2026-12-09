@@ -1,11 +1,22 @@
 @import 'tailwindcss';
 
+/* 画布标签字体：思源黑体可变字重，覆盖基本汉字区 */
+/* 字体默认轴是 250（ExtraLight），必须声明范围，否则画布上的字会极细 */
+@font-face {
+    font-family: 'Source Han Sans SC VF';
+    src: url('/fonts/SourceHanSansSC-VF.ttf.woff2') format('woff2');
+    font-weight: 250 900;
+    font-style: normal;
+    font-display: swap;
+}
+
 /*
- * 全局字体栈：拉丁由系统无衬线渲染，汉字回退 Noto Sans SC。
+ * 全局字体栈：默认使用项目自带的思源黑体，系统 Noto Sans SC 作为回退。
  * 覆盖 Tailwind 的 --font-sans 即改变所有未显式指定 font-family 的元素。
- * 等宽场景（画布标签、浮空窗输入框）各自在局部声明 Consolas，不经过这里。
+ * 等宽场景（浮空窗输入框）在局部声明 Consolas，不经过这里。
  */
 @theme {
     --font-sans:
-        ui-sans-serif, system-ui, 'Noto Sans SC', 'Microsoft YaHei', sans-serif, 'Apple Color Emoji', 'Segoe UI Emoji';
+        'Source Han Sans SC VF', 'Noto Sans SC', ui-sans-serif, system-ui, 'Microsoft YaHei', sans-serif,
+        'Apple Color Emoji', 'Segoe UI Emoji';
 }

@@ -15,9 +15,9 @@ export function createCytoscapeStyle() {
                 height: 'data(nodeDiameter)',
                 'font-size': 'data(fontSize)',
                 'line-height': 1.5,
-                // 与浮空窗输入框同源：拉丁 Consolas、汉字 Noto Sans SC
+                // 字体：项目自带的思源黑体（Source Han Sans SC VF），中英文同一字形
                 // 值受 Cytoscape 的 fontFamily 正则限制：族名只能用双引号
-                'font-family': 'Consolas, "Noto Sans SC", "Microsoft YaHei", monospace',
+                'font-family': '"Source Han Sans SC VF", Consolas, monospace',
                 'background-color': `#f5f5f4`,
                 'border-color': '#78716c',
                 'border-width': 2,
@@ -71,8 +71,8 @@ export function createCytoscapeStyle() {
                 label: 'data(label)',
                 'font-size': 16,
                 'line-height': 1.3,
-                // 与节点、浮空窗输入框同源
-                'font-family': 'Consolas, "Noto Sans SC", "Microsoft YaHei", monospace',
+                // 与节点同一字体
+                'font-family': '"Source Han Sans SC VF", Consolas, monospace',
                 color: '#6b7280',
                 'text-background-color': '#ffffff',
                 'text-background-opacity': 0.75,

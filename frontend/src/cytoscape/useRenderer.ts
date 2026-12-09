@@ -247,6 +247,12 @@ export function useRenderer(containerRef?: Ref<HTMLElement | null>): RendererAPI
         gridBackgroundLayer.getCanvas().style.pointerEvents = 'none' // 鼠标穿透到主画布，否则平移/点击会被本层挡住
         cy.on('render cyCanvas.resize', drawDotGrid) // 视口重绘或画布尺寸变化时重画，保证格点跟随视口对齐
         drawDotGrid() // 首次调用时，主动绘制一次格点背景
+
+        // 画布文字不会随 web 字体加载自动重排，字体就绪后主动重算一次
+        document.fonts.load('16px "Source Han Sans SC VF"').then(
+            () => cy?.style().update(),
+            (error) => console.warn('[useRenderer] 画布字体加载失败，回退到系统字体：', error),
+        )
     }
 
     function destroy(): void {
