@@ -127,4 +127,6 @@ export interface ToolbarEntry extends ToolEntry {
     icon: Component
     /** 悬浮提示文本。 */
     label: string
+    /** 固定快捷键；模式工具栏按位置取数字键，不填此项。 */
+    shortcut?: string
 }

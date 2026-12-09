@@ -16,6 +16,14 @@ export const visibleModeToolIds: readonly ToolId[] = [...toolbarConfig.entries()
     .map(([id]) => id)
 
 /**
+ * 模式工具栏从左到右的快捷键：数字 1 到 9 之后是 0。
+ *
+ * @remarks
+ * 与 {@link toggleModeToolAt} 的位置绑定同一套顺序，数字键多于按钮时静默。
+ */
+export const MODE_TOOL_SHORTCUT_KEYS = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '0'] as const
+
+/**
  * 切换指定工具的激活状态。
  *
  * @param id - 目标工具

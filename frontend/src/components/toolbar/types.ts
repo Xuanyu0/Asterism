@@ -15,4 +15,6 @@ export interface ToolbarButton {
     group?: ToolGroup
     icon: Component
     label: string
+    /** 快捷键提示；无对应按键时缺省。 */
+    shortcut?: string
 }

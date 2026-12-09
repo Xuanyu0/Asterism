@@ -24,7 +24,7 @@
 import { computed } from 'vue'
 
 import { toolbarConfig } from '@/feature-tools/tools/toolbar/config'
-import { toggleTool } from '@/feature-tools/tools/toolbar/toggle_tool'
+import { MODE_TOOL_SHORTCUT_KEYS, toggleTool } from '@/feature-tools/tools/toolbar/toggle_tool'
 import { useToolMediator } from '@/feature-tools/mediator'
 
 import type { ToolId } from '@/feature-tools/types'
@@ -37,15 +37,31 @@ const mediator = useToolMediator()
 
 const activeToolId = computed(() => mediator.activeToolId.value)
 
-const buttons: ToolbarButton[] = [...toolbarConfig.entries()]
-    .filter(([, entry]) => entry.visible !== false)
-    .map(([id, entry]) => ({
+const visibleEntries = [...toolbarConfig.entries()].filter(([, entry]) => entry.visible !== false)
+
+/** 模式按钮在模式工具栏中的位置：数字键按位置绑定，不读工具 id。 */
+const modeIndexById = new Map<ToolId, number>()
+let modeIndex = 0
+for (const [id, entry] of visibleEntries) {
+    if (entry.toolbar === 'mode') {
+        modeIndexById.set(id, modeIndex)
+        modeIndex += 1
+    }
+}
+
+const buttons: ToolbarButton[] = visibleEntries.map(([id, entry]) => {
+    const shortcut =
+        entry.shortcut ?? (entry.toolbar === 'mode' ? MODE_TOOL_SHORTCUT_KEYS[modeIndexById.get(id)!] : undefined)
+
+    return {
         id,
         toolbar: entry.toolbar,
         group: entry.group,
         icon: entry.icon,
         label: entry.label,
-    }))
+        shortcut,
+    }
+})
 
 /** 模式工具栏：随当前操作模式变化，目前是实线组与虚线组。 */
 const modeButtons = buttons.filter((btn) => btn.toolbar === 'mode')

@@ -1,15 +1,25 @@
 <template>
-    <div class="flex items-center gap-2 rounded-xl bg-white px-2 py-1.5 shadow-md">
+    <div class="group flex items-center gap-2 rounded-xl bg-white px-2 py-1.5 shadow-md">
         <template v-for="(btn, index) in buttons" v-bind:key="btn.id">
             <span v-if="isGroupStart(buttons, index)" class="h-8 w-0.5 bg-slate-100"></span>
-            <button
-                class="cursor-pointer rounded-xl border border-slate-200 bg-white px-2 py-2 text-xs whitespace-nowrap shadow-sm transition-all duration-150 hover:bg-blue-100 hover:shadow-sm data-active:translate-y-px data-active:border-blue-200 data-active:bg-blue-200 data-active:shadow-xs"
-                v-bind:data-active="activeToolId === btn.id ? '' : undefined"
-                v-bind:title="btn.label"
-                v-on:click="onClick(btn, $event)"
-            >
-                <component v-bind:is="btn.icon" class="pointer-events-none size-5" />
-            </button>
+            <div class="relative">
+                <button
+                    class="cursor-pointer rounded-xl border border-slate-200 bg-white px-2 py-2 text-xs whitespace-nowrap shadow-sm transition-all duration-150 hover:bg-blue-100 hover:shadow-sm data-active:translate-y-px data-active:border-blue-200 data-active:bg-blue-200 data-active:shadow-xs"
+                    v-bind:data-active="activeToolId === btn.id ? '' : undefined"
+                    v-bind:title="btn.label"
+                    v-on:click="onClick(btn, $event)"
+                >
+                    <component v-bind:is="btn.icon" class="pointer-events-none size-5" />
+                </button>
+                <!-- 快捷键提示：悬停整条工具栏时浮现，位于按钮中心垂直下方 -->
+                <kbd
+                    v-if="btn.shortcut"
+                    aria-hidden="true"
+                    class="pointer-events-none absolute top-[calc(100%+0.5rem)] left-1/2 -translate-x-1/2 font-sans text-[10px] leading-none font-medium text-slate-400 opacity-0 transition-opacity duration-150 group-hover:opacity-100"
+                >
+                    {{ btn.shortcut }}
+                </kbd>
+            </div>
         </template>
     </div>
 </template>

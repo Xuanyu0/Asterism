@@ -12,7 +12,7 @@ import type { Binding } from '@/input/types'
 
 import { useGraphOperation } from '@/graph/use-case/useGraphOperation'
 import { onKey, onPointer, onWheel } from '@/input/binding_builders'
-import { toggleModeToolAt, toggleTool } from './tools/toolbar/toggle_tool'
+import { MODE_TOOL_SHORTCUT_KEYS, toggleModeToolAt, toggleTool } from './tools/toolbar/toggle_tool'
 import { useToolMediator } from './mediator'
 
 import type { Viewport } from '@/views/global-capabilities/viewport'
@@ -52,16 +52,9 @@ export function createGlobalBindingsOfCanvas(dependencies: GlobalBindingsOfCanva
 
         // 模式工具栏绑定
         // 数字 x：切换模式工具栏从左数第 x 个工具；没有对应工具时静默
-        onKey('1', 'press', { run: () => toggleModeToolAt(0) }),
-        onKey('2', 'press', { run: () => toggleModeToolAt(1) }),
-        onKey('3', 'press', { run: () => toggleModeToolAt(2) }),
-        onKey('4', 'press', { run: () => toggleModeToolAt(3) }),
-        onKey('5', 'press', { run: () => toggleModeToolAt(4) }),
-        onKey('6', 'press', { run: () => toggleModeToolAt(5) }),
-        onKey('7', 'press', { run: () => toggleModeToolAt(6) }),
-        onKey('8', 'press', { run: () => toggleModeToolAt(7) }),
-        onKey('9', 'press', { run: () => toggleModeToolAt(8) }),
-        onKey('0', 'press', { run: () => toggleModeToolAt(9) }),
+        ...MODE_TOOL_SHORTCUT_KEYS.map((key, index) =>
+            onKey(key, 'press', { run: () => toggleModeToolAt(index) }),
+        ),
 
         // 固定工具栏绑定
         // D：切换删除工具

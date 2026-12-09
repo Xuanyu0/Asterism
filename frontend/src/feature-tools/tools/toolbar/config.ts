@@ -138,6 +138,7 @@ export const toolbarConfig: ReadonlyMap<ToolId, ToolbarEntry> = new Map<ToolId, 
         toolbar: 'fixed',
         icon: TrashIcon,
         label: '删除',
+        shortcut: 'D',
         handler: () => useDeleteTool(),
         bindings: () => new Map<string, readonly Binding[]>([
             [TOP_TOOL, [
@@ -152,6 +153,7 @@ export const toolbarConfig: ReadonlyMap<ToolId, ToolbarEntry> = new Map<ToolId, 
         toolbar: 'fixed',
         icon: ArrowsPointingOutIcon,
         label: '移动节点',
+        shortcut: 'V',
         handler: () => useMoveNodeTool(),
         bindings: () => new Map<string, readonly Binding[]>([
             [TOP_TOOL, [
