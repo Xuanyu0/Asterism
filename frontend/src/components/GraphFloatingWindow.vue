@@ -505,9 +505,9 @@ function registerWindowRoot(el: Element | ComponentPublicInstance | null): void 
     pointer-events: none;
 }
 
-/* 标签输入字体：拉丁取 Consolas，汉字回退 Noto Sans SC（Consolas 不含 CJK） */
+/* 标签输入字体：中英文统一使用项目自带的思源黑体 */
 .label-input {
-    font-family: Consolas, 'Noto Sans SC', 'Microsoft YaHei', monospace;
+    font-family: 'Source Han Sans SC VF', 'Noto Sans SC', 'Microsoft YaHei', monospace;
 }
 
 /* 尊重系统"减少动态效果"设置：关掉过渡，不影响按键节奏 */
