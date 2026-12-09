@@ -13,10 +13,12 @@
 /*
  * 全局字体栈：默认使用项目自带的思源黑体，系统 Noto Sans SC 作为回退。
  * 覆盖 Tailwind 的 --font-sans 即改变所有未显式指定 font-family 的元素。
- * 等宽场景（浮空窗输入框）在局部声明 Consolas，不经过这里。
+ * 等宽场景经 --font-mono：拉丁保持等宽，中文仍回退思源黑体，避免落到系统宋体。
  */
 @theme {
     --font-sans:
         'Source Han Sans SC VF', 'Noto Sans SC', ui-sans-serif, system-ui, 'Microsoft YaHei', sans-serif,
         'Apple Color Emoji', 'Segoe UI Emoji';
+    --font-mono:
+        ui-monospace, SFMono-Regular, Menlo, Consolas, 'Source Han Sans SC VF', 'Noto Sans SC', monospace;
 }
