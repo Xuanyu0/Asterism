@@ -2,6 +2,9 @@
  * Cytoscape 渲染样式配置。
  */
 
+/** 画布警示色：删除目标与碰撞冲突共用。 */
+const CANVAS_WARNING_COLOR = '#f87171'
+
 /**
  * 创建 Cytoscape 样式配置。
  */
@@ -32,9 +35,12 @@ export function createCytoscapeStyle() {
                 // text-max-width 暂设极大值，本轮只让 \n 生效，不引入软折行
                 'text-wrap': 'wrap' as const,
                 'text-max-width': '9999px',
-                // 过渡同时覆盖标签透明度与元素不透明度；Cytoscape 无缓动函数，一律线性
-                'transition-property': 'text-opacity, opacity',
-                'transition-duration': 150,
+                // 删除高亮常驻警示色，宽度为 0 时不可见；悬停时经宽度过渡出现
+                'outline-color': CANVAS_WARNING_COLOR,
+                'outline-offset': 4,
+                // 过渡同时覆盖标签透明度、元素不透明度与描边宽度；Cytoscape 无缓动函数，一律线性
+                'transition-property': 'text-opacity, opacity, outline-width',
+                'transition-duration': 60,
             },
         },
         {
@@ -80,6 +86,9 @@ export function createCytoscapeStyle() {
                 // 与节点同源：硬换行需要 text-wrap=wrap，软折行阈值暂设极大值
                 'text-wrap': 'wrap' as const,
                 'text-max-width': '9999px',
+                // 删除高亮：线色与箭头色过渡，进入淡入、移出淡出
+                'transition-property': 'line-color, target-arrow-color',
+                'transition-duration': 80,
             },
         },
         {
@@ -114,18 +123,19 @@ export function createCytoscapeStyle() {
                 opacity: 0.5,
             },
         },
-        // 删除目标高亮：只改颜色，不覆盖边框 / 线宽等几何量
+        // 删除目标高亮：节点保留原边框，描边在固定间隙外由 0 长到 4px；边直接换色
         {
-            selector: '.delete-target',
+            selector: 'node.delete-target',
             style: {
-                'border-color': '#ef4444',
+                'outline-width': 4,
+                'outline-style': 'solid',
             },
         },
         {
             selector: 'edge.delete-target',
             style: {
-                'line-color': '#ef4444',
-                'target-arrow-color': '#ef4444',
+                'line-color': CANVAS_WARNING_COLOR,
+                'target-arrow-color': CANVAS_WARNING_COLOR,
             },
         },
         // 边添加起点高亮
@@ -150,7 +160,7 @@ export function createCytoscapeStyle() {
         {
             selector: '.preview-collision',
             style: {
-                'border-color': '#ef4444',
+                'border-color': CANVAS_WARNING_COLOR,
             },
         },
         // 添加节点工具：光标跟随占位节点（半透明表示"预览中"；
