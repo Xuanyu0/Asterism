@@ -114,20 +114,17 @@ export function createCytoscapeStyle() {
                 opacity: 0.5,
             },
         },
-        // 删除目标高亮
+        // 删除目标高亮：只改颜色，不覆盖边框 / 线宽等几何量
         {
             selector: '.delete-target',
             style: {
-                'border-width': 3,
                 'border-color': '#ef4444',
-                'border-style': 'solid',
             },
         },
         {
             selector: 'edge.delete-target',
             style: {
                 'line-color': '#ef4444',
-                width: 4,
                 'target-arrow-color': '#ef4444',
             },
         },
