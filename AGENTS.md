@@ -249,9 +249,8 @@ Asterism
         ⊃  frontend/src/feature-tools/
             ├── types.ts             ≝ 工具系统类型契约接口
             ├── mediator.ts          ≝ 工具生命周期管理的中介者，并且是工具层的【协调者】
-            │                        = { activeToolId, activeHandler, defaultHandler, register, activate, deactivate, onConfirmSelection, onClearSelection, onRightClick, setGlobalBindings, hasGlobalBindings, activeBindings, assertBindingConflicts }
+            │                        = { activeToolId, activeHandler, defaultHandler, register, activate, deactivate, setGlobalBindings, hasGlobalBindings, activeBindings, assertBindingConflicts }
             │                        s.t. 同一时刻一个活跃工具 ∧ (deactivate ⇒ 恢复 default 工具) ∧ ¬存在"无工具"状态
-            │                        s.t. handler 异步拒绝 ⇒ 经 reportToolHandlerRejection 上报  ← 不静默丢弃
             ├── tools/default_tool/  ≝ 无其他工具激活时承接画布点击的默认工具  ← 交互流程：点节点/边 → 浮空窗 → 确认后写入
             ├── tools/toolbar/       ≝ 常驻（操作）工具栏的按钮配置与各工具处理器
             ├── tools/cognition/     ≝ 认知工具的处理器  ← 设计意图见文末附
