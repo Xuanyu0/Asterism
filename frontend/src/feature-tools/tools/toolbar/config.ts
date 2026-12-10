@@ -142,10 +142,16 @@ export const toolbarConfig: ReadonlyMap<ToolId, ToolbarEntry> = new Map<ToolId, 
         handler: () => useDeleteTool(),
         bindings: () => new Map<string, readonly Binding[]>([
             [TOP_TOOL, [
-                // 节点单击：标记待删，再点同一节点才删除
-                onPointer('left', 'click', { hitKind: 'node', run: (data) => useDeleteTool().selectNodeAtPointer(data) }),
-                // 边单击：标记待删，再点同一边才删除
-                onPointer('left', 'click', { hitKind: 'edge', run: (data) => useDeleteTool().selectEdgeAtPointer(data) }),
+                // 悬停节点：立即红色高亮该节点
+                onHover({ hitKind: 'node', run: (data) => useDeleteTool().highlightNodeAtPointer(data) }),
+                // 悬停边：立即红色高亮该边
+                onHover({ hitKind: 'edge', run: (data) => useDeleteTool().highlightEdgeAtPointer(data) }),
+                // 悬停空白：清除高亮
+                onHover({ hitKind: 'unknown', run: () => useDeleteTool().clearHoverHighlight() }),
+                // 节点单击：直接删除该节点
+                onPointer('left', 'click', { hitKind: 'node', run: (data) => useDeleteTool().deleteNodeAtPointer(data) }),
+                // 边单击：直接删除该边
+                onPointer('left', 'click', { hitKind: 'edge', run: (data) => useDeleteTool().deleteEdgeAtPointer(data) }),
             ]],
         ]),
     }],

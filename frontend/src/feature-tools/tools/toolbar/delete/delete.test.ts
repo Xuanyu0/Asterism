@@ -3,6 +3,7 @@
  *
  * @remarks
  * 绑定表已归入族级 config，工具只暴露命令；测试直接构造观测传给命令并断言其行为。
+ * 删除流程为悬停高亮 + 单击即删，不再有二次确认与删除提示。
  */
 
 import { useGraphStore, resetGraphStoreForTests } from '@/graph/graph_store'
@@ -38,12 +39,20 @@ function observe(hit: Hit, position: Point = { x: 0, y: 0 }): EventRuntimeData {
     }
 }
 
+function hoverNode(handler: ReturnType<typeof createDeleteTool>, nodeId: string): void {
+    handler.highlightNodeAtPointer(observe({ kind: 'node', id: nodeId }))
+}
+
+function hoverEdge(handler: ReturnType<typeof createDeleteTool>, edgeId: string): void {
+    handler.highlightEdgeAtPointer(observe({ kind: 'edge', id: edgeId }))
+}
+
 function clickNode(handler: ReturnType<typeof createDeleteTool>, nodeId: string): void | Promise<void> {
-    return handler.selectNodeAtPointer(observe({ kind: 'node', id: nodeId }))
+    return handler.deleteNodeAtPointer(observe({ kind: 'node', id: nodeId }))
 }
 
 function clickEdge(handler: ReturnType<typeof createDeleteTool>, edgeId: string): void | Promise<void> {
-    return handler.selectEdgeAtPointer(observe({ kind: 'edge', id: edgeId }))
+    return handler.deleteEdgeAtPointer(observe({ kind: 'edge', id: edgeId }))
 }
 
 beforeEach(async () => {
@@ -59,12 +68,15 @@ beforeEach(async () => {
     vi.clearAllMocks()
 })
 
-test('命中种类不符：命令空返回，不上报', () => {
+test('命中种类不符：命令空返回，不上报，不改视觉', () => {
     const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
     const tool = createDeleteTool()
 
-    expect(tool.selectNodeAtPointer(observe({ kind: 'edge', id: 'edge-g12' }))).toBeUndefined()
-    expect(tool.selectEdgeAtPointer(observe({ kind: 'unknown' }))).toBeUndefined()
+    expect(tool.deleteNodeAtPointer(observe({ kind: 'edge', id: 'edge-g12' }))).toBeUndefined()
+    expect(tool.deleteEdgeAtPointer(observe({ kind: 'unknown' }))).toBeUndefined()
+    tool.highlightNodeAtPointer(observe({ kind: 'edge', id: 'edge-g12' }))
+    tool.highlightEdgeAtPointer(observe({ kind: 'unknown' }))
+    expect(mockSetOwnerClasses).not.toHaveBeenCalled()
     expect(errorSpy).not.toHaveBeenCalled()
 
     errorSpy.mockRestore()
@@ -82,23 +94,23 @@ describe('createDeleteTool 行为', () => {
         expect(handler.isActive).toBe(true)
     })
 
-    test('首次单击节点标记待定', async () => {
-        await clickNode(handler, 'node-g1')
+    test('悬停节点：立即高亮该节点', () => {
+        hoverNode(handler, 'node-g1')
         expect(mockSetOwnerClasses).toHaveBeenLastCalledWith('delete', ['node-g1'], 'delete-target')
     })
 
-    test('两次单击同一节点确认删除', async () => {
-        // 目标选 node-g2（无同树其他子图的引用节点指向它）
-        await clickNode(handler, 'node-g2')
-        expect(mockSetOwnerClasses).toHaveBeenLastCalledWith('delete', ['node-g2'], 'delete-target')
-        await clickNode(handler, 'node-g2')
-
-        const store = useGraphStore()
-        expect(store.graphView!.nodes.length).toBe(5)
+    test('悬停边：立即高亮该边', () => {
+        hoverEdge(handler, 'edge-g12')
+        expect(mockSetOwnerClasses).toHaveBeenLastCalledWith('delete', ['edge-g12'], 'delete-target')
     })
 
-    test('删除节点级联删除关联边', async () => {
-        await clickNode(handler, 'node-g2')
+    test('悬停空白：清除高亮', () => {
+        hoverNode(handler, 'node-g1')
+        handler.clearHoverHighlight()
+        expect(mockSetOwnerClasses).toHaveBeenLastCalledWith('delete', [], 'delete-target')
+    })
+
+    test('单击节点立即删除', async () => {
         await clickNode(handler, 'node-g2')
 
         const store = useGraphStore()
@@ -106,11 +118,17 @@ describe('createDeleteTool 行为', () => {
         expect(store.graphView!.edges.length).toBe(2)
     })
 
-    test('抽象节点删除：递归删除子图树（子图从 registry 消失，死图不残留）', async () => {
+    test('单击边立即删除', async () => {
+        await clickEdge(handler, 'edge-g12')
+
+        const store = useGraphStore()
+        expect(store.graphView!.edges.length).toBe(3)
+    })
+
+    test('抽象节点删除：单击即递归删除子图树（子图从 registry 消失，死图不残留）', async () => {
         const store = useGraphStore()
         expect(store.graphRegistry.has('sub-golden' as GraphId)).toBe(true)
 
-        await clickNode(handler, 'node-g3')
         await clickNode(handler, 'node-g3')
 
         expect(store.graphView!.nodes.map((n) => n.id)).not.toContain('node-g3')
@@ -119,64 +137,22 @@ describe('createDeleteTool 行为', () => {
         expect(store.graphRegistry.has('sub-golden' as GraphId)).toBe(false)
     })
 
-    test('notification：抽象节点 pending 时文案含"（及其子图）"', async () => {
-        await clickNode(handler, 'node-g3')
-        expect(handler.notification!.message).toContain('（及其子图）')
-    })
-
-    test('notification：非抽象节点 pending 时保持原文案（不含"及其子图"）', async () => {
-        await clickNode(handler, 'node-g1')
-        expect(handler.notification!.message).toBe('再次点击将删除："知识节点A"')
-        expect(handler.notification!.message).not.toContain('（及其子图）')
-    })
-
-    test('两次单击不同节点切换目标', async () => {
-        await clickNode(handler, 'node-g1')
-        await clickNode(handler, 'node-g2')
-        expect(mockSetOwnerClasses).toHaveBeenLastCalledWith('delete', ['node-g2'], 'delete-target')
-    })
-
-    test('单击边时推送边 id，并清掉先前的节点高亮', async () => {
-        await clickNode(handler, 'node-g1')
-        await clickEdge(handler, 'edge-g12')
-        expect(mockSetOwnerClasses).toHaveBeenLastCalledWith('delete', ['edge-g12'], 'delete-target')
-    })
-
-    test('确认删除成功后清空 delete-target 视觉', async () => {
-        await clickNode(handler, 'node-g2')
+    test('删除成功后清空 delete-target 视觉', async () => {
         await clickNode(handler, 'node-g2')
         expect(mockSetOwnerClasses).toHaveBeenLastCalledWith('delete', [], 'delete-target')
     })
 
-    test('deactivate 清空 pending 状态与 delete-target 视觉', async () => {
-        await clickNode(handler, 'node-g1')
+    test('deactivate 清空 delete-target 视觉', () => {
+        hoverNode(handler, 'node-g1')
         handler.deactivate()
         expect(mockSetOwnerClasses).toHaveBeenLastCalledWith('delete', [], 'delete-target')
-        expect(handler.notification).toBeNull()
         expect(handler.isActive).toBe(false)
     })
 
-    test('notification 状态', async () => {
+    test('不再产生删除提示', () => {
+        hoverNode(handler, 'node-g1')
         expect(handler.notification).toBeNull()
+        handler.clearHoverHighlight()
         expect(handler.notification).toBeNull()
-        await clickNode(handler, 'node-g1')
-        expect(handler.notification).not.toBeNull()
-        expect(handler.notification!.visible).toBe(true)
-    })
-
-    test('deactivate 后再次 activate 与新建实例一致：待删目标已清空', async () => {
-        await clickNode(handler, 'node-g1')
-        handler.deactivate()
-        handler.activate()
-
-        const fresh = createDeleteTool()
-        fresh.activate()
-        expect(handler.isActive).toBe(fresh.isActive)
-        expect(handler.notification).toBeNull()
-        expect(fresh.notification).toBeNull()
-
-        // 两击删除语义复位：单次单击仅标记待删，不删除
-        await clickNode(handler, 'node-g1')
-        expect(useGraphStore().graphView!.nodes.length).toBe(6)
     })
 })

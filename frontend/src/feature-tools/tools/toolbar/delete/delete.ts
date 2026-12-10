@@ -1,11 +1,11 @@
 /**
- * 删除工具：支持节点和边的两步确认删除流程。
+ * 删除工具：悬停高亮目标，单击即删除。
  *
  * @remarks
- * 1. 首次点击标记待定目标，第二次点击同一目标确认删除；点击不同目标时切换待定目标。
- * 2. notification 暴露删除确认信息供视图渲染。
+ * 1. 指针悬停节点或边时立刻施加红色高亮；移出元素或悬停空白时清除。
+ * 2. 单击命中的节点或边即执行删除，无需二次确认。
  * 3. 按 deriveNodeForm 分发：抽象节点走 deleteAbstractNode 递归删除整棵子图树，非抽象节点走普通 delete_node。
- * 4. 待定目标的红色高亮由本工具经 renderer.setOwnerClasses 推送（owner `delete` / class `delete-target`）。
+ * 4. 目标高亮由本工具经 renderer.setOwnerClasses 推送（owner `delete` / class `delete-target`）。
  */
 
 import { ref, computed } from 'vue'
@@ -19,15 +19,21 @@ import { deleteAbstractNode, deriveNodeForm } from '@my-project/graph-engine'
 import type { EventRuntimeData } from '@/input/types'
 import type { NodeId, EdgeId } from '@my-project/graph-engine'
 
-import type { ToolId, ToolHandler, ToolNotification } from '../../../types'
+import type { ToolId, ToolHandler } from '../../../types'
 
 /** 删除工具的对外 API：在 ToolHandler 契约上追加供绑定表使用的命令。 */
 export interface DeleteToolAPI extends ToolHandler {
     // ── 供绑定表使用 ──
-    /** 节点单击：未标记则标记待删；再次单击同一节点才执行删除。 */
-    selectNodeAtPointer(data: EventRuntimeData): void | Promise<void>
-    /** 边单击：未标记则标记待删；再次单击同一边才执行删除。 */
-    selectEdgeAtPointer(data: EventRuntimeData): void | Promise<void>
+    /** 节点悬停：红色高亮该节点。 */
+    highlightNodeAtPointer(data: EventRuntimeData): void
+    /** 边悬停：红色高亮该边。 */
+    highlightEdgeAtPointer(data: EventRuntimeData): void
+    /** 悬停空白：清除高亮。 */
+    clearHoverHighlight(): void
+    /** 节点单击：立即删除该节点。 */
+    deleteNodeAtPointer(data: EventRuntimeData): void | Promise<void>
+    /** 边单击：立即删除该边。 */
+    deleteEdgeAtPointer(data: EventRuntimeData): void | Promise<void>
 }
 
 let singleton: DeleteToolAPI | null = null
@@ -48,36 +54,9 @@ export function createDeleteTool(): DeleteToolAPI {
     const id: ToolId = 'delete'
 
     const isActive = ref(false)
-    const pendingDeleteNodeId = ref<NodeId | null>(null)
-    const pendingDeleteEdgeId = ref<EdgeId | null>(null)
 
     const cursorClass = computed<string | null>(() => {
         return isActive.value ? 'cursor-pointer' : null
-    })
-
-    const notification = computed<ToolNotification | null>(() => {
-        if (!isActive.value) return null
-        if (pendingDeleteNodeId.value === null && pendingDeleteEdgeId.value === null) {
-            return null
-        }
-
-        const nodeId = pendingDeleteNodeId.value
-        let targetLabel = '此边'
-        let deletesSubtree = false
-        if (nodeId !== null) {
-            const node = graphStore.graphView?.nodes.find((n) => n.id === nodeId)
-            targetLabel = node?.label ?? '此节点'
-            // 抽象节点（childGraphId 非空）：确认删除将连带子图树
-            deletesSubtree = node?.role === 'knowledge' && deriveNodeForm(node) === 'abstract'
-        }
-
-        return {
-            visible: true,
-            message: deletesSubtree
-                ? `再次点击将删除："${targetLabel}"（及其子图）`
-                : `再次点击将删除："${targetLabel}"`,
-            onCancel: clearPending,
-        }
     })
 
     // ── 生命周期 ──
@@ -87,77 +66,49 @@ export function createDeleteTool(): DeleteToolAPI {
     }
 
     function deactivate(): void {
-        clearPending()
+        clearHoverHighlight()
         isActive.value = false
     }
 
     // ── 供绑定表使用 ──
 
-    function selectNodeAtPointer(data: EventRuntimeData): void | Promise<void> {
+    function highlightNodeAtPointer(data: EventRuntimeData): void {
         const hit = data.pointer.hit
         if (hit.kind !== 'node') return
-        return selectNode(hit.id)
+        setOwnerClasses('delete', [hit.id], 'delete-target')
     }
 
-    function selectEdgeAtPointer(data: EventRuntimeData): void | Promise<void> {
+    function highlightEdgeAtPointer(data: EventRuntimeData): void {
         const hit = data.pointer.hit
         if (hit.kind !== 'edge') return
-        return selectEdge(hit.id)
+        setOwnerClasses('delete', [hit.id], 'delete-target')
+    }
+
+    function clearHoverHighlight(): void {
+        setOwnerClasses('delete', [], 'delete-target')
+    }
+
+    function deleteNodeAtPointer(data: EventRuntimeData): void | Promise<void> {
+        const hit = data.pointer.hit
+        if (hit.kind !== 'node') return
+        return executeDeleteNode(hit.id)
+    }
+
+    function deleteEdgeAtPointer(data: EventRuntimeData): void | Promise<void> {
+        const hit = data.pointer.hit
+        if (hit.kind !== 'edge') return
+        return executeDeleteEdge(hit.id)
     }
 
     // ── 交互语义 ──
 
-    async function selectNode(nodeId: NodeId): Promise<void> {
-        const current = pendingDeleteNodeId.value
-
-        if (current === nodeId) {
-            // 再次点击同一节点即确认删除
-            await executeDeleteNode(nodeId)
-            clearPending()
-            return
-        }
-
-        pendingDeleteNodeId.value = nodeId
-        pendingDeleteEdgeId.value = null
-        pushTargetClasses()
-    }
-
-    async function selectEdge(edgeId: EdgeId): Promise<void> {
-        const current = pendingDeleteEdgeId.value
-
-        if (current === edgeId) {
-            // 再次点击同一边即确认删除
-            await executeDeleteEdge(edgeId)
-            clearPending()
-            return
-        }
-
-        pendingDeleteEdgeId.value = edgeId
-        pendingDeleteNodeId.value = null
-        pushTargetClasses()
-    }
-
-    // ── 内部辅助 ──
-
-    function clearPending(): void {
-        pendingDeleteNodeId.value = null
-        pendingDeleteEdgeId.value = null
-        pushTargetClasses()
-    }
-
-    /** 把待定目标（节点或边，至多一个）推送到渲染层的元素 class 表；无待定目标时推空数组即清除。 */
-    function pushTargetClasses(): void {
-        const ids: string[] = []
-        if (pendingDeleteNodeId.value !== null) ids.push(pendingDeleteNodeId.value)
-        if (pendingDeleteEdgeId.value !== null) ids.push(pendingDeleteEdgeId.value)
-        setOwnerClasses('delete', ids, 'delete-target')
-    }
-
     async function executeDeleteNode(nodeId: NodeId): Promise<void> {
+        clearHoverHighlight()
+
         if (!graphStore.graphView) return
 
         const node = graphStore.graphView.nodes.find((n) => n.id === nodeId)
-        if (!node) return // 防御：节点已不在图中，正常不可达（标记时它还在）
+        if (!node) return // 防御：节点已不在图中，正常不可达
 
         // 抽象节点走引擎 deleteAbstractNode 递归删除整棵子图树；非抽象走普通 delete_node
         if (node.role === 'knowledge' && deriveNodeForm(node) === 'abstract') {
@@ -185,6 +136,8 @@ export function createDeleteTool(): DeleteToolAPI {
     }
 
     async function executeDeleteEdge(edgeId: EdgeId): Promise<void> {
+        clearHoverHighlight()
+
         if (!graphStore.graphView) return
 
         await operations.commitToCurrentGraph(
@@ -215,15 +168,18 @@ export function createDeleteTool(): DeleteToolAPI {
         subTool,
 
         // ── 供绑定表使用 ──
-        selectNodeAtPointer,
-        selectEdgeAtPointer,
+        highlightNodeAtPointer,
+        highlightEdgeAtPointer,
+        clearHoverHighlight,
+        deleteNodeAtPointer,
+        deleteEdgeAtPointer,
 
         // ── 视图消费 ──
         get cursorClass() {
             return cursorClass.value
         },
         get notification() {
-            return notification.value
+            return null
         },
     }
 }
