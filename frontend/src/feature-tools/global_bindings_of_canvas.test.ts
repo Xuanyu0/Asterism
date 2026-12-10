@@ -142,7 +142,7 @@ test('产出 22 条绑定：视口四条、回溯两条、工具切换十四条�
         '9',
         '0',
         'd',
-        'v',
+        'e',
     ])
     expect(bindings.slice(4, 18).map((binding) => binding.when.modifiers)).toEqual([
         'ctrl',

@@ -59,8 +59,8 @@ export function createGlobalBindingsOfCanvas(dependencies: GlobalBindingsOfCanva
         // 固定工具栏绑定
         // D：切换删除工具
         onKey('d', 'press', { run: () => toggleTool('delete') }),
-        // V：切换移动工具
-        onKey('v', 'press', { run: () => toggleTool('move') }),
+        // E：切换移动工具
+        onKey('e', 'press', { run: () => toggleTool('move') }),
 
         // 杂项绑定
         // 右键单击：退出当前工具，任意命中都触发

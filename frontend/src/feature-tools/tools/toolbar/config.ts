@@ -153,7 +153,7 @@ export const toolbarConfig: ReadonlyMap<ToolId, ToolbarEntry> = new Map<ToolId, 
         toolbar: 'fixed',
         icon: ArrowsPointingOutIcon,
         label: '移动节点',
-        shortcut: 'V',
+        shortcut: 'E',
         handler: () => useMoveNodeTool(),
         bindings: () => new Map<string, readonly Binding[]>([
             [TOP_TOOL, [
