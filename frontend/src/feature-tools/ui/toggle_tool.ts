@@ -5,10 +5,10 @@
  * 按钮点击与快捷键共用这一条语义，保证 UI 状态与激活状态同源。
  */
 
-import { useToolMediator } from '../../mediator'
-import { toolbarConfig } from './config'
+import { useToolMediator } from '../mediator'
+import { toolbarConfig } from '../tools/toolbar/config'
 
-import type { ToolId } from '../../types'
+import type { ToolId } from '../types'
 
 /** 当前可见的模式工具 id，顺序即模式工具栏从左到右。 */
 export const visibleModeToolIds: readonly ToolId[] = [...toolbarConfig.entries()]

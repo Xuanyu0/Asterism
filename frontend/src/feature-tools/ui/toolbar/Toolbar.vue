@@ -24,14 +24,14 @@
 import { computed } from 'vue'
 
 import { toolbarConfig } from '@/feature-tools/tools/toolbar/config'
-import { MODE_TOOL_SHORTCUT_KEYS, toggleTool } from '@/feature-tools/tools/toolbar/toggle_tool'
+import { MODE_TOOL_SHORTCUT_KEYS, toggleTool } from '@/feature-tools/ui/toggle_tool'
 import { useToolMediator } from '@/feature-tools/mediator'
 
 import type { ToolId } from '@/feature-tools/types'
-import type { ToolbarButton } from './toolbar/types'
+import type { ToolbarButton } from './types'
 
-import FixedToolbar from './toolbar/FixedToolbar.vue'
-import ModeToolbar from './toolbar/ModeToolbar.vue'
+import FixedToolbar from './child-components/FixedToolbar.vue'
+import ModeToolbar from './child-components/ModeToolbar.vue'
 
 const mediator = useToolMediator()
 

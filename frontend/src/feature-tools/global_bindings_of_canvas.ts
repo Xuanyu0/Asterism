@@ -12,7 +12,7 @@ import type { Binding } from '@/input/types'
 
 import { useGraphOperation } from '@/graph/use-case/useGraphOperation'
 import { onKey, onPointer, onWheel } from '@/input/binding_builders'
-import { MODE_TOOL_SHORTCUT_KEYS, toggleModeToolAt, toggleTool } from './tools/toolbar/toggle_tool'
+import { MODE_TOOL_SHORTCUT_KEYS, toggleModeToolAt, toggleTool } from './ui/toggle_tool'
 import { useToolMediator } from './mediator'
 
 import type { Viewport } from '@/views/global-capabilities/viewport'

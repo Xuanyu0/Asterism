@@ -11,13 +11,13 @@ import { computed, ref, shallowRef, watch, type ShallowRef, type Ref } from 'vue
 import { overlaps } from '@/input/binding_match'
 import { useFloatingWindow } from '@/composables/useFloatingWindow'
 import { DATA_INTEGRITY_PREFIX, reportToolHandlerRejection } from '@/graph/utils/data_integrity_reporter'
-import { createHintBadge } from './binding-ui/hint/hint_badge'
+import { createHintBadge } from './ui/binding-ui/hint/hint_badge'
 import { useDefaultTool } from './tools/default_tool/default_tool'
 import { createDefaultToolBindings } from './tools/default_tool/bindings'
 import { TOP_TOOL } from './types'
 
 import type { ActiveBindings, Binding } from '@/input/types'
-import type { HintBadge } from './binding-ui/hint/hint_badge'
+import type { HintBadge } from './ui/binding-ui/hint/hint_badge'
 import type { Tool, ToolEntry, ToolHandler, ToolId } from './types'
 
 /** useToolMediator 返回的工具中介者 API。 */

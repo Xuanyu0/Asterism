@@ -35,7 +35,7 @@
 
 import type { ToolId } from '@/feature-tools/types'
 
-import type { ToolbarButton } from './types'
+import type { ToolbarButton } from '../types'
 
 defineProps<{
     buttons: ToolbarButton[]
