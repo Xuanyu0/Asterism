@@ -10,7 +10,7 @@ import { computed, ref, shallowRef, watch, type ShallowRef, type Ref } from 'vue
 
 import { overlaps } from '@/input/binding_match'
 import { useFloatingWindow } from '@/composables/useFloatingWindow'
-import { DATA_INTEGRITY_PREFIX, reportToolHandlerRejection } from '@/graph/utils/data_integrity_reporter'
+import { DATA_INTEGRITY_PREFIX } from '@/graph/utils/data_integrity_reporter'
 import { createHintBadge } from './ui/binding-ui/hint/hint_badge'
 import { useDefaultTool } from './tools/default_tool/default_tool'
 import { createDefaultToolBindings } from './tools/default_tool/bindings'
@@ -42,15 +42,6 @@ export interface ToolMediatorAPI {
 
     /** 逐条注册工具配置表；重复 id 会在对应那一条抛错。 */
     registerAll(toolConfigs: Iterable<[ToolId, ToolEntry]>): void
-
-    /** 请求当前激活工具确认选中；转发到工具的同名可选方法。 */
-    onConfirmSelection(): void
-
-    /** 请求当前激活工具清空选中；转发到工具的同名可选方法。 */
-    onClearSelection(): void
-
-    /** 画布右键：取消当前工具。 */
-    onRightClick(): void
 
     /**
      * 写入全局绑定表。
@@ -233,29 +224,6 @@ export function createMediator(): ToolMediatorAPI {
         }
     }
 
-    // ── 语义入口 ──
-
-    function catchHandlerRejection(toolId: ToolId, result: void | Promise<void>): void {
-        if (result instanceof Promise) {
-            result.catch((error: unknown) => {
-                reportToolHandlerRejection(toolId, error)
-            })
-        }
-    }
-
-    // 这两个入口还被通知面板的确认按钮直接调用，不经分派器，故拒绝捕获必须留在中介者内部
-    function onConfirmSelection(): void {
-        catchHandlerRejection(activeToolId.value, activeHandler.value?.onConfirmSelection?.())
-    }
-
-    function onClearSelection(): void {
-        catchHandlerRejection(activeToolId.value, activeHandler.value?.onClearSelection?.())
-    }
-
-    function onRightClick(): void {
-        deactivate()
-    }
-
     // ── 内部私有函数 ──
 
     /**
@@ -282,9 +250,6 @@ export function createMediator(): ToolMediatorAPI {
         registerAll,
         activate,
         deactivate,
-        onConfirmSelection,
-        onClearSelection,
-        onRightClick,
         setGlobalBindings,
         activeBindings,
         assertBindingConflicts,

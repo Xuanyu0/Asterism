@@ -29,17 +29,12 @@ export interface ToolNotification {
     visible: boolean
     message: string
     onCancel(): void
-    /** 是否显示确认入口。通知本身不持有确认回调。 */
-    confirmable?: boolean
     /** 快捷键提示文本，渲染为消息旁的 kbd 徽标。 */
     hint?: string
 }
 
 /**
- * 工具的逻辑实现：标识 + 生命周期 + 子工具声明 + 浮空窗编辑 + 多选意图 + 指针样式 + 通知。
- *
- * @remarks
- * `onConfirmSelection` / `onClearSelection` 为多选会话预留，当前无实现者。
+ * 工具的逻辑实现：标识 + 生命周期 + 子工具声明 + 浮空窗编辑 + 指针样式 + 通知。
  */
 export interface ToolHandler {
     id: ToolId
@@ -68,11 +63,6 @@ export interface ToolHandler {
     updateDraftNode?(patch: Partial<DraftNode>): void
     /** 工具新增的节点的草稿。null 表示无草稿 */
     readonly draftNode?: DraftNode | null
-
-    /** 提交多选集给当前（子）工具使用 */
-    onConfirmSelection?(): void | Promise<void>
-    /** 放弃当前的多选集 */
-    onClearSelection?(): void | Promise<void>
 
     /** 指针样式声明 */
     readonly cursorClass: string | null

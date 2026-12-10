@@ -3,7 +3,7 @@
  *
  * @remarks
  * 用 `createMediator()` 造独立实例，互不依赖执行顺序；`useToolMediator()` 仅在单例用例中使用。
- * 覆盖激活/取消、语义入口、注册项与 activeBindings 双来源返回、子工具组缺失报告、全量冲突断言与提示呈现器建销。
+ * 覆盖激活/取消、注册项与 activeBindings 双来源返回、子工具组缺失报告、全量冲突断言与提示呈现器建销。
  */
 
 import { useGraphStore, resetGraphStoreForTests } from '@/graph/graph_store'
@@ -151,14 +151,6 @@ describe('useToolMediator 激活/取消', () => {
         expect(mediator.activeToolId.value).toBe('default')
         expect(mediator.activeHandler.value.id).toBe('default')
     })
-
-    test('onRightClick 执行 deactivate 并恢复 default', () => {
-        mediator.register('add-real-node', makeEntry(makeHandler('add-real-node')))
-        mediator.activate('add-real-node')
-
-        mediator.onRightClick()
-        expect(mediator.activeToolId.value).toBe('default')
-    })
 })
 
 describe('useToolMediator 提示呈现器建销', () => {
@@ -197,59 +189,6 @@ describe('useToolMediator 提示呈现器建销', () => {
 
         expect(badgeMock.order).toEqual(['create', 'dispose', 'create', 'dispose', 'create'])
         expect(badgeMock.providers.at(-1)!()).not.toContain(bindingA)
-    })
-})
-
-describe('useToolMediator 语义入口', () => {
-    let mediator: ToolMediatorAPI
-
-    beforeEach(() => {
-        mediator = createMediator()
-    })
-
-    test('onConfirmSelection / onClearSelection 转发到工具同名可选方法', () => {
-        const confirm = vi.fn()
-        const clear = vi.fn()
-        mediator.register(
-            'add-real-node',
-            makeEntry(
-                makeHandler('add-real-node', {
-                    onConfirmSelection: confirm,
-                    onClearSelection: clear,
-                }),
-            ),
-        )
-        mediator.activate('add-real-node')
-
-        mediator.onConfirmSelection()
-        mediator.onClearSelection()
-
-        expect(confirm).toHaveBeenCalledTimes(1)
-        expect(clear).toHaveBeenCalledTimes(1)
-    })
-
-    test('转发处兜住 handler 拒绝：经既有 [data-integrity] 通道报告', async () => {
-        const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
-        mediator.register(
-            'add-real-node',
-            makeEntry(
-                makeHandler('add-real-node', {
-                    async onConfirmSelection() {
-                        throw new Error('handler 事件处理异常')
-                    },
-                }),
-            ),
-        )
-        mediator.activate('add-real-node')
-
-        mediator.onConfirmSelection()
-        await Promise.resolve()
-
-        expect(errorSpy).toHaveBeenCalledWith(
-            expect.stringContaining('[data-integrity]'),
-            expect.objectContaining({ message: 'handler 事件处理异常' }),
-        )
-        errorSpy.mockRestore()
     })
 })
 

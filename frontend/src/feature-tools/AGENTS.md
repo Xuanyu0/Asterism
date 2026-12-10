@@ -47,9 +47,6 @@
 ## 多选的具体约定
 
 - 合并方式统一为 `altKey ? union（只加不减） : flip（翻转）`，用 `selection.applyBoxByModifiers` 表达。
-- `onConfirmSelection` 必须幂等（空选中 / 已拾取 / 提交中都是空操作）。
-- `onClearSelection` 只清选中，不退出工具。
-- 确认入口只有一条：装配层调 `mediator.onConfirmSelection()`。
 
 ## 术语注释
 

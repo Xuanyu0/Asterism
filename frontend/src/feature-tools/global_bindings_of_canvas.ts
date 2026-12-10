@@ -4,7 +4,7 @@
  * @remarks
  * 中键的三条绑定只负责开启与结束平移会话；平移锚点与滚轮量取自观测里的渲染坐标与滚动量，不回读输入状态。
  * 反馈由绑定声明为纯数据载荷，分派器在成功后求值并交给出口。
- * 右键与键盘的语义定死在本表：退出工具、确认 / 清空选中、撤销 / 重做。
+ * 右键与键盘的语义定死在本表：退出工具、撤销 / 重做。
  * 长按的重复按下由捕获者过滤，绑定侧不判断 `repeat`。
  */
 
@@ -62,14 +62,10 @@ export function createGlobalBindingsOfCanvas(dependencies: GlobalBindingsOfCanva
         // E：切换移动工具
         onKey('e', 'press', { run: () => toggleTool('move') }),
 
-        // 杂项绑定
+        // 退出当前激活工具
         // 右键单击：退出当前工具，任意命中都触发
-        onPointer('right', 'click', { modifiers: '*', run: () => mediator.onRightClick() }),
-        // Esc：清空当前多选
-        onKey('escape', 'press', { modifiers: '*', run: () => mediator.onClearSelection() }),
-        // Space：确认当前选中
-        onKey('space', 'press', { modifiers: '*', run: () => mediator.onConfirmSelection() }),
-        // Enter：确认当前选中
-        onKey('enter', 'press', { modifiers: '*', run: () => mediator.onConfirmSelection() }),
+        onPointer('right', 'click', { modifiers: '*', run: () => mediator.deactivate() }),
+        // Esc：退出当前激活的工具，回到默认工具
+        onKey('escape', 'press', { modifiers: '*', run: () => mediator.deactivate() }),
     ]
 }

@@ -8,7 +8,7 @@
  * 3. 输入路由：捕获者经分派器按绑定投递，装配层不再转发 Cy 语义事件。
  * 4. 视觉：工具的视觉 class 由工具自己经 renderer 的元素 class 表推送，装配层不持有 class 名。
  * 5. 视口请求：消费 useCanvasFocus 的定位 / 复位请求（消费即清除，保证可重复触发）。
- * 6. 全局快捷键与右键：撤销 / 重做 / Space / Enter 确认选中 / Esc 清空选中 / 右键退出工具，
+ * 6. 全局快捷键与右键：撤销 / 重做 / 右键退出工具，
  *    统一登记在全局绑定表，由输入捕获者投递；控件（输入框、按钮）内的按键不上抛。
  * 7. 提示与错误：业务校验错误与存储错误合并到同一面板，点击面板外关闭。
  * 8. 输入层：画布容器交给输入接线挂载捕获者；相机能力与全局绑定表由装配层创建并注入；
@@ -278,14 +278,6 @@ onBeforeUnmount(() => {
                 </kbd>
             </span>
             <template #actions>
-                <button
-                    v-if="activeNotification?.confirmable"
-                    type="button"
-                    class="btn-secondary delete-cancel-btn"
-                    v-on:click.stop="mediator.onConfirmSelection()"
-                >
-                    确认
-                </button>
                 <button
                     type="button"
                     class="btn-secondary delete-cancel-btn"
