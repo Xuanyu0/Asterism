@@ -36,7 +36,6 @@
 - `GraphModeSelector.vue`：直接 import 编排模块 `operationController` 与 `mediator`。
 - `GraphFloatingWindow.vue`：读 `mediator.defaultHandler`，并调用活跃 handler 的浮空窗回调。
 - `GraphNavigationCard.vue`：使用 `mediator` 与导航用例层 `goToGraph`。
-- `GraphPermanentToolbar.vue`：使用 `mediator` 注册 / 激活 / 取消工具。
 - `SearchPanel.vue`：只读 store（属「只读 store」，仅作对照）。
 
 ---

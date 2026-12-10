@@ -115,6 +115,8 @@ python3 scripts/format_architecture_blocks.py --check
 - 项目级（项目根目录）：[AGENTS.md](AGENTS.md)
 - 引擎：[packages/graph-engine/AGENTS.md](packages/graph-engine/AGENTS.md)
 - 渲染：[frontend/src/cytoscape/AGENTS.md](frontend/src/cytoscape/AGENTS.md)
+- 工具：[frontend/src/feature-tools/AGENTS.md](frontend/src/feature-tools/AGENTS.md)
+- 浮动 UI：[frontend/src/feature-tools/ui/binding-ui/AGENTS.md](frontend/src/feature-tools/ui/binding-ui/AGENTS.md)
 - 组件：[frontend/src/components/AGENTS.md](frontend/src/components/AGENTS.md)
 - 组合式函数：[frontend/src/composables/AGENTS.md](frontend/src/composables/AGENTS.md)
 - 开发工具：[frontend/src/dev/AGENTS.md](frontend/src/dev/AGENTS.md)
@@ -197,7 +199,7 @@ Asterism
     组件与装配层
         ≝  承载视图单元与页面装配的装配层
         =   frontend/src/components/ + frontend/src/views/
-            ├── components/      ≝ 视觉单元
+            ├── components/      ≝ 部分视觉单元
             └── views/Graph.vue  ≝ 承载页面装配的视图组件，并且是前端的【协调者】
         s.t. 装配层渲染 GraphView ⇒ 经 renderer.syncFromGraphData
 
@@ -254,6 +256,8 @@ Asterism
             ├── tools/toolbar/       ≝ 常驻（操作）工具栏的按钮配置与各工具处理器
             ├── tools/cognition/     ≝ 认知工具的处理器  ← 设计意图见文末附
             │                        ⊃ {deconstruct}
+            ├── ui/                  ≝ 工具层自身的界面构件
+            │                        ⊃ {binding-ui/、toggle_tool.ts、toolbar/}  ← 浮动 UI 呈现器 / 工具切换与快捷键 / 常驻操作栏
             └── preview/             ≝ 预览模拟管道
                                      s.t. ¬写持久化 GraphData
         s.t. ¬直接写 GraphData ∧ (写 GraphData ⇒ 经 commitToCurrentGraph ∨ commitBatches) ∧ ¬(存储 GraphData ∨ UI 模式切换)
@@ -362,7 +366,7 @@ Asterism
 
 > 契约：层间依赖**单向向下**：上层可 import 下层，反向禁止；`Runtime` 不得 import 上层，`cytoscape` 不得写 `graph_store`，`graph-engine` 不得 import `frontend`。各层契约以图中 `s.t.` 行为唯一权威表述，代码注释不复述。
 
-**Architecture Graph Last Update At** `2026-11-19`
+**Architecture Graph Last Update At** `2026-12-10`
 
 ### 附：设计意图与约定
 
