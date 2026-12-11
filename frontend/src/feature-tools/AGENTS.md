@@ -12,6 +12,21 @@
 
 输入到达时先问内层；内层没注册/没处理才外传。**外层定义是默认值，内层定义是覆盖**——不要在外层写"某键等于某语义"的工具特有判断。
 
+## 副作用的出口
+
+绑定事件 → 工具闭包判断语义 → 选择副作用出口：
+
+- 写图：`useGraphOperation`
+- 声明持久视觉：`renderer.setOwnerClasses`
+- 逐帧预览：`preview/` 纯函数 + `renderer.syncFromGraphData`
+- 声明临时过渡：`renderer.animateElementStyle`
+
+约束：
+
+- `syncFromGraphData` 只做最终投影，不携带动画；动画的“何时 / 对谁 / 目标 / 时长 / 取消”由工具决定。
+- 能用 GraphData 中间态表达的连续动画走逐帧预览；只存在于 Cytoscape 视觉层的属性走 `animateElementStyle`。
+- class 表达持久状态，动画表达临时过渡；同一属性不要同时由两者赋值。
+
 ## 工具 = 上下文闭包
 
 - `activate()` 初始化状态；`deactivate()` 清状态、清视觉。交互一律声明在 `bindings.ts`，工具不注册监听。

@@ -3,7 +3,7 @@
  *
  * @remarks
  * 1. 左键单击节点选择端点，第二次单击经预览碰撞校验与语义 gate 后创建边。
- * 2. 悬停节点预览目标；悬停到边、空白、起点自身或不合法目标时清空预览并恢复真实图。
+ * 2. 悬停节点预览目标：预览边从出发节点生长到目标；悬停到边、空白、起点自身或不合法目标时清空预览并恢复真实图。
  */
 
 import { ref, computed } from 'vue'
@@ -12,9 +12,11 @@ import { useGraphStore } from '@/graph/graph_store'
 import { useGraphOperation } from '@/graph/use-case/useGraphOperation'
 import { gateEdgeAddition } from '@/graph/use-case/semantic_gate'
 import { useRenderer } from '@/cytoscape/useRenderer'
-import { previewAddEdge } from '@/feature-tools/preview/preview_add_edge'
+import { buildGraphDataSizeStyles } from '@/cytoscape/utils/mapper-utils/size_styles'
+import { previewAddEdge, previewAddEdgeGrowth } from '@/feature-tools/preview/preview_add_edge'
 import { generateEdgeId } from '@my-project/graph-engine'
 
+import type { AddEdgeGrowthPreview } from '@/feature-tools/preview/preview_add_edge'
 import type { EventRuntimeData } from '@/input/types'
 import type { EdgeData, GraphData, NodeId } from '@my-project/graph-engine'
 
@@ -30,6 +32,12 @@ export interface AddEdgeToolAPI extends ToolHandler {
     /** 清空预览并恢复真实图；已选端点的高亮保留。 */
     clearHoverPreview(): void
 }
+
+/** 预览边从出发节点生长到目标节点的固定时长。 */
+const EDGE_GROWTH_DURATION_MS = 160
+
+/** 加边悬停时节点 / 边尺寸变化的过渡参数。 */
+const SIZE_CHANGE_ANIMATION = { durationMs: 100, easing: 'ease-out' as const }
 
 /** 按 `kind:direction` 缓存的懒单例表；首次调用对应参数组合时才创建实例。 */
 const singletons = new Map<string, AddEdgeToolAPI>()
@@ -59,7 +67,14 @@ export function useAddEdgeTool(kind: 'real' | 'virtual', direction: 'directed' |
 export function createAddEdgeTool(kind: 'real' | 'virtual', direction: 'directed' | 'undirected'): AddEdgeToolAPI {
     const graphStore = useGraphStore()
     const operations = useGraphOperation()
-    const { syncFromGraphData, setOwnerClasses, clearAllPreviews } = useRenderer()
+    const {
+        syncFromGraphData,
+        setOwnerClasses,
+        clearAllPreviews,
+        animateNodePosition,
+        stopNodeAnimation,
+        animateElementStyle,
+    } = useRenderer()
     const id: ToolId = `add-${kind}-${direction}-edge`
 
     const isActive = ref(false)
@@ -67,6 +82,9 @@ export function createAddEdgeTool(kind: 'real' | 'virtual', direction: 'directed
 
     /** 当前预览的目标节点。非空即画布处于预览态；清空预览、提交成功与 deactivate 都会把它复位。 */
     const hoverTargetId = ref<NodeId | null>(null)
+
+    /** 生长预览的透明端点 id；非空表示端点动画仍在或尚未清理。 */
+    let growthEndpointId: NodeId | null = null
 
     /** 提交前语义 gate（端点 kind / 环）命中的消息。null 表示无通知。 */
     const gateMessage = ref<string | null>(null)
@@ -97,10 +115,12 @@ export function createAddEdgeTool(kind: 'real' | 'virtual', direction: 'directed
     /** 清除本工具施加的全部 class，画布若停留在预览图则切回真实图。 */
     function deactivate(): void {
         clearAllPreviews('add-edge')
+        stopGrowthAnimation()
 
         if (hoverTargetId.value !== null) {
             hoverTargetId.value = null
             if (graphStore.graphView) {
+                animateGraphDataSizes(graphStore.graphView)
                 syncFromGraphData(graphStore.graphView)
             }
         }
@@ -122,7 +142,10 @@ export function createAddEdgeTool(kind: 'real' | 'virtual', direction: 'directed
     function clearHoverPreview(): void {
         if (hoverTargetId.value === null) return
 
+        stopGrowthAnimation()
+
         if (graphStore.graphView) {
+            animateGraphDataSizes(graphStore.graphView)
             syncFromGraphData(graphStore.graphView)
         }
 
@@ -141,19 +164,21 @@ export function createAddEdgeTool(kind: 'real' | 'virtual', direction: 'directed
             return
         }
 
-        const { previewGraph, valid, sourceCollides, targetCollides } = previewAddEdge(graphStore.graphView, {
+        if (nodeId === hoverTargetId.value) return
+
+        const growth = previewAddEdgeGrowth(graphStore.graphView, {
             sourceId: sourceNodeId.value,
             targetId: nodeId,
             kind,
             direction,
         })
 
-        if (valid === false) {
+        if (growth.valid === false) {
             clearHoverPreview()
             return
         }
 
-        applyHoverPreview(previewGraph, nodeId, sourceCollides, targetCollides)
+        applyHoverPreview(growth, nodeId)
     }
 
     // ── 交互语义 ──
@@ -224,33 +249,51 @@ export function createAddEdgeTool(kind: 'real' | 'virtual', direction: 'directed
 
         if (validation.valid) {
             clearAllPreviews('add-edge')
+            stopGrowthAnimation()
             hoverTargetId.value = null
             sourceNodeId.value = null
         }
         // 失败后保持源节点不变，可继续添加下一条边
     }
 
-    function applyHoverPreview(
-        previewGraph: GraphData,
-        targetId: NodeId,
-        sourceCollides: boolean,
-        targetCollides: boolean,
-    ): void {
+    function applyHoverPreview(growth: AddEdgeGrowthPreview, targetId: NodeId): void {
         if (sourceNodeId.value === null) return
 
-        syncFromGraphData(previewGraph)
+        stopGrowthAnimation()
+        if (growth.endpointId !== null) {
+            growthEndpointId = growth.endpointId
+            setOwnerClasses('add-edge', [growth.endpointId], 'edge-preview-end')
+        }
+        animateGraphDataSizes(growth.previewGraph)
+        syncFromGraphData(growth.previewGraph)
 
         const collidingNodeIds: NodeId[] = []
-        if (sourceCollides) {
+        if (growth.sourceCollides) {
             collidingNodeIds.push(sourceNodeId.value)
         }
-        if (targetCollides) {
+        if (growth.targetCollides) {
             collidingNodeIds.push(targetId)
         }
 
         declareAddEdgeVisuals(collidingNodeIds)
 
+        if (growthEndpointId !== null && growth.from !== null && growth.to !== null) {
+            animateNodePosition(growthEndpointId, growth.from, growth.to, EDGE_GROWTH_DURATION_MS)
+        }
+
         hoverTargetId.value = targetId
+    }
+
+    /** 声明目标图数据的尺寸过渡；随后由调用方同步该图。 */
+    function animateGraphDataSizes(graphData: GraphData): void {
+        animateElementStyle(buildGraphDataSizeStyles(graphData), SIZE_CHANGE_ANIMATION)
+    }
+
+    /** 停止生长端点动画并复位端点记录；无可停对象时静默。 */
+    function stopGrowthAnimation(): void {
+        if (growthEndpointId === null) return
+        stopNodeAnimation(growthEndpointId)
+        growthEndpointId = null
     }
 
     /**

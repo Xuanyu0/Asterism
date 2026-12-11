@@ -15,11 +15,24 @@ import { createAddEdgeTool, useAddEdgeTool } from './add_edge'
 
 import type { Hit, Point, EventRuntimeData } from '@/input/types'
 
-const { mockPreviewAddEdge, mockSyncFromGraphData, mockSetOwnerClasses, mockClearAllPreviews } = vi.hoisted(() => ({
+const {
+    mockPreviewAddEdge,
+    mockPreviewAddEdgeGrowth,
+    mockSyncFromGraphData,
+    mockSetOwnerClasses,
+    mockClearAllPreviews,
+    mockAnimateNodePosition,
+    mockStopNodeAnimation,
+    mockAnimateElementStyle,
+} = vi.hoisted(() => ({
     mockPreviewAddEdge: vi.fn(),
+    mockPreviewAddEdgeGrowth: vi.fn(),
     mockSyncFromGraphData: vi.fn(),
     mockSetOwnerClasses: vi.fn(),
     mockClearAllPreviews: vi.fn(),
+    mockAnimateNodePosition: vi.fn(),
+    mockStopNodeAnimation: vi.fn(),
+    mockAnimateElementStyle: vi.fn(),
 }))
 
 vi.mock('@/cytoscape/useRenderer', () => ({
@@ -27,11 +40,15 @@ vi.mock('@/cytoscape/useRenderer', () => ({
         syncFromGraphData: mockSyncFromGraphData,
         setOwnerClasses: mockSetOwnerClasses,
         clearAllPreviews: mockClearAllPreviews,
+        animateNodePosition: mockAnimateNodePosition,
+        stopNodeAnimation: mockStopNodeAnimation,
+        animateElementStyle: mockAnimateElementStyle,
     }),
 }))
 
 vi.mock('@/feature-tools/preview/preview_add_edge', () => ({
     previewAddEdge: mockPreviewAddEdge,
+    previewAddEdgeGrowth: mockPreviewAddEdgeGrowth,
 }))
 
 /** 由命中构造观测；渲染坐标与模型坐标同值。 */
@@ -80,6 +97,17 @@ beforeEach(async () => {
         valid: true,
         sourceCollides: false,
         targetCollides: false,
+        edgeId: 'edge-preview',
+    }))
+
+    mockPreviewAddEdgeGrowth.mockImplementation(() => ({
+        previewGraph: useGraphStore().graphView,
+        valid: true,
+        sourceCollides: false,
+        targetCollides: false,
+        endpointId: '__add-edge-preview-end',
+        from: { x: 50, y: 200 },
+        to: { x: 350, y: 500 },
     }))
 })
 
@@ -245,7 +273,7 @@ describe('hover 预览', () => {
     test('source 未选中时 hover 不产生预览', () => {
         hoverNode(handler, 'node-g6')
 
-        expect(mockPreviewAddEdge).not.toHaveBeenCalled()
+        expect(mockPreviewAddEdgeGrowth).not.toHaveBeenCalled()
         expect(mockSyncFromGraphData).not.toHaveBeenCalled()
     })
 
@@ -253,7 +281,7 @@ describe('hover 预览', () => {
         await clickNode(handler, 'node-g1')
         hoverNode(handler, 'node-g1')
 
-        expect(mockPreviewAddEdge).not.toHaveBeenCalled()
+        expect(mockPreviewAddEdgeGrowth).not.toHaveBeenCalled()
     })
 
     test('hover 到目标节点切换预览图并重施 source 高亮', async () => {
@@ -264,11 +292,21 @@ describe('hover 预览', () => {
         expect(mockSetOwnerClasses).toHaveBeenCalledWith('add-edge', ['node-g1'], 'edge-source-target')
     })
 
-    test('hover 后 previewAddEdge 以正确 kind/direction 调用', async () => {
+    test('hover 时先声明尺寸过渡，再同步预览图', async () => {
         await clickNode(handler, 'node-g1')
         hoverNode(handler, 'node-g6')
 
-        expect(mockPreviewAddEdge).toHaveBeenCalledWith(useGraphStore().graphView, {
+        expect(mockAnimateElementStyle).toHaveBeenCalled()
+        expect(mockAnimateElementStyle.mock.invocationCallOrder[0]!).toBeLessThan(
+            mockSyncFromGraphData.mock.invocationCallOrder[0]!,
+        )
+    })
+
+    test('hover 后 previewAddEdgeGrowth 以正确 kind/direction 调用', async () => {
+        await clickNode(handler, 'node-g1')
+        hoverNode(handler, 'node-g6')
+
+        expect(mockPreviewAddEdgeGrowth).toHaveBeenCalledWith(useGraphStore().graphView, {
             sourceId: 'node-g1',
             targetId: 'node-g6',
             kind: 'real',
@@ -276,13 +314,38 @@ describe('hover 预览', () => {
         })
     })
 
+    test('hover 目标时启动端点生长动画', async () => {
+        await clickNode(handler, 'node-g1')
+        hoverNode(handler, 'node-g6')
+
+        expect(mockSetOwnerClasses).toHaveBeenCalledWith('add-edge', ['__add-edge-preview-end'], 'edge-preview-end')
+        expect(mockAnimateNodePosition).toHaveBeenCalledWith(
+            '__add-edge-preview-end',
+            { x: 50, y: 200 },
+            { x: 350, y: 500 },
+            expect.any(Number),
+        )
+    })
+
+    test('同一目标重复悬停不重启动画', async () => {
+        await clickNode(handler, 'node-g1')
+        hoverNode(handler, 'node-g6')
+        hoverNode(handler, 'node-g6')
+
+        expect(mockPreviewAddEdgeGrowth).toHaveBeenCalledTimes(1)
+        expect(mockAnimateNodePosition).toHaveBeenCalledTimes(1)
+    })
+
     test('source 碰撞时 preview-collision 集合含 source', async () => {
         await clickNode(handler, 'node-g1')
-        mockPreviewAddEdge.mockReturnValue({
+        mockPreviewAddEdgeGrowth.mockReturnValue({
             previewGraph: useGraphStore().graphView,
             valid: true,
             sourceCollides: true,
             targetCollides: false,
+            endpointId: null,
+            from: null,
+            to: null,
         })
         hoverNode(handler, 'node-g6')
 
@@ -291,11 +354,14 @@ describe('hover 预览', () => {
 
     test('target 碰撞时 preview-collision 集合含 target', async () => {
         await clickNode(handler, 'node-g1')
-        mockPreviewAddEdge.mockReturnValue({
+        mockPreviewAddEdgeGrowth.mockReturnValue({
             previewGraph: useGraphStore().graphView,
             valid: true,
             sourceCollides: false,
             targetCollides: true,
+            endpointId: null,
+            from: null,
+            to: null,
         })
         hoverNode(handler, 'node-g6')
 
@@ -304,11 +370,14 @@ describe('hover 预览', () => {
 
     test('valid=false 时不切换预览图', async () => {
         await clickNode(handler, 'node-g1')
-        mockPreviewAddEdge.mockReturnValue({
+        mockPreviewAddEdgeGrowth.mockReturnValue({
             previewGraph: useGraphStore().graphView,
             valid: false,
             sourceCollides: false,
             targetCollides: false,
+            endpointId: null,
+            from: null,
+            to: null,
         })
         hoverNode(handler, 'node-g6')
 
@@ -320,6 +389,8 @@ describe('hover 预览', () => {
         hoverNode(handler, 'node-g6')
         hoverNone(handler)
 
+        expect(mockStopNodeAnimation).toHaveBeenCalledWith('__add-edge-preview-end')
+        expect(mockAnimateElementStyle).toHaveBeenCalled()
         expect(mockSyncFromGraphData).toHaveBeenLastCalledWith(useGraphStore().graphView)
         expect(mockSetOwnerClasses).toHaveBeenCalledWith('add-edge', ['node-g1'], 'edge-source-target')
         expect(mockSetOwnerClasses).toHaveBeenLastCalledWith('add-edge', [], 'preview-collision')

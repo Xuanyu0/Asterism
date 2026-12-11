@@ -32,6 +32,14 @@ registerPopperExtension()
 // 模块级 renderer 单例引用
 let singleton: RendererAPI | null = null
 
+/** 临时样式过渡的选项；缺省采用 Cytoscape 的默认动画参数。 */
+export interface ElementStyleAnimationOptions {
+    /** 时长（毫秒）；缺省 400ms。 */
+    durationMs?: number
+    /** 缓动；缺省 linear。 */
+    easing?: cytoscape.Css.TransitionTimingFunction
+}
+
 /**
  * useRenderer 返回的 API 接口。
  *
@@ -95,6 +103,43 @@ interface RendererAPI {
      * @param nodeId - 目标节点 ID
      */
     getNodePosition(nodeId: string): NodePosition | null
+
+    /**
+     * 把节点瞬时放到起点，再以固定时长先快后慢地移动到终点。
+     *
+     * @remarks
+     * 节点不在当前渲染中时静默返回；同一节点上的既有动画会先停止。
+     * 只动位置，不改 GraphData；供预览层让边端点生长。
+     *
+     * @param nodeId - 目标节点 ID
+     * @param from - 动画起点（模型坐标）
+     * @param to - 动画终点（模型坐标）
+     * @param durationMs - 动画时长（毫秒）
+     */
+    animateNodePosition(nodeId: string, from: NodePosition, to: NodePosition, durationMs: number): void
+
+    /**
+     * 停止节点上正在运行的动画。
+     *
+     * @param nodeId - 目标节点 ID
+     */
+    stopNodeAnimation(nodeId: string): void
+
+    /**
+     * 将元素样式从当前渲染值过渡到目标值。
+     *
+     * @remarks
+     * 临时过渡：动画期间写 bypass，结束或取消时由本层移除，不改变 GraphData。
+     * 调用方负责何时开始、何时换目标；同一元素重复调用会替换上一次过渡。
+     * 调用方应在 `syncFromGraphData` 前调用，使过渡起点仍是旧样式。
+     *
+     * @param targets - 元素 ID → 目标样式
+     * @param options - 时长与缓动
+     */
+    animateElementStyle(
+        targets: ReadonlyMap<string, Readonly<Record<string, number | string>>>,
+        options?: ElementStyleAnimationOptions,
+    ): void
 
     /**
      * 把某 owner 的一类视觉声明写入元素 class 表。
@@ -217,6 +262,9 @@ export function useRenderer(containerRef?: Ref<HTMLElement | null>): RendererAPI
     /** 各个工具独立拥有的元素 class 表：工具 → class 名 → 携带该 class 的元素 ID。 */
     const elementClassesByOwner = new Map<string, Map<string, Set<string>>>()
 
+    /** 正在进行的临时样式动画：元素 ID → 过渡属性名 + 本次动画令牌（防止旧动画结束时误清新动画）。 */
+    const activeStyleAnimations = new Map<string, { names: string; token: symbol }>()
+
     function mount(): void {
         const container = containerRef?.value
         if (!container) {
@@ -266,6 +314,7 @@ export function useRenderer(containerRef?: Ref<HTMLElement | null>): RendererAPI
         }
 
         elementClassesByOwner.clear()
+        activeStyleAnimations.clear()
     }
 
     function syncFromGraphData(graphData: GraphData): void {
@@ -326,6 +375,29 @@ export function useRenderer(containerRef?: Ref<HTMLElement | null>): RendererAPI
 
         const pos = el.position()
         return { x: pos.x, y: pos.y }
+    }
+
+    function animateNodePosition(nodeId: string, from: NodePosition, to: NodePosition, durationMs: number): void {
+        if (!cy) {
+            return
+        }
+
+        const el = cy.getElementById(nodeId)
+        if (el.length === 0) {
+            return
+        }
+
+        el.stop()
+        el.position(from)
+        el.animate({ position: to }, { duration: durationMs, easing: 'ease-out' })
+    }
+
+    function stopNodeAnimation(nodeId: string): void {
+        if (!cy) {
+            return
+        }
+
+        cy.getElementById(nodeId).stop()
     }
 
     function resetView(): void {
@@ -446,6 +518,82 @@ export function useRenderer(containerRef?: Ref<HTMLElement | null>): RendererAPI
         cy?.zoom({ level, renderedPosition: anchor })
     }
 
+    // ── 私有辅助：临时样式动画 ──
+
+    /** 把目标样式从当前渲染值过渡过去；数值与当前相等时不重复动画。 */
+    function animateElementStyle(
+        targets: ReadonlyMap<string, Readonly<Record<string, number | string>>>,
+        options: ElementStyleAnimationOptions = {},
+    ): void {
+        if (!cy) {
+            return
+        }
+
+        for (const [id, target] of targets) {
+            const element = cy.getElementById(id)
+            if (element.length === 0) {
+                activeStyleAnimations.delete(id)
+                continue
+            }
+
+            const active = activeStyleAnimations.get(id)
+            if (active) {
+                element.stop()
+            }
+
+            const changed = collectChangedStyle(element, target)
+            if (changed === null) {
+                if (active) {
+                    element.removeStyle(active.names)
+                    activeStyleAnimations.delete(id)
+                }
+                continue
+            }
+
+            const names = Object.keys(changed).join(' ')
+            const token = Symbol(id)
+            activeStyleAnimations.set(id, { names, token })
+            element.animate(
+                { style: changed },
+                {
+                    duration: options.durationMs,
+                    easing: options.easing,
+                    complete: () => finishStyleAnimation(id, token),
+                },
+            )
+        }
+    }
+
+    /** 过滤出与当前渲染值不同的样式项；全部相同则返回 null。 */
+    function collectChangedStyle(
+        element: ReturnType<Core['getElementById']>,
+        target: Readonly<Record<string, number | string>>,
+    ): Record<string, number | string> | null {
+        const changed: Record<string, number | string> = {}
+
+        for (const [property, value] of Object.entries(target)) {
+            if (typeof value === 'number' && element.numericStyle(property) === value) {
+                continue
+            }
+            changed[property] = value
+        }
+
+        return Object.keys(changed).length === 0 ? null : changed
+    }
+
+    /** 临时样式动画结束：仅当该 id 仍是本次动画时移除临时样式。 */
+    function finishStyleAnimation(id: string, token: symbol): void {
+        const active = activeStyleAnimations.get(id)
+        if (!active || active.token !== token) return
+
+        activeStyleAnimations.delete(id)
+        if (!cy) return
+
+        const element = cy.getElementById(id)
+        if (element.length === 0) return
+        element.removeStyle(active.names)
+    }
+
     // ── 私有辅助：元素 class 表 ──
 
     /**
@@ -545,6 +693,9 @@ export function useRenderer(containerRef?: Ref<HTMLElement | null>): RendererAPI
         centerOnElement,
         resetView,
         getNodePosition,
+        animateNodePosition,
+        stopNodeAnimation,
+        animateElementStyle,
         setOwnerClasses,
         clearAllPreviews,
         attachPopper,

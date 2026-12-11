@@ -4,7 +4,7 @@
 
 import { createGoldenTestGraphV2 } from '@/dev/test_case_factory'
 import * as medium from '@/persistence/medium/indexed_db'
-import { previewAddEdge } from './preview_add_edge'
+import { previewAddEdge, previewAddEdgeGrowth } from './preview_add_edge'
 
 import type { EdgeData, GraphData, GraphId, NodeData, NodeId } from '@my-project/graph-engine'
 
@@ -188,3 +188,63 @@ function node(id: string, x: number, y: number): NodeData {
         position: { x, y },
     }
 }
+
+describe('previewAddEdgeGrowth', () => {
+    let golden: GraphData
+
+    beforeEach(async () => {
+        await medium.resetMediumForTests()
+        golden = await createGoldenTestGraphV2()
+    })
+
+    test('valid：追加透明端点并把新增边改为指向端点', () => {
+        const result = previewAddEdgeGrowth(golden, {
+            sourceId: 'node-g1' as NodeId,
+            targetId: 'node-g6' as NodeId,
+            kind: 'real',
+            direction: 'directed',
+        })
+
+        expect(result.valid).toBe(true)
+        expect(result.endpointId).not.toBeNull()
+
+        const endpoint = result.previewGraph.nodes.find((node) => node.id === result.endpointId)
+        expect(endpoint).toBeDefined()
+        expect(endpoint?.label).toBe('')
+        expect(endpoint?.position).toEqual({ x: 350, y: 500 })
+
+        const addedEdge = result.previewGraph.edges.find(
+            (edge) => edge.source === 'node-g1' && edge.target === result.endpointId,
+        )
+        expect(addedEdge).toBeDefined()
+        expect(result.from).toEqual({ x: 50, y: 200 })
+        expect(result.to).toEqual({ x: 350, y: 500 })
+    })
+
+    test('端点克隆目标 degree，预览边宽与最终一致', () => {
+        const result = previewAddEdgeGrowth(golden, {
+            sourceId: 'node-g1' as NodeId,
+            targetId: 'node-g6' as NodeId,
+            kind: 'real',
+            direction: 'directed',
+        })
+
+        const endpoint = result.previewGraph.nodes.find((node) => node.id === result.endpointId)
+        const target = result.previewGraph.nodes.find((node) => node.id === 'node-g6')
+        expect(endpoint?.degree).toBe(target?.degree)
+    })
+
+    test('valid=false 时端点与动画位置为 null', () => {
+        const result = previewAddEdgeGrowth(golden, {
+            sourceId: 'node-g1' as NodeId,
+            targetId: 'node-missing' as NodeId,
+            kind: 'real',
+            direction: 'directed',
+        })
+
+        expect(result.valid).toBe(false)
+        expect(result.endpointId).toBeNull()
+        expect(result.from).toBeNull()
+        expect(result.to).toBeNull()
+    })
+})

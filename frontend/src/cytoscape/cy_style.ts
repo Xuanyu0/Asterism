@@ -38,9 +38,9 @@ export function createCytoscapeStyle() {
                 // 删除高亮常驻警示色，宽度为 0 时不可见；悬停时经宽度过渡出现
                 'outline-color': CANVAS_WARNING_COLOR,
                 'outline-offset': 4,
-                // 过渡同时覆盖标签透明度、元素不透明度与描边宽度；Cytoscape 无缓动函数，一律线性
+                // 尺寸变化由渲染层显式动画处理；过渡只覆盖标签透明度、元素不透明度与描边宽度
                 'transition-property': 'text-opacity, opacity, outline-width',
-                'transition-duration': 60,
+                'transition-duration': 90,
             },
         },
         {
@@ -86,7 +86,7 @@ export function createCytoscapeStyle() {
                 // 与节点同源：硬换行需要 text-wrap=wrap，软折行阈值暂设极大值
                 'text-wrap': 'wrap' as const,
                 'text-max-width': '9999px',
-                // 删除高亮：线色与箭头色过渡，进入淡入、移出淡出
+                // 线宽变化由渲染层显式动画处理；过渡只覆盖线色与箭头色
                 'transition-property': 'line-color, target-arrow-color',
                 'transition-duration': 80,
             },
@@ -171,6 +171,14 @@ export function createCytoscapeStyle() {
             selector: '.add-node-preview',
             style: {
                 opacity: 0.5,
+                events: 'no' as const,
+            },
+        },
+        // 加边预览：生长端点完全透明，只给预览边提供端点裁剪与箭头落点
+        {
+            selector: '.edge-preview-end',
+            style: {
+                opacity: 0,
                 events: 'no' as const,
             },
         },

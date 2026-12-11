@@ -4,7 +4,7 @@
  *
  * @remarks
  * 1. 启动时序：先注册全量图并启动校验，再恢复上次视图根图（无则兜底创建）并载入视图，最后挂载 renderer。
- * 2. 渲染同步：订阅 `graphStore.graphView`，引用替换即经 `syncFromGraphData` 重绘。
+ * 2. 渲染同步：订阅 `graphStore.graphView`，引用替换时先声明尺寸过渡，再经 `syncFromGraphData` 重绘。
  * 3. 输入路由：捕获者经分派器按绑定投递，装配层不再转发 Cy 语义事件。
  * 4. 视觉：工具的视觉 class 由工具自己经 renderer 的元素 class 表推送，装配层不持有 class 名。
  * 5. 视口请求：消费 useCanvasFocus 的定位 / 复位请求（消费即清除，保证可重复触发）。
@@ -25,6 +25,7 @@ import { useGraphOperation } from '@/graph/use-case/useGraphOperation'
 import { loadRenderHintDismissed, saveRenderHintDismissed } from '@/persistence'
 
 import { useRenderer } from '@/cytoscape/useRenderer.ts'
+import { buildGraphDataSizeStyles } from '@/cytoscape/utils/mapper-utils/size_styles'
 import { useCanvasFocus } from '@/composables/useCanvasFocus'
 
 import { useToolMediator } from '@/feature-tools/mediator'
@@ -169,7 +170,7 @@ onMounted(async () => {
 })
 
 /**
- * graphView 引用替换后重绘画布。
+ * graphView 引用替换后先声明尺寸过渡，再重绘画布。
  */
 watch(
     () => graphStore.graphView,
@@ -178,6 +179,7 @@ watch(
             return
         }
 
+        renderer.animateElementStyle(buildGraphDataSizeStyles(newGraph))
         renderer.syncFromGraphData(newGraph)
     },
 )
