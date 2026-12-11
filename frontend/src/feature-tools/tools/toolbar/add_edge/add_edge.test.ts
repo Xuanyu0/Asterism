@@ -189,25 +189,21 @@ describe('两次点击添加边', () => {
         })
     })
 
-    test('添加成功后清空预览并复位 source', async () => {
+    test('添加成功后保留起点，可直接继续加边', async () => {
         await clickNode(handler, 'node-g1')
         await clickNode(handler, 'node-g6')
 
-        expect(mockClearAllPreviews).toHaveBeenCalledWith('add-edge')
-        await clickNode(handler, 'node-g2')
-        expect(mockSetOwnerClasses).toHaveBeenCalledWith('add-edge', ['node-g2'], 'edge-source-target')
-    })
-
-    test('第二次可继续加边', async () => {
-        await clickNode(handler, 'node-g1')
-        await clickNode(handler, 'node-g6')
         const store1 = useGraphStore()
         expect(store1.graphView!.edges.length).toBe(5)
+        expect(handler.cursorClass).toBe('cursor-cell')
 
-        await clickNode(handler, 'node-g1')
         await clickNode(handler, 'node-g3')
+
         const store2 = useGraphStore()
         expect(store2.graphView!.edges.length).toBe(6)
+        expect(store2.graphView!.edges.some((edge) => edge.source === 'node-g1' && edge.target === 'node-g3')).toBe(
+            true,
+        )
     })
 
     test('点击 source 自身被忽略（不创建自环）', async () => {

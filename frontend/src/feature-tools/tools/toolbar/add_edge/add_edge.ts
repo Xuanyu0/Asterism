@@ -2,7 +2,7 @@
  * 添加边工具：支持实/虚边和有向/无向边四种变体。
  *
  * @remarks
- * 1. 左键单击节点选择端点，第二次单击经预览碰撞校验与语义 gate 后创建边。
+ * 1. 左键单击节点选择起点，之后单击其他节点经碰撞校验与语义 gate 后创建边；成功后保留起点，可继续加边。
  * 2. 悬停节点预览目标：预览边从出发节点生长到目标；悬停到边、空白、起点自身或不合法目标时清空预览并恢复真实图。
  */
 
@@ -248,12 +248,11 @@ export function createAddEdgeTool(kind: 'real' | 'virtual', direction: 'directed
         )
 
         if (validation.valid) {
-            clearAllPreviews('add-edge')
             stopGrowthAnimation()
             hoverTargetId.value = null
-            sourceNodeId.value = null
+            // 起点保持选中：sourceNodeId 不清空，source 高亮由 owner class 表在同步后重放
         }
-        // 失败后保持源节点不变，可继续添加下一条边
+        // 失败后同样保持起点不变，可继续重试或添加下一条边
     }
 
     function applyHoverPreview(growth: AddEdgeGrowthPreview, targetId: NodeId): void {
