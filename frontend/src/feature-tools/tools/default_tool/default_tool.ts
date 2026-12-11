@@ -12,10 +12,14 @@ import { useGraphOperation } from '@/graph/use-case/useGraphOperation'
 import { useCanvasFocus } from '@/composables/useCanvasFocus'
 import { useFloatingWindow } from '@/composables/useFloatingWindow'
 import { useRenderer } from '@/cytoscape/useRenderer'
+import { CANVAS_NODE_FOCUS_TEXT_OPACITY, CANVAS_NODE_TEXT_OPACITY } from '@/cytoscape/cy_style'
 
 import type { EventRuntimeData } from '@/input/types'
 import type { NodeData, EdgeData, KnowledgeNodeData, NodeId, EdgeId } from '@my-project/graph-engine'
 import type { ToolHandler, ToolId } from '../../types'
+
+/** 标签聚焦的过渡参数。 */
+const LABEL_FOCUS_ANIMATION = { durationMs: 150, easing: 'ease-out' as const }
 
 /** 默认工具的对外 API：在 ToolHandler 契约上追加供绑定表使用的命令与视图消费成员。 */
 export interface DefaultToolAPI extends ToolHandler {
@@ -52,10 +56,13 @@ export function createDefaultTool(): DefaultToolAPI {
     const operations = useGraphOperation()
     const canvasFocus = useCanvasFocus()
     const floatingWindow = useFloatingWindow()
-    const { setOwnerClasses } = useRenderer()
+    const { setOwnerClasses, animateElementStyle } = useRenderer()
     const id: ToolId = 'default'
 
     const isActive = ref(false)
+
+    /** 当前聚焦的节点；null 表示没有。用于离开时声明反向过渡。 */
+    let focusedElementId: string | null = null
 
     // ── 生命周期 ──
 
@@ -211,7 +218,24 @@ export function createDefaultTool(): DefaultToolAPI {
     }
 
     function applyFocus(elementId: string | null): void {
+        if (focusedElementId === elementId) return
+
+        if (focusedElementId !== null) {
+            animateElementStyle(
+                new Map([[focusedElementId, { 'text-opacity': CANVAS_NODE_TEXT_OPACITY }]]),
+                LABEL_FOCUS_ANIMATION,
+            )
+        }
+
+        if (elementId !== null) {
+            animateElementStyle(
+                new Map([[elementId, { 'text-opacity': CANVAS_NODE_FOCUS_TEXT_OPACITY }]]),
+                LABEL_FOCUS_ANIMATION,
+            )
+        }
+
         setOwnerClasses('hover', elementId === null ? [] : [elementId], 'label-focus')
+        focusedElementId = elementId
     }
 
     // ── 公开 API ──

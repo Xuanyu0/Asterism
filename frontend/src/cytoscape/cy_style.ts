@@ -11,6 +11,10 @@ export const CANVAS_EDGE_BASE_COLOR = '#ccc'
 /** 删除高亮的节点描边宽度。 */
 export const CANVAS_DELETE_OUTLINE_WIDTH = 4
 
+/** 节点标签的默认透明度与聚焦透明度。 */
+export const CANVAS_NODE_TEXT_OPACITY = 0.6
+export const CANVAS_NODE_FOCUS_TEXT_OPACITY = 1
+
 /**
  * 创建 Cytoscape 样式配置。
  */
@@ -34,7 +38,7 @@ export function createCytoscapeStyle() {
                 'text-valign': 'center' as const,
                 'text-halign': 'center' as const,
                 color: '#374151',
-                'text-opacity': 0.6,
+                'text-opacity': CANVAS_NODE_TEXT_OPACITY,
                 'text-outline-color': '#f5f5f4',
                 'text-outline-width': 2,
                 // 标签硬换行：Cytoscape 只在 text-wrap=wrap 时按 \n 分行；
@@ -44,15 +48,15 @@ export function createCytoscapeStyle() {
                 // 删除高亮常驻警示色，宽度为 0 时不可见；悬停时由工具显式动画到描边宽度
                 'outline-color': CANVAS_WARNING_COLOR,
                 'outline-offset': 4,
-                // 过渡只覆盖标签透明度与元素不透明度；尺寸与删除描边由工具声明显式动画
-                'transition-property': 'text-opacity, opacity',
+                // 过渡只覆盖元素不透明度；尺寸、描边与标签透明度由工具声明显式动画
+                'transition-property': 'opacity',
                 'transition-duration': 90,
             },
         },
         {
             selector: 'node.label-focus',
             style: {
-                'text-opacity': 1,
+                'text-opacity': CANVAS_NODE_FOCUS_TEXT_OPACITY,
             },
         },
         {
