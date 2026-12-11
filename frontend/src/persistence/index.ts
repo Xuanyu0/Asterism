@@ -13,6 +13,7 @@ export {
     saveNavCardPosition,
     loadNavCardPosition,
 } from './categories/view_state'
+export { saveRenderHintDismissed, loadRenderHintDismissed } from './categories/ui_state'
 
 export type { GraphExportEnvelope, GraphExportFormatVersion } from './coordination/import_export_graphs'
 export type { ReadResult } from './categories/graph_data'

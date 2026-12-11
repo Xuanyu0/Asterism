@@ -22,6 +22,7 @@ import { ref, computed, onMounted, onBeforeUnmount, watch } from 'vue'
 import { useGraphStore } from '@/graph/graph_store'
 import { useLifecycle } from '@/graph/use-case/useLifecycle'
 import { useGraphOperation } from '@/graph/use-case/useGraphOperation'
+import { loadRenderHintDismissed, saveRenderHintDismissed } from '@/persistence'
 
 import { useRenderer } from '@/cytoscape/useRenderer.ts'
 import { useCanvasFocus } from '@/composables/useCanvasFocus'
@@ -32,6 +33,7 @@ import { createGlobalBindingsOfCanvas } from '@/feature-tools/global_bindings_of
 import Toolbar from '@/feature-tools/ui/toolbar/Toolbar.vue'
 
 import { useCanvasViewport } from './global-capabilities/viewport'
+import { detectRenderHardware } from './env_detect/render_hardware'
 import { useInputWiring } from './input_wiring'
 
 import GraphNodeWindow from '@/components/GraphFloatingWindow.vue'
@@ -109,6 +111,24 @@ const errorPanelVisible = computed(() => storageErrorMessage.value !== null || c
  * 同前：错误消息统一时一并处理
  */
 const saveNoticeVisible = ref(false)
+
+/**
+ * 渲染硬件提示：启动时检测一次实际承担合成的 GPU。
+ *
+ * @remarks
+ * 非独显（非 NVIDIA / AMD）合成高分辨率画面时，拖拽容易掉帧。
+ * 移动端不提示。提示只在启动时判断一次；用户可忽略本次，或选择不再显示（持久化到 UI 状态）。
+ */
+const renderHintVisible = ref(detectRenderHardware().shouldWarn && !loadRenderHintDismissed())
+
+function dismissRenderHint(): void {
+    renderHintVisible.value = false
+}
+
+function neverShowRenderHint(): void {
+    saveRenderHintDismissed(true)
+    renderHintVisible.value = false
+}
 
 const activeNotification = computed(() => mediator.activeHandler.value?.notification ?? null)
 
@@ -265,6 +285,22 @@ onBeforeUnmount(() => {
         </NotificationPanel>
 
         <!--
+            渲染硬件提示：非独显合成时提醒用户。
+            「忽略」仅关本次，「不再显示」持久化到 UI 状态。
+            不给跳转链接，避免耦合具体平台设置。
+        -->
+        <NotificationPanel v-bind:visible="renderHintVisible" accent="blue">
+            <div class="render-hint">
+                <p class="render-hint-text">注意：当前画布可能由非独显进行渲染，可能导致高分辨率下掉帧的现象。</p>
+                <p class="render-hint-text">若你的设备拥有独立显卡，请为浏览器配置高性能方案。</p>
+                <div class="render-hint-actions">
+                    <button type="button" class="render-hint-button" v-on:click="dismissRenderHint">忽略</button>
+                    <button type="button" class="render-hint-button" v-on:click="neverShowRenderHint">不再显示</button>
+                </div>
+            </div>
+        </NotificationPanel>
+
+        <!--
             工具通知面板：由活跃 handler 的 notification 字段驱动，
             渲染 handler 自包含的完整消息文本。
         -->
@@ -321,5 +357,39 @@ onBeforeUnmount(() => {
     padding: 6px 14px;
     border-radius: 6px;
     font-size: 13px;
+}
+
+.render-hint {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+
+.render-hint-text {
+    margin: 0;
+    color: #334155;
+    font-size: 13px;
+    line-height: 1.5;
+}
+
+.render-hint-actions {
+    display: flex;
+    gap: 8px;
+    margin-top: 2px;
+}
+
+.render-hint-button {
+    padding: 4px 14px;
+    border: 1px solid #cbd5e1;
+    border-radius: 6px;
+    background: #fff;
+    color: #334155;
+    font-size: 13px;
+    line-height: 1.4;
+    cursor: pointer;
+}
+
+.render-hint-button:hover {
+    background: #f1f5f9;
 }
 </style>
