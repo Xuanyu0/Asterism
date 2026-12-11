@@ -3,7 +3,13 @@
  */
 
 /** 画布警示色：删除目标与碰撞冲突共用。 */
-const CANVAS_WARNING_COLOR = '#f87171'
+export const CANVAS_WARNING_COLOR = '#f87171'
+
+/** 边的默认线色与箭头色。 */
+export const CANVAS_EDGE_BASE_COLOR = '#ccc'
+
+/** 删除高亮的节点描边宽度。 */
+export const CANVAS_DELETE_OUTLINE_WIDTH = 4
 
 /**
  * 创建 Cytoscape 样式配置。
@@ -35,11 +41,11 @@ export function createCytoscapeStyle() {
                 // text-max-width 暂设极大值，本轮只让 \n 生效，不引入软折行
                 'text-wrap': 'wrap' as const,
                 'text-max-width': '9999px',
-                // 删除高亮常驻警示色，宽度为 0 时不可见；悬停时经宽度过渡出现
+                // 删除高亮常驻警示色，宽度为 0 时不可见；悬停时由工具显式动画到描边宽度
                 'outline-color': CANVAS_WARNING_COLOR,
                 'outline-offset': 4,
-                // 尺寸变化由渲染层显式动画处理；过渡只覆盖标签透明度、元素不透明度与描边宽度
-                'transition-property': 'text-opacity, opacity, outline-width',
+                // 过渡只覆盖标签透明度与元素不透明度；尺寸与删除描边由工具声明显式动画
+                'transition-property': 'text-opacity, opacity',
                 'transition-duration': 90,
             },
         },
@@ -70,7 +76,7 @@ export function createCytoscapeStyle() {
             selector: 'edge',
             style: {
                 width: 'data(edgeWidth)',
-                'line-color': '#ccc',
+                'line-color': CANVAS_EDGE_BASE_COLOR,
                 'curve-style': 'bezier',
                 'arrow-scale': 1.4,
                 // 边标签：与节点同源 data(label)；白底半透明保证跨线可读
@@ -86,9 +92,6 @@ export function createCytoscapeStyle() {
                 // 与节点同源：硬换行需要 text-wrap=wrap，软折行阈值暂设极大值
                 'text-wrap': 'wrap' as const,
                 'text-max-width': '9999px',
-                // 线宽变化由渲染层显式动画处理；过渡只覆盖线色与箭头色
-                'transition-property': 'line-color, target-arrow-color',
-                'transition-duration': 80,
             },
         },
         {
@@ -106,7 +109,7 @@ export function createCytoscapeStyle() {
         {
             selector: 'edge.edge-directed',
             style: {
-                'target-arrow-color': '#ccc',
+                'target-arrow-color': CANVAS_EDGE_BASE_COLOR,
                 'target-arrow-shape': 'triangle',
             },
         },
@@ -123,11 +126,11 @@ export function createCytoscapeStyle() {
                 opacity: 0.5,
             },
         },
-        // 删除目标高亮：节点保留原边框，描边在固定间隙外由 0 长到 4px；边直接换色
+        // 删除目标高亮：节点保留原边框，描边在固定间隙外由 0 长到 4px；边换线色与箭头色
         {
             selector: 'node.delete-target',
             style: {
-                'outline-width': 4,
+                'outline-width': CANVAS_DELETE_OUTLINE_WIDTH,
                 'outline-style': 'solid',
             },
         },

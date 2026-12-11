@@ -11,18 +11,21 @@ import { useLifecycle } from '@/graph/use-case/useLifecycle'
 import { commitGraphs } from '@/persistence'
 import * as medium from '@/persistence/medium/indexed_db'
 import { createGoldenTestGraphV2 } from '@/dev/test_case_factory'
-import { createDeleteTool } from './delete'
+import { CANVAS_DELETE_OUTLINE_WIDTH, CANVAS_EDGE_BASE_COLOR, CANVAS_WARNING_COLOR } from '@/cytoscape/cy_style'
+import { createDeleteTool, EDGE_HIGHLIGHT_ANIMATION, NODE_HIGHLIGHT_ANIMATION } from './delete'
 
 import type { GraphId } from '@my-project/graph-engine'
 import type { Hit, Point, EventRuntimeData } from '@/input/types'
 
-const { mockSetOwnerClasses } = vi.hoisted(() => ({
+const { mockSetOwnerClasses, mockAnimateElementStyle } = vi.hoisted(() => ({
     mockSetOwnerClasses: vi.fn(),
+    mockAnimateElementStyle: vi.fn(),
 }))
 
 vi.mock('@/cytoscape/useRenderer', () => ({
     useRenderer: () => ({
         setOwnerClasses: mockSetOwnerClasses,
+        animateElementStyle: mockAnimateElementStyle,
     }),
 }))
 
@@ -77,6 +80,7 @@ test('命中种类不符：命令空返回，不上报，不改视觉', () => {
     tool.highlightNodeAtPointer(observe({ kind: 'edge', id: 'edge-g12' }))
     tool.highlightEdgeAtPointer(observe({ kind: 'unknown' }))
     expect(mockSetOwnerClasses).not.toHaveBeenCalled()
+    expect(mockAnimateElementStyle).not.toHaveBeenCalled()
     expect(errorSpy).not.toHaveBeenCalled()
 
     errorSpy.mockRestore()
@@ -94,20 +98,57 @@ describe('createDeleteTool 行为', () => {
         expect(handler.isActive).toBe(true)
     })
 
-    test('悬停节点：立即高亮该节点', () => {
+    test('悬停节点：声明描边过渡并高亮该节点', () => {
         hoverNode(handler, 'node-g1')
+        expect(mockAnimateElementStyle).toHaveBeenCalledWith(
+            new Map([['node-g1', { 'outline-width': CANVAS_DELETE_OUTLINE_WIDTH }]]),
+            NODE_HIGHLIGHT_ANIMATION,
+        )
         expect(mockSetOwnerClasses).toHaveBeenLastCalledWith('delete', ['node-g1'], 'delete-target')
     })
 
-    test('悬停边：立即高亮该边', () => {
+    test('悬停边：声明线色过渡并高亮该边', () => {
         hoverEdge(handler, 'edge-g12')
+        expect(mockAnimateElementStyle).toHaveBeenCalledWith(
+            new Map([
+                [
+                    'edge-g12',
+                    {
+                        'line-color': CANVAS_WARNING_COLOR,
+                        'target-arrow-color': CANVAS_WARNING_COLOR,
+                    },
+                ],
+            ]),
+            EDGE_HIGHLIGHT_ANIMATION,
+        )
         expect(mockSetOwnerClasses).toHaveBeenLastCalledWith('delete', ['edge-g12'], 'delete-target')
     })
 
-    test('悬停空白：清除高亮', () => {
+    test('同一目标重复悬停不重启过渡', () => {
+        hoverNode(handler, 'node-g1')
+        hoverNode(handler, 'node-g1')
+        expect(mockAnimateElementStyle).toHaveBeenCalledTimes(1)
+    })
+
+    test('悬停空白：声明反向过渡并清除高亮', () => {
         hoverNode(handler, 'node-g1')
         handler.clearHoverHighlight()
+        expect(mockAnimateElementStyle).toHaveBeenLastCalledWith(new Map([['node-g1', { 'outline-width': 0 }]]), {
+            durationMs: 90,
+            easing: 'ease-out',
+        })
         expect(mockSetOwnerClasses).toHaveBeenLastCalledWith('delete', [], 'delete-target')
+    })
+
+    test('切换目标：先把旧目标动画回默认，再高亮新目标', () => {
+        hoverNode(handler, 'node-g1')
+        hoverEdge(handler, 'edge-g12')
+
+        expect(mockAnimateElementStyle).toHaveBeenNthCalledWith(2, new Map([['node-g1', { 'outline-width': 0 }]]), {
+            durationMs: 90,
+            easing: 'ease-out',
+        })
+        expect(mockSetOwnerClasses).toHaveBeenLastCalledWith('delete', ['edge-g12'], 'delete-target')
     })
 
     test('单击节点立即删除', async () => {
