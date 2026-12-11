@@ -179,7 +179,10 @@ watch(
             return
         }
 
-        renderer.animateElementStyle(buildGraphDataSizeStyles(newGraph))
+        renderer.animateElementStyle(buildGraphDataSizeStyles(newGraph), {
+            durationMs: 100,
+            easing: 'ease-out',
+        })
         renderer.syncFromGraphData(newGraph)
     },
 )

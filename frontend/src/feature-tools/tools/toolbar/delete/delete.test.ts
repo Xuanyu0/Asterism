@@ -11,7 +11,12 @@ import { useLifecycle } from '@/graph/use-case/useLifecycle'
 import { commitGraphs } from '@/persistence'
 import * as medium from '@/persistence/medium/indexed_db'
 import { createGoldenTestGraphV2 } from '@/dev/test_case_factory'
-import { CANVAS_DELETE_OUTLINE_WIDTH, CANVAS_EDGE_BASE_COLOR, CANVAS_WARNING_COLOR } from '@/cytoscape/cy_style'
+import {
+    CANVAS_DELETE_OUTLINE_WIDTH,
+    CANVAS_EDGE_BASE_COLOR,
+    CANVAS_NODE_OUTLINE_OFFSET,
+    CANVAS_WARNING_COLOR,
+} from '@/cytoscape/cy_style'
 import { createDeleteTool, EDGE_HIGHLIGHT_ANIMATION, NODE_HIGHLIGHT_ANIMATION } from './delete'
 
 import type { GraphId } from '@my-project/graph-engine'
@@ -133,10 +138,22 @@ describe('createDeleteTool 行为', () => {
     test('悬停空白：声明反向过渡并清除高亮', () => {
         hoverNode(handler, 'node-g1')
         handler.clearHoverHighlight()
-        expect(mockAnimateElementStyle).toHaveBeenLastCalledWith(new Map([['node-g1', { 'outline-width': 0 }]]), {
-            durationMs: 90,
-            easing: 'ease-out',
-        })
+        expect(mockAnimateElementStyle).toHaveBeenLastCalledWith(
+            new Map([
+                [
+                    'node-g1',
+                    {
+                        'outline-width': 0,
+                        'outline-color': CANVAS_WARNING_COLOR,
+                        'outline-offset': CANVAS_NODE_OUTLINE_OFFSET,
+                    },
+                ],
+            ]),
+            {
+                durationMs: 90,
+                easing: 'ease-out',
+            },
+        )
         expect(mockSetOwnerClasses).toHaveBeenLastCalledWith('delete', [], 'delete-target')
     })
 
@@ -144,10 +161,23 @@ describe('createDeleteTool 行为', () => {
         hoverNode(handler, 'node-g1')
         hoverEdge(handler, 'edge-g12')
 
-        expect(mockAnimateElementStyle).toHaveBeenNthCalledWith(2, new Map([['node-g1', { 'outline-width': 0 }]]), {
-            durationMs: 90,
-            easing: 'ease-out',
-        })
+        expect(mockAnimateElementStyle).toHaveBeenNthCalledWith(
+            2,
+            new Map([
+                [
+                    'node-g1',
+                    {
+                        'outline-width': 0,
+                        'outline-color': CANVAS_WARNING_COLOR,
+                        'outline-offset': CANVAS_NODE_OUTLINE_OFFSET,
+                    },
+                ],
+            ]),
+            {
+                durationMs: 90,
+                easing: 'ease-out',
+            },
+        )
         expect(mockSetOwnerClasses).toHaveBeenLastCalledWith('delete', ['edge-g12'], 'delete-target')
     })
 

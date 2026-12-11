@@ -17,15 +17,22 @@
 绑定事件 → 工具闭包判断语义 → 选择副作用出口：
 
 - 写图：`useGraphOperation`
-- 声明持久视觉：`renderer.setOwnerClasses`
-- 逐帧预览：`preview/` 纯函数 + `renderer.syncFromGraphData`
-- 声明临时过渡：`renderer.animateElementStyle`
+- 声明持久静态样式：`renderer.setOwnerClasses`
+- 逐帧预览：`preview/` 下的纯函数 + `renderer.syncFromGraphData`
+- 声明临时动画过渡：`renderer.animateElementStyle`
 
 约束：
 
-- `syncFromGraphData` 只做最终投影，不携带动画；动画的“何时 / 对谁 / 目标 / 时长 / 取消”由工具决定。
-- 能用 GraphData 中间态表达的连续动画走逐帧预览；只存在于 Cytoscape 视觉层的属性走 `animateElementStyle`。
+- `syncFromGraphData` 只做最终投影，不能也不应该携带动画
+- 能用 GraphData 中间态表达的连续动画走逐帧预览；而只存在于 Cytoscape 视觉层的属性的动画效果表达走 `animateElementStyle`。
 - class 表达持久状态，动画表达临时过渡；同一属性不要同时由两者赋值。
+
+## 样式分层
+
+显示覆盖优先级：`基础样式表 < 持久运行时样式 < 动画临时样式`
+
+- 动画期间视觉以动画为准；基础样式表只放跨状态共享的默认值，不写某个工具临时状态专用的颜色、间隙等。
+- 动画的终止状态若需要持久化，必须与持久运行时样式（class）一致；用 `onComplete` 先摘 class / 更新持久状态，再由渲染层清理临时样式，避免回落到基础值。
 
 ## 工具 = 上下文闭包
 

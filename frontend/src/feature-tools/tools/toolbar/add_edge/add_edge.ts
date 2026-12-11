@@ -13,6 +13,7 @@ import { useGraphOperation } from '@/graph/use-case/useGraphOperation'
 import { gateEdgeAddition } from '@/graph/use-case/semantic_gate'
 import { useRenderer } from '@/cytoscape/useRenderer'
 import { buildGraphDataSizeStyles } from '@/cytoscape/utils/mapper-utils/size_styles'
+import { CANVAS_NODE_OUTLINE_OFFSET, CANVAS_SOURCE_HOVER_OUTLINE_OFFSET } from '@/cytoscape/cy_style'
 import { previewAddEdge, previewAddEdgeGrowth } from '@/feature-tools/preview/preview_add_edge'
 import { generateEdgeId } from '@my-project/graph-engine'
 
@@ -38,6 +39,20 @@ const EDGE_GROWTH_DURATION_MS = 160
 
 /** 加边悬停时节点 / 边尺寸变化的过渡参数。 */
 const SIZE_CHANGE_ANIMATION = { durationMs: 100, easing: 'ease-out' as const }
+
+/** 实验：起点候选的悬停描边参数。 */
+const SOURCE_HOVER_ANIMATION = { durationMs: 90, easing: 'ease-out' as const }
+const SOURCE_HOVER_OUTLINE = { 'outline-width': 4, 'outline-color': '#3b82f6' }
+const SOURCE_SELECT_OUTLINE = {
+    'outline-width': 4,
+    'outline-color': '#3b82f6',
+    'outline-offset': CANVAS_NODE_OUTLINE_OFFSET,
+}
+const NODE_BASE_OUTLINE = {
+    'outline-width': 0,
+    'outline-color': '#3b82f6',
+    'outline-offset': CANVAS_SOURCE_HOVER_OUTLINE_OFFSET,
+}
 
 /** 按 `kind:direction` 缓存的懒单例表；首次调用对应参数组合时才创建实例。 */
 const singletons = new Map<string, AddEdgeToolAPI>()
@@ -86,6 +101,12 @@ export function createAddEdgeTool(kind: 'real' | 'virtual', direction: 'directed
     /** 生长预览的透明端点 id；非空表示端点动画仍在或尚未清理。 */
     let growthEndpointId: NodeId | null = null
 
+    /** 实验：当前起点候选。 */
+    let sourceCandidateId: NodeId | null = null
+
+    /** 实验：仍需要保留候选 class 的节点（包含正在播放移出动画的旧候选）。 */
+    const sourceCandidateClasses = new Set<NodeId>()
+
     /** 提交前语义 gate（端点 kind / 环）命中的消息。null 表示无通知。 */
     const gateMessage = ref<string | null>(null)
 
@@ -114,6 +135,8 @@ export function createAddEdgeTool(kind: 'real' | 'virtual', direction: 'directed
 
     /** 清除本工具施加的全部 class，画布若停留在预览图则切回真实图。 */
     function deactivate(): void {
+        clearSourceCandidate()
+        sourceCandidateClasses.clear()
         clearAllPreviews('add-edge')
         stopGrowthAnimation()
 
@@ -138,8 +161,9 @@ export function createAddEdgeTool(kind: 'real' | 'virtual', direction: 'directed
         return selectEndpoint(hit.id)
     }
 
-    /** 清空预览并恢复真实图；source 高亮保留。没有预览态时为空操作。 */
+    /** 清空预览、起点候选描边并恢复真实图。没有预览态时为空操作。 */
     function clearHoverPreview(): void {
+        clearSourceCandidate()
         if (hoverTargetId.value === null) return
 
         stopGrowthAnimation()
@@ -149,7 +173,7 @@ export function createAddEdgeTool(kind: 'real' | 'virtual', direction: 'directed
             syncFromGraphData(graphStore.graphView)
         }
 
-        // source 仍选中：预览碰撞集合清空，source 高亮保留
+        // 预览碰撞集合清空
         declareAddEdgeVisuals([])
 
         hoverTargetId.value = null
@@ -159,7 +183,17 @@ export function createAddEdgeTool(kind: 'real' | 'virtual', direction: 'directed
     function previewTarget(data: EventRuntimeData): void {
         const hit = data.pointer.hit
         const nodeId = hit.kind === 'node' ? hit.id : null
-        if (nodeId === null || sourceNodeId.value === null || nodeId === sourceNodeId.value || !graphStore.graphView) {
+        if (nodeId === null || !graphStore.graphView) {
+            clearHoverPreview()
+            return
+        }
+
+        if (sourceNodeId.value === null) {
+            highlightSourceCandidate(nodeId)
+            return
+        }
+
+        if (nodeId === sourceNodeId.value) {
             clearHoverPreview()
             return
         }
@@ -191,10 +225,9 @@ export function createAddEdgeTool(kind: 'real' | 'virtual', direction: 'directed
      * 2. 语义 gate（端点 kind / 环）命中时设置 notification 并忽略本次点击，sourceNodeId 保持可重试。
      */
     async function selectEndpoint(nodeId: NodeId): Promise<void> {
-        // 第一次点击：记录 source 并声明起点高亮
+        // 第一次点击：清掉候选描边并记录 source；实验：不声明持久起点样式
         if (sourceNodeId.value === null) {
-            sourceNodeId.value = nodeId
-            declareAddEdgeVisuals([])
+            selectSource(nodeId)
             return
         }
 
@@ -250,7 +283,7 @@ export function createAddEdgeTool(kind: 'real' | 'virtual', direction: 'directed
         if (validation.valid) {
             stopGrowthAnimation()
             hoverTargetId.value = null
-            // 起点保持选中：sourceNodeId 不清空，source 高亮由 owner class 表在同步后重放
+            // 起点保持选中：sourceNodeId 不清空
         }
         // 失败后同样保持起点不变，可继续重试或添加下一条边
     }
@@ -283,6 +316,59 @@ export function createAddEdgeTool(kind: 'real' | 'virtual', direction: 'directed
         hoverTargetId.value = targetId
     }
 
+    /** 实验：点击起点，把候选间隙过渡到已选间隙并持久化选中样式。 */
+    function selectSource(nodeId: NodeId): void {
+        if (sourceCandidateId === nodeId) {
+            sourceCandidateId = null
+            sourceNodeId.value = nodeId
+            animateElementStyle(new Map([[nodeId, SOURCE_SELECT_OUTLINE]]), {
+                ...SOURCE_HOVER_ANIMATION,
+                onComplete: () => {
+                    if (!isActive.value || sourceNodeId.value !== nodeId) return
+                    sourceCandidateClasses.delete(nodeId)
+                    declareSourceCandidateClasses()
+                    setOwnerClasses('add-edge', [nodeId], 'edge-source-target')
+                },
+            })
+            return
+        }
+
+        clearSourceCandidate()
+        sourceNodeId.value = nodeId
+        setOwnerClasses('add-edge', [nodeId], 'edge-source-target')
+    }
+
+    /** 实验：悬停起点候选，声明临时蓝色边框动画。 */
+    function highlightSourceCandidate(nodeId: NodeId): void {
+        if (sourceCandidateId === nodeId) return
+
+        clearSourceCandidate()
+        sourceCandidateClasses.add(nodeId)
+        animateElementStyle(new Map([[nodeId, SOURCE_HOVER_OUTLINE]]), SOURCE_HOVER_ANIMATION)
+        sourceCandidateId = nodeId
+        declareSourceCandidateClasses()
+    }
+
+    /** 实验：离开起点候选，声明回到基础边框的动画；该节点的 class 等动画结束再摘。 */
+    function clearSourceCandidate(): void {
+        const nodeId = sourceCandidateId
+        if (nodeId === null) return
+
+        sourceCandidateId = null
+        animateElementStyle(new Map([[nodeId, NODE_BASE_OUTLINE]]), {
+            ...SOURCE_HOVER_ANIMATION,
+            onComplete: () => {
+                sourceCandidateClasses.delete(nodeId)
+                declareSourceCandidateClasses()
+            },
+        })
+    }
+
+    /** 声明所有仍需保留候选样式的节点；旧候选移出期间与新候选并存。 */
+    function declareSourceCandidateClasses(): void {
+        setOwnerClasses('add-edge', [...sourceCandidateClasses], 'edge-source-hover')
+    }
+
     /** 声明目标图数据的尺寸过渡；随后由调用方同步该图。 */
     function animateGraphDataSizes(graphData: GraphData): void {
         animateElementStyle(buildGraphDataSizeStyles(graphData), SIZE_CHANGE_ANIMATION)
@@ -296,14 +382,12 @@ export function createAddEdgeTool(kind: 'real' | 'virtual', direction: 'directed
     }
 
     /**
-     * 声明加边工具当前的视觉集合：source 高亮与碰撞标记各为一个整体集合。
+     * 声明加边工具当前的碰撞标记。
      *
      * @param collidingNodeIds - 本次预览中碰撞的节点；无碰撞时传空数组以摘掉上一次的红框
      */
     function declareAddEdgeVisuals(collidingNodeIds: readonly NodeId[]): void {
-        const sourceId = sourceNodeId.value
-
-        setOwnerClasses('add-edge', sourceId === null ? [] : [sourceId], 'edge-source-target')
+        // 实验：不声明已选起点的持久样式，只保留碰撞标记
         setOwnerClasses('add-edge', collidingNodeIds, 'preview-collision')
     }
 

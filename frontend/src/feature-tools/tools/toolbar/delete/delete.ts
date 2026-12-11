@@ -14,7 +14,12 @@ import { ref, computed } from 'vue'
 import { useGraphStore } from '@/graph/graph_store'
 import { useGraphOperation } from '@/graph/use-case/useGraphOperation'
 import { useRenderer } from '@/cytoscape/useRenderer'
-import { CANVAS_DELETE_OUTLINE_WIDTH, CANVAS_EDGE_BASE_COLOR, CANVAS_WARNING_COLOR } from '@/cytoscape/cy_style'
+import {
+    CANVAS_DELETE_OUTLINE_WIDTH,
+    CANVAS_EDGE_BASE_COLOR,
+    CANVAS_NODE_OUTLINE_OFFSET,
+    CANVAS_WARNING_COLOR,
+} from '@/cytoscape/cy_style'
 
 import { deleteAbstractNode, deriveNodeForm } from '@my-project/graph-engine'
 
@@ -119,7 +124,19 @@ export function createDeleteTool(): DeleteToolAPI {
 
     function clearHoverHighlight(): void {
         if (hoveredTarget?.kind === 'node') {
-            animateElementStyle(new Map([[hoveredTarget.id, { 'outline-width': 0 }]]), NODE_HIGHLIGHT_ANIMATION)
+            animateElementStyle(
+                new Map([
+                    [
+                        hoveredTarget.id,
+                        {
+                            'outline-width': 0,
+                            'outline-color': CANVAS_WARNING_COLOR,
+                            'outline-offset': CANVAS_NODE_OUTLINE_OFFSET,
+                        },
+                    ],
+                ]),
+                NODE_HIGHLIGHT_ANIMATION,
+            )
         } else if (hoveredTarget?.kind === 'edge') {
             animateElementStyle(
                 new Map([

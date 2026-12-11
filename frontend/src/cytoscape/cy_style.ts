@@ -11,6 +11,12 @@ export const CANVAS_EDGE_BASE_COLOR = '#ccc'
 /** 删除高亮的节点描边宽度。 */
 export const CANVAS_DELETE_OUTLINE_WIDTH = 4
 
+/** 节点描边的默认间隙。 */
+export const CANVAS_NODE_OUTLINE_OFFSET = 4
+
+/** 实验：起点候选描边的间隙。 */
+export const CANVAS_SOURCE_HOVER_OUTLINE_OFFSET = 16
+
 /** 节点标签的默认透明度与聚焦透明度。 */
 export const CANVAS_NODE_TEXT_OPACITY = 0.6
 export const CANVAS_NODE_FOCUS_TEXT_OPACITY = 1
@@ -45,9 +51,6 @@ export function createCytoscapeStyle() {
                 // text-max-width 暂设极大值，本轮只让 \n 生效，不引入软折行
                 'text-wrap': 'wrap' as const,
                 'text-max-width': '9999px',
-                // 删除高亮常驻警示色，宽度为 0 时不可见；悬停时由工具显式动画到描边宽度
-                'outline-color': CANVAS_WARNING_COLOR,
-                'outline-offset': 4,
                 // 过渡只覆盖元素不透明度；尺寸、描边与标签透明度由工具声明显式动画
                 'transition-property': 'opacity',
                 'transition-duration': 90,
@@ -134,8 +137,10 @@ export function createCytoscapeStyle() {
         {
             selector: 'node.delete-target',
             style: {
+                'outline-color': CANVAS_WARNING_COLOR,
                 'outline-width': CANVAS_DELETE_OUTLINE_WIDTH,
                 'outline-style': 'solid',
+                'outline-offset': CANVAS_NODE_OUTLINE_OFFSET,
             },
         },
         {
@@ -145,13 +150,24 @@ export function createCytoscapeStyle() {
                 'target-arrow-color': CANVAS_WARNING_COLOR,
             },
         },
-        // 边添加起点高亮
+        // 边添加起点高亮：已选起点，蓝色描边 + 默认间隙
         {
-            selector: '.edge-source-target',
+            selector: 'node.edge-source-target',
             style: {
-                'border-width': 3,
-                'border-color': '#3b82f6',
-                'border-style': 'solid',
+                'outline-color': '#3b82f6',
+                'outline-width': 4,
+                'outline-style': 'solid',
+                'outline-offset': CANVAS_NODE_OUTLINE_OFFSET,
+            },
+        },
+        // 实验：起点候选的持久悬停样式，间隙 50
+        {
+            selector: 'node.edge-source-hover',
+            style: {
+                'outline-color': '#3b82f6',
+                'outline-width': 4,
+                'outline-style': 'solid',
+                'outline-offset': CANVAS_SOURCE_HOVER_OUTLINE_OFFSET,
             },
         },
         // 折叠依赖指示

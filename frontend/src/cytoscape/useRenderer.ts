@@ -32,12 +32,27 @@ registerPopperExtension()
 // 模块级 renderer 单例引用
 let singleton: RendererAPI | null = null
 
+/** 同一元素上的一段临时样式动画。 */
+interface ActiveStyleAnimation {
+    names: readonly string[]
+    token: symbol
+    onComplete?: () => void
+}
+
 /** 临时样式过渡的选项；缺省采用 Cytoscape 的默认动画参数。 */
 export interface ElementStyleAnimationOptions {
     /** 时长（毫秒）；缺省 400ms。 */
     durationMs?: number
     /** 缓动；缺省 linear。 */
     easing?: cytoscape.Css.TransitionTimingFunction
+    /**
+     * 正常结束后、清理临时样式前调用。
+     *
+     * @remarks
+     * 用于先摘掉持久 class / 更新持久状态，再露出新的基准样式；
+     * 动画被替换或取消时不调用。
+     */
+    onComplete?: () => void
 }
 
 /**
@@ -263,7 +278,7 @@ export function useRenderer(containerRef?: Ref<HTMLElement | null>): RendererAPI
     const elementClassesByOwner = new Map<string, Map<string, Set<string>>>()
 
     /** 正在进行的临时样式动画：元素 ID → 过渡属性名 + 本次动画令牌（防止旧动画结束时误清新动画）。 */
-    const activeStyleAnimations = new Map<string, { names: string; token: symbol }>()
+    const activeStyleAnimations = new Map<string, ActiveStyleAnimation[]>()
 
     function mount(): void {
         const container = containerRef?.value
@@ -520,7 +535,13 @@ export function useRenderer(containerRef?: Ref<HTMLElement | null>): RendererAPI
 
     // ── 私有辅助：临时样式动画 ──
 
-    /** 把目标样式从当前渲染值过渡过去；数值与当前相等时不重复动画。 */
+    /**
+     * 把目标样式从当前渲染值过渡过去；数值与当前相等时不重复动画。
+     *
+     * @remarks
+     * 同一元素上属性互不重叠的动画可以并行（例如起点描边与尺寸变化）；
+     * 属性重叠时停掉该元素的全部动画、清掉旧临时样式，再从当前值重新过渡。
+     */
     function animateElementStyle(
         targets: ReadonlyMap<string, Readonly<Record<string, number | string>>>,
         options: ElementStyleAnimationOptions = {},
@@ -536,32 +557,39 @@ export function useRenderer(containerRef?: Ref<HTMLElement | null>): RendererAPI
                 continue
             }
 
-            const active = activeStyleAnimations.get(id)
-            if (active) {
-                element.stop()
-            }
-
             const changed = collectChangedStyle(element, target)
             if (changed === null) {
-                if (active) {
-                    element.removeStyle(active.names)
-                    activeStyleAnimations.delete(id)
-                }
                 continue
             }
 
-            const names = Object.keys(changed).join(' ')
+            const changedNames = Object.keys(changed)
+            let records = activeStyleAnimations.get(id) ?? []
+            if (records.some((record) => recordsOverlap(record.names, changedNames))) {
+                element.stop()
+                for (const record of records) {
+                    element.removeStyle(record.names.join(' '))
+                }
+                records = []
+            }
+
             const token = Symbol(id)
-            activeStyleAnimations.set(id, { names, token })
+            records.push({ names: changedNames, token, onComplete: options.onComplete })
+            activeStyleAnimations.set(id, records)
             element.animate(
                 { style: changed },
                 {
                     duration: options.durationMs,
                     easing: options.easing,
+                    queue: false,
                     complete: () => finishStyleAnimation(id, token),
                 },
             )
         }
+    }
+
+    /** 两组样式属性是否有交集。 */
+    function recordsOverlap(left: readonly string[], right: readonly string[]): boolean {
+        return left.some((name) => right.includes(name))
     }
 
     /** 过滤出与当前渲染值不同的样式项；全部相同则返回 null。 */
@@ -581,17 +609,25 @@ export function useRenderer(containerRef?: Ref<HTMLElement | null>): RendererAPI
         return Object.keys(changed).length === 0 ? null : changed
     }
 
-    /** 临时样式动画结束：仅当该 id 仍是本次动画时移除临时样式。 */
+    /** 临时样式动画结束：仅移除本次动画负责的属性，不碰同元素上的其他动画。 */
     function finishStyleAnimation(id: string, token: symbol): void {
-        const active = activeStyleAnimations.get(id)
-        if (!active || active.token !== token) return
+        const records = activeStyleAnimations.get(id)
+        const record = records?.find((item) => item.token === token)
+        if (!records || !record) return
 
-        activeStyleAnimations.delete(id)
+        const remaining = records.filter((item) => item.token !== token)
+        if (remaining.length === 0) {
+            activeStyleAnimations.delete(id)
+        } else {
+            activeStyleAnimations.set(id, remaining)
+        }
+
+        record.onComplete?.()
         if (!cy) return
 
         const element = cy.getElementById(id)
         if (element.length === 0) return
-        element.removeStyle(active.names)
+        element.removeStyle(record.names.join(' '))
     }
 
     // ── 私有辅助：元素 class 表 ──

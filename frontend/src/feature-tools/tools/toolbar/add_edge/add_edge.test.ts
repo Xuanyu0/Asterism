@@ -123,9 +123,10 @@ describe('createAddEdgeTool 生命周期', () => {
         expect(handler.isActive).toBe(true)
     })
 
-    test('首次单击节点记录 source 并声明起点高亮', async () => {
+    test('首次单击节点记录 source 并声明持久高亮', async () => {
         await clickNode(handler, 'node-g1')
         expect(mockSetOwnerClasses).toHaveBeenCalledWith('add-edge', ['node-g1'], 'edge-source-target')
+        expect(handler.cursorClass).toBe('cursor-cell')
     })
 
     test('cursorClass 变化', async () => {
@@ -280,12 +281,11 @@ describe('hover 预览', () => {
         expect(mockPreviewAddEdgeGrowth).not.toHaveBeenCalled()
     })
 
-    test('hover 到目标节点切换预览图并重施 source 高亮', async () => {
+    test('hover 到目标节点切换预览图', async () => {
         await clickNode(handler, 'node-g1')
         hoverNode(handler, 'node-g6')
 
         expect(mockSyncFromGraphData).toHaveBeenCalledWith(useGraphStore().graphView)
-        expect(mockSetOwnerClasses).toHaveBeenCalledWith('add-edge', ['node-g1'], 'edge-source-target')
     })
 
     test('hover 时先声明尺寸过渡，再同步预览图', async () => {
@@ -388,7 +388,6 @@ describe('hover 预览', () => {
         expect(mockStopNodeAnimation).toHaveBeenCalledWith('__add-edge-preview-end')
         expect(mockAnimateElementStyle).toHaveBeenCalled()
         expect(mockSyncFromGraphData).toHaveBeenLastCalledWith(useGraphStore().graphView)
-        expect(mockSetOwnerClasses).toHaveBeenCalledWith('add-edge', ['node-g1'], 'edge-source-target')
         expect(mockSetOwnerClasses).toHaveBeenLastCalledWith('add-edge', [], 'preview-collision')
     })
 
