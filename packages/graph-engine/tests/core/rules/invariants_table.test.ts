@@ -63,10 +63,16 @@ function makeDanglingEdgeGraph(): GraphData {
 }
 
 describe('preference table（偏好开关表语义）', () => {
-    test('DEFAULT_PREFERENCE_RULES_TABLE 覆盖全部偏好规则（默认开启）', () => {
+    test('DEFAULT_PREFERENCE_RULES_TABLE 覆盖全部偏好规则', () => {
         for (const rule of PREFERENCE_RULES) {
-            expect(DEFAULT_PREFERENCE_RULES_TABLE[rule.code]).toBe(true)
+            expect(typeof DEFAULT_PREFERENCE_RULES_TABLE[rule.code]).toBe('boolean')
         }
+    })
+
+    test('DEFAULT_PREFERENCE_RULES_TABLE 默认关闭三条节点数量规则', () => {
+        expect(DEFAULT_PREFERENCE_RULES_TABLE.NODE_COUNT_SOFT_LIMIT_EXCEEDED).toBe(false)
+        expect(DEFAULT_PREFERENCE_RULES_TABLE.NODE_COUNT_WARNING_LIMIT_EXCEEDED).toBe(false)
+        expect(DEFAULT_PREFERENCE_RULES_TABLE.NODE_COUNT_HARD_LIMIT_EXCEEDED).toBe(false)
     })
 
     test('DEFAULT_PREFERENCE_RULES_TABLE 不含硬性规则 code（硬性缺席配置面）', () => {
@@ -81,11 +87,13 @@ describe('preference table（偏好开关表语义）', () => {
         expect(issues.length).toBe(0)
     })
 
-    test('checkInvariants 可关闭偏好规则（NODE_COUNT_SOFT_LIMIT_EXCEEDED）', () => {
+    test('checkInvariants 可开关偏好规则（NODE_COUNT_SOFT_LIMIT_EXCEEDED）', () => {
         const graph = makeBase()
         graph.nodes = Array.from({ length: 51 }, (_, i) => createNode({ id: `n${i}` as NodeId, graphId: G }))
 
-        const issuesWithRule = checkInvariants(graph)
+        const issuesWithRule = checkInvariants(graph, {
+            NODE_COUNT_SOFT_LIMIT_EXCEEDED: true,
+        })
         expect(issuesWithRule.some((i) => i.code === 'NODE_COUNT_SOFT_LIMIT_EXCEEDED')).toBe(true)
 
         const issuesWithoutRule = checkInvariants(graph, {
@@ -412,7 +420,11 @@ describe('validateNodeCountLimits', () => {
 
     test('checkInvariants 不重复报告节点数问题', () => {
         const graph = makeGraphWithNodeCount(151)
-        const issues = checkInvariants(graph)
+        const issues = checkInvariants(graph, {
+            NODE_COUNT_SOFT_LIMIT_EXCEEDED: true,
+            NODE_COUNT_WARNING_LIMIT_EXCEEDED: true,
+            NODE_COUNT_HARD_LIMIT_EXCEEDED: true,
+        })
         const softCount = issues.filter((i) => i.code === 'NODE_COUNT_SOFT_LIMIT_EXCEEDED').length
         const warningCount = issues.filter((i) => i.code === 'NODE_COUNT_WARNING_LIMIT_EXCEEDED').length
         const hardCount = issues.filter((i) => i.code === 'NODE_COUNT_HARD_LIMIT_EXCEEDED').length

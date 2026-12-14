@@ -22,11 +22,11 @@ export interface PreferenceRulesTable {
 }
 
 /**
- * 默认偏好开关表：4 个偏好 code 默认全部开启。
+ * 默认偏好开关表：虚节点连接规则开启，三条节点数量规则关闭。
  */
 export const DEFAULT_PREFERENCE_RULES_TABLE: PreferenceRulesTable = {
     VIRTUAL_NODE_TOO_MANY_VIRTUAL_NEIGHBORS: true, // 虚节点连接超过 1 个虚邻居（视觉歧义）
-    NODE_COUNT_SOFT_LIMIT_EXCEEDED: true, // 节点数超过 NODE_SOFT_LIMIT（当前 50），建议抽象（info）
-    NODE_COUNT_WARNING_LIMIT_EXCEEDED: true, // 节点数超过 NODE_WARNING_LIMIT（当前 100），强烈建议抽象（warning）
-    NODE_COUNT_HARD_LIMIT_EXCEEDED: true, // 节点数超过 NODE_HARD_LIMIT（当前 150），禁止继续添加（error）
+    NODE_COUNT_SOFT_LIMIT_EXCEEDED: false, // 节点数超过 NODE_SOFT_LIMIT（当前 50），建议抽象（info）
+    NODE_COUNT_WARNING_LIMIT_EXCEEDED: false, // 节点数超过 NODE_WARNING_LIMIT（当前 100），强烈建议抽象（warning）
+    NODE_COUNT_HARD_LIMIT_EXCEEDED: false, // 节点数超过 NODE_HARD_LIMIT（当前 150），禁止继续添加（error）
 }
