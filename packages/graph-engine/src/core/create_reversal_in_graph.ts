@@ -112,7 +112,8 @@ function createReversalForDeleteNode(graph: GraphData, operation: DeleteNodeOper
     for (const node of [deletedNode, ...cascadedReferenceNodes]) {
         const addNodeInverse: AddNodeOperation = {
             type: 'add_node',
-            node: structuredClone(node),
+            // 度数从 0 起：此刻该节点的关联边尚未恢复，由随后的 add_edge 逆元逐条加回
+            node: { ...structuredClone(node), degree: 0 },
         }
         reversals.push(addNodeInverse)
     }

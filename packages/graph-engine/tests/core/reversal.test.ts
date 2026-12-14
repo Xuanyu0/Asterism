@@ -136,6 +136,69 @@ describe('createReversalInGraph delete_node', () => {
         // 级联引用节点随逆元恢复，不缺失
         assertReversalRoundTrip(graph, op)
     })
+
+    test('逆操作恢复后度数与原图一致（连边节点不虚高）', () => {
+        let graph = assembleGraph({
+            id: G,
+            nodes: [
+                createNode({ id: 'n0' as NodeId, graphId: G }),
+                createNode({ id: 'n1' as NodeId, graphId: G }),
+                createNode({ id: 'n2' as NodeId, graphId: G }),
+                createNode({
+                    id: 'n-ref' as NodeId,
+                    graphId: G,
+                    role: 'reference',
+                    referenceKind: 'communication',
+                    sourceGraphId: G,
+                    sourceNodeId: 'n1' as NodeId,
+                }),
+            ],
+            edges: [],
+        })
+
+        // 度数由 add_edge 逐条累加，保证夹具度数与边数一致
+        const edges = [
+            createEdge({
+                id: 'e0' as EdgeId,
+                graphId: G,
+                source: 'n0' as NodeId,
+                target: 'n1' as NodeId,
+                kind: 'real',
+                direction: 'directed',
+            }),
+            createEdge({
+                id: 'e1' as EdgeId,
+                graphId: G,
+                source: 'n1' as NodeId,
+                target: 'n2' as NodeId,
+                kind: 'real',
+                direction: 'directed',
+            }),
+            createEdge({
+                id: 'e2' as EdgeId,
+                graphId: G,
+                source: 'n0' as NodeId,
+                target: 'n-ref' as NodeId,
+                kind: 'real',
+                direction: 'directed',
+            }),
+        ]
+        for (const edge of edges) {
+            graph = executeOperation(graph, { type: 'add_edge', edge }, TEST_NOW)
+        }
+
+        const op = { type: 'delete_node' as const, nodeId: 'n1' as NodeId }
+        const reversals = createReversalInGraph(graph, op)
+        let reverted = executeOperation(graph, op, TEST_NOW)
+        for (const rev of reversals) {
+            reverted = executeOperation(reverted, rev, TEST_NOW)
+        }
+
+        const degreesOf = (target: GraphData): Record<string, number> =>
+            Object.fromEntries(target.nodes.map((node) => [node.id, node.degree]))
+
+        expect(degreesOf(reverted)).toEqual(degreesOf(graph))
+    })
 })
 
 describe('createReversalInGraph delete_edge', () => {
