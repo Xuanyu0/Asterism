@@ -141,15 +141,43 @@ interface RendererAPI {
     stopNodeAnimation(nodeId: string): void
 
     /**
-     * 将元素样式从当前渲染值过渡到目标值。
+     * 把一批元素的样式从当前渲染值平滑过渡到目标值。
      *
      * @remarks
-     * 临时过渡：动画期间写 bypass，结束或取消时由本层移除，不改变 GraphData。
-     * 调用方负责何时开始、何时换目标；同一元素重复调用会替换上一次过渡。
-     * 调用方应在 `syncFromGraphData` 前调用，使过渡起点仍是旧样式。
+     * 这是只存在于 Cytoscape 视觉层的临时效果，不写 GraphData。
      *
-     * @param targets - 元素 ID → 目标样式
-     * @param options - 时长与缓动
+     * 过渡的样式以 bypass 承载。
+     *
+     * bypass：
+     * 是 Cytoscape 的逐元素内联样式
+     * 它不属于样式表，而是叠加在样式表之上的单元素覆盖。
+     * 过渡期间元素因此显示目标值；动画正常结束或被替换时，本层移除这层覆盖，
+     * 元素回落到样式表定义的基础样式。
+     *
+     * 调用约定：
+     * - 何时开始、何时换目标由调用方决定；
+     * - 同一元素上属性重叠的过渡会被替换。
+     * - 同一元素上属性不重叠的过渡可以并行，例如描边与尺寸同时变化。
+     * - 一旦重叠，先停掉该元素上正在运行的动画、清掉旧临时样式，再从当前渲染值重新起步。
+     * - 应在 `syncFromGraphData` 之前调用，使过渡起点仍是用户当前看到的旧样式。
+     * - 未挂载、元素不在当前图中、或目标值与当前渲染值完全一致时静默跳过，不抛错。
+     *
+     * @param targets - 元素 ID 到目标样式的映射。键是 GraphData 中节点或边的 id
+     * 即 NodeId / EdgeId，与 CyElements 中的 id 相同；
+     * 值是 Cytoscape 样式名到样式值的对象，只列出要过渡的属性，未列出的保持原样。
+     * @param options - 时长、缓动，以及正常结束后的回调
+     *
+     * @example
+     * ```ts
+     * // node-1 的尺寸过渡到 48 × 48，node-2 的描边过渡为橙色 2px
+     * animateElementStyle(
+     *     new Map([
+     *         ['node-1', { width: 48, height: 48 }],
+     *         ['node-2', { 'border-color': '#f97316', 'border-width': 2 }],
+     *     ]),
+     *     { durationMs: 100, easing: 'ease-out' },
+     * )
+     * ```
      */
     animateElementStyle(
         targets: ReadonlyMap<string, Readonly<Record<string, number | string>>>,
