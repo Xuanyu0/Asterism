@@ -77,7 +77,7 @@ interface EffectFamily<Variant extends string> {
 }
 
 /** 图数据尺寸过渡的动效。 */
-export const GRAPH_SIZE_TRANSITION_MOTION = { durationMs: 100, easing: 'ease-out' } as const satisfies EffectMotion
+export const GRAPH_SIZE_TRANSITION_MOTION = { durationMs: 160, easing: 'ease-out' } as const satisfies EffectMotion
 
 /** 各效果族的值表：变体只能是这里登记的字面量，调用方不传属性值。 */
 export const VISUAL_EFFECTS = {
