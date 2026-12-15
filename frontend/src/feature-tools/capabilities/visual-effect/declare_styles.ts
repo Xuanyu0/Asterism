@@ -1,15 +1,17 @@
 /**
- * 五个语义效果族的声明入口。
+ * 语义效果族的声明入口：工具只描述语义，属性值由效果定义决定。
  *
  * @remarks
- * 入口只把变体翻译成属性值，一次调用交给渲染层的 declareStyles；叠加与退出由渲染层与调用方负责。
- * 动效参数集中在效果定义；options.motion 只控制开关，缺省开启。除聚焦族外，可经 options.danger 叠加该族的危险样式。
+ * 入口把变体翻译成属性值，一次调用交给渲染层的 declareStyles；叠加与退出由渲染层与调用方负责。
+ * 动效参数集中在效果定义，options.motion 只控制开关，缺省开启。
  */
 
 import { useRenderer } from '@/cytoscape/useRenderer'
+import { buildGraphDataSizeStyles } from '@/cytoscape/utils/mapper-utils/size_styles'
 
-import { VISUAL_EFFECTS } from './effect_definitions'
+import { GRAPH_SIZE_TRANSITION_MOTION, VISUAL_EFFECTS } from './effect_definitions'
 
+import type { GraphData } from '@my-project/graph-engine'
 import type {
     EffectDanger,
     EffectMotion,
@@ -20,17 +22,17 @@ import type {
     SelectedVariant,
     FocusVariant,
     PickedVariant,
+    WarningVariant,
 } from './effect_definitions'
 
-/** 占位、候选、已选、拾取四族入口的选项：可覆盖默认动效，可叠加危险修饰。 */
+/** 不带危险修饰的族入口的选项。 */
 export interface EffectStyleOptions {
     motion?: boolean
-    danger?: boolean
 }
 
-/** 聚焦族入口的选项：没有危险修饰。 */
-export interface FocusStyleOptions {
-    motion?: boolean
+/** 已选族入口的选项：可叠加删除危险样式。 */
+export interface SelectedStyleOptions extends EffectStyleOptions {
+    danger?: boolean
 }
 
 /** 声明占位族的完整样式集合。 */
@@ -60,7 +62,7 @@ export function declareSelectedStyle(
     owner: string,
     elementIds: readonly string[],
     variant: SelectedVariant,
-    options?: EffectStyleOptions,
+    options?: SelectedStyleOptions,
 ): void {
     const family = VISUAL_EFFECTS.selected
     declareFamilyStyle(owner, elementIds, family.variants[variant], family, options)
@@ -71,7 +73,7 @@ export function declareFocusStyle(
     owner: string,
     elementIds: readonly string[],
     variant: FocusVariant,
-    options?: FocusStyleOptions,
+    options?: EffectStyleOptions,
 ): void {
     const family = VISUAL_EFFECTS.focus
     declareFamilyStyle(owner, elementIds, family.variants[variant], family, options)
@@ -88,6 +90,30 @@ export function declarePickedStyle(
     declareFamilyStyle(owner, elementIds, family.variants[variant], family, options)
 }
 
+/** 声明碰撞警示的完整样式集合。 */
+export function declareWarningStyle(
+    owner: string,
+    elementIds: readonly string[],
+    variant: WarningVariant,
+    options?: EffectStyleOptions,
+): void {
+    const family = VISUAL_EFFECTS.warning
+    declareFamilyStyle(owner, elementIds, family.variants[variant], family, options)
+}
+
+/**
+ * 声明图数据尺寸过渡：按目标图求出每元素尺寸，100ms ease-out 过渡过去。
+ *
+ * @remarks
+ * 调用方在 `syncFromGraphData` 前声明；同一 owner 再次声明即整体替换目标。
+ *
+ * @param owner - 声明者标识
+ * @param graphData - 目标图数据
+ */
+export function declareGraphSizeTransition(owner: string, graphData: GraphData): void {
+    useRenderer().declareStyles(owner, buildGraphDataSizeStyles(graphData), GRAPH_SIZE_TRANSITION_MOTION)
+}
+
 function declareFamilyStyle(
     owner: string,
     elementIds: readonly string[],
@@ -96,21 +122,21 @@ function declareFamilyStyle(
         readonly danger?: EffectDanger
         readonly motion: EffectMotion
     },
-    options?: EffectStyleOptions,
+    options?: SelectedStyleOptions,
 ): void {
     const styles = resolveStyles(variant, family.danger, options)
     const motion = options?.motion === false ? undefined : family.motion
     useRenderer().declareStyles(owner, buildTargets(elementIds, styles), motion)
 }
 
-/** 变体属性值；danger 打开时按变体元素种类叠加该族的危险样式。 */
+/** 变体属性值；danger 打开时用该元素种类的危险样式整体替换变体样式。 */
 function resolveStyles(
     variant: EffectVariant,
     danger: EffectDanger | undefined,
-    options?: EffectStyleOptions,
+    options?: SelectedStyleOptions,
 ): EffectStyles {
-    const dangerStyles = options?.danger ? danger?.styles[variant.kind] : undefined
-    return dangerStyles ? { ...variant.styles, ...dangerStyles } : variant.styles
+    if (!options?.danger || !danger) return variant.styles
+    return danger.styles[variant.kind] ?? variant.styles
 }
 
 function buildTargets(elementIds: readonly string[], styles: EffectStyles): ReadonlyMap<string, EffectStyles> {
