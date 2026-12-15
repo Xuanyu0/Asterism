@@ -23,7 +23,7 @@ import { TOP_TOOL } from './types'
 // useDefaultTool 构造时调用 useRenderer；jsdom 无 Cytoscape 容器，拦截为 no-op。
 vi.mock('@/cytoscape/useRenderer', () => ({
     useRenderer: () => ({
-        setOwnerClasses: vi.fn(),
+        declareStyles: vi.fn(),
     }),
 }))
 

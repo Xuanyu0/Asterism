@@ -2,24 +2,17 @@
  * 删除工具：悬停高亮目标，单击即删除。
  *
  * @remarks
- * 1. 指针悬停节点或边时立刻施加红色高亮；移出元素或悬停空白时清除。
+ * 1. 指针悬停节点或边时立刻施加红色高亮；移出元素或悬停空白时淡回基础样式。
  * 2. 单击命中的节点或边即执行删除，无需二次确认。
  * 3. 按 deriveNodeForm 分发：抽象节点走 deleteAbstractNode 递归删除整棵子图树，非抽象节点走普通 delete_node。
- * 4. 目标状态经 setOwnerClasses 声明（owner `delete` / class `delete-target`）；
- *    进出过渡由本工具经 renderer.animateElementStyle 显式声明。
+ * 4. 悬停态经效果族声明：本工具只给出目标元素与变体，样式值集中在效果定义。
  */
 
 import { ref, computed } from 'vue'
 
 import { useGraphStore } from '@/graph/graph_store'
 import { useGraphOperation } from '@/graph/use-case/useGraphOperation'
-import { useRenderer } from '@/cytoscape/useRenderer'
-import {
-    CANVAS_DELETE_OUTLINE_WIDTH,
-    CANVAS_EDGE_BASE_COLOR,
-    CANVAS_NODE_OUTLINE_OFFSET,
-    CANVAS_WARNING_COLOR,
-} from '@/cytoscape/cy_style'
+import { declareSelectedStyle } from '@/feature-tools/capabilities/visual-effect/declare_styles'
 
 import { deleteAbstractNode, deriveNodeForm } from '@my-project/graph-engine'
 
@@ -27,10 +20,6 @@ import type { EventRuntimeData } from '@/input/types'
 import type { NodeId, EdgeId } from '@my-project/graph-engine'
 
 import type { ToolId, ToolHandler } from '../../../types'
-
-/** 删除高亮的过渡参数：节点描边与边色分别声明。 */
-export const NODE_HIGHLIGHT_ANIMATION = { durationMs: 90, easing: 'ease-out' as const }
-export const EDGE_HIGHLIGHT_ANIMATION = { durationMs: 120, easing: 'ease-out' as const }
 
 /** 删除工具的对外 API：在 ToolHandler 契约上追加供绑定表使用的命令。 */
 export interface DeleteToolAPI extends ToolHandler {
@@ -61,12 +50,11 @@ export function useDeleteTool(): DeleteToolAPI {
 export function createDeleteTool(): DeleteToolAPI {
     const graphStore = useGraphStore()
     const operations = useGraphOperation()
-    const { setOwnerClasses, animateElementStyle } = useRenderer()
     const id: ToolId = 'delete'
 
     const isActive = ref(false)
 
-    /** 当前高亮目标；null 表示没有。用于离开时声明反向过渡。 */
+    /** 当前高亮目标；null 表示没有。用于离开时声明清除态。 */
     let hoveredTarget: { kind: 'node'; id: NodeId } | { kind: 'edge'; id: EdgeId } | null = null
 
     const cursorClass = computed<string | null>(() => {
@@ -80,7 +68,9 @@ export function createDeleteTool(): DeleteToolAPI {
     }
 
     function deactivate(): void {
-        clearHoverHighlight()
+        // 工具停用：直接撤销高亮声明，不再播放淡回过渡
+        declareSelectedStyle('delete', [], 'node')
+        hoveredTarget = null
         isActive.value = false
     }
 
@@ -92,11 +82,7 @@ export function createDeleteTool(): DeleteToolAPI {
         if (hoveredTarget?.kind === 'node' && hoveredTarget.id === hit.id) return
 
         clearHoverHighlight()
-        animateElementStyle(
-            new Map([[hit.id, { 'outline-width': CANVAS_DELETE_OUTLINE_WIDTH }]]),
-            NODE_HIGHLIGHT_ANIMATION,
-        )
-        setOwnerClasses('delete', [hit.id], 'delete-target')
+        declareSelectedStyle('delete', [hit.id], 'node', { danger: true })
         hoveredTarget = { kind: 'node', id: hit.id }
     }
 
@@ -106,54 +92,18 @@ export function createDeleteTool(): DeleteToolAPI {
         if (hoveredTarget?.kind === 'edge' && hoveredTarget.id === hit.id) return
 
         clearHoverHighlight()
-        animateElementStyle(
-            new Map([
-                [
-                    hit.id,
-                    {
-                        'line-color': CANVAS_WARNING_COLOR,
-                        'target-arrow-color': CANVAS_WARNING_COLOR,
-                    },
-                ],
-            ]),
-            EDGE_HIGHLIGHT_ANIMATION,
-        )
-        setOwnerClasses('delete', [hit.id], 'delete-target')
+        declareSelectedStyle('delete', [hit.id], 'edge', { danger: true })
         hoveredTarget = { kind: 'edge', id: hit.id }
     }
 
     function clearHoverHighlight(): void {
         if (hoveredTarget?.kind === 'node') {
-            animateElementStyle(
-                new Map([
-                    [
-                        hoveredTarget.id,
-                        {
-                            'outline-width': 0,
-                            'outline-color': CANVAS_WARNING_COLOR,
-                            'outline-offset': CANVAS_NODE_OUTLINE_OFFSET,
-                        },
-                    ],
-                ]),
-                NODE_HIGHLIGHT_ANIMATION,
-            )
+            declareSelectedStyle('delete', [hoveredTarget.id], 'node-clear')
         } else if (hoveredTarget?.kind === 'edge') {
-            animateElementStyle(
-                new Map([
-                    [
-                        hoveredTarget.id,
-                        {
-                            'line-color': CANVAS_EDGE_BASE_COLOR,
-                            'target-arrow-color': CANVAS_EDGE_BASE_COLOR,
-                        },
-                    ],
-                ]),
-                EDGE_HIGHLIGHT_ANIMATION,
-            )
+            declareSelectedStyle('delete', [hoveredTarget.id], 'edge-clear')
         }
 
         hoveredTarget = null
-        setOwnerClasses('delete', [], 'delete-target')
     }
 
     function deleteNodeAtPointer(data: EventRuntimeData): void | Promise<void> {

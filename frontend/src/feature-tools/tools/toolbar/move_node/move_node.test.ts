@@ -19,7 +19,7 @@ import { useRenderer } from '@/cytoscape/useRenderer'
 
 import type { Hit, Point, EventRuntimeData } from '@/input/types'
 
-const { nodePositionsMap } = vi.hoisted(() => {
+const { nodePositionsMap, mockDeclarePickedStyle, mockDeclareWarningStyle } = vi.hoisted(() => {
     const nodePositionsMap = new Map<string, { x: number; y: number }>()
 
     nodePositionsMap.set('node-g1', { x: 50, y: 200 })
@@ -29,7 +29,7 @@ const { nodePositionsMap } = vi.hoisted(() => {
     nodePositionsMap.set('node-g5', { x: 50, y: 500 })
     nodePositionsMap.set('node-g6', { x: 350, y: 500 })
 
-    return { nodePositionsMap }
+    return { nodePositionsMap, mockDeclarePickedStyle: vi.fn(), mockDeclareWarningStyle: vi.fn() }
 })
 
 // Cytoscape 需要 Canvas API，jsdom 不支持。唯一需要 mock 的边界。
@@ -47,18 +47,20 @@ vi.mock('@/cytoscape/useRenderer', () => {
     const mockGetNodePosition = vi.fn((nodeId: string): { x: number; y: number } | null => {
         return nodePositionsMap.get(nodeId) ?? null
     })
-    const mockSetOwnerClasses = vi.fn()
-    const mockClearAllPreviews = vi.fn()
 
     return {
         useRenderer: () => ({
             syncFromGraphData: mockSyncFromGraphData,
             getNodePosition: mockGetNodePosition,
-            setOwnerClasses: mockSetOwnerClasses,
-            clearAllPreviews: mockClearAllPreviews,
         }),
     }
 })
+
+// 工具测试只关心语义声明：拾取与警示交给效果层，属性值不在本层断言。
+vi.mock('@/feature-tools/capabilities/visual-effect/declare_styles', () => ({
+    declarePickedStyle: mockDeclarePickedStyle,
+    declareWarningStyle: mockDeclareWarningStyle,
+}))
 
 /** 最近一次观测的位置；未给位置的单击沿用它，模拟"就在此刻的位置按下"。 */
 let currentPosition: Point = { x: 0, y: 0 }
@@ -244,11 +246,10 @@ describe('idle → picked 状态转换', () => {
         handler.activate()
     })
 
-    test('单击节点拾取后声明 move-picked 集合', async () => {
-        const renderer = useRenderer()
+    test('单击节点拾取后声明拾取样式', async () => {
         await clickNode(handler, 'node-g1')
 
-        expect(renderer.setOwnerClasses).toHaveBeenCalledWith('move', ['node-g1'], 'move-picked')
+        expect(mockDeclarePickedStyle).toHaveBeenCalledWith('move', ['node-g1'], 'node')
     })
 
     test('拾取补间：从原位滑向指针，末帧落在 (300,400)', async () => {
@@ -267,10 +268,10 @@ describe('idle → picked 状态转换', () => {
         expect(positions.at(0)).toEqual({ x: 50, y: 200 })
         expect(positions.at(-1)).toEqual({ x: 300, y: 400 })
         expect(positions.some((position) => position!.x > 50 && position!.x < 300)).toBe(true)
-        expect(renderer.setOwnerClasses).toHaveBeenCalledWith('move', ['node-g1'], 'move-picked')
+        expect(mockDeclarePickedStyle).toHaveBeenCalledWith('move', ['node-g1'], 'node')
     })
 
-    test('拾取后移动：补间结束后直接跟随指针，move-picked 保持', async () => {
+    test('拾取后移动：补间结束后直接跟随指针，拾取声明保持', async () => {
         const renderer = useRenderer()
         await clickNode(handler, 'node-g1')
         runGlide()
@@ -282,10 +283,10 @@ describe('idle → picked 状态转换', () => {
         const lastGraph = syncMock.mock.calls.at(-1)![0]
         const moved = lastGraph.nodes.find((node: { id: string }) => node.id === 'node-g1')!
         expect(moved.position).toEqual({ x: 600, y: 350 })
-        expect(renderer.setOwnerClasses).toHaveBeenCalledWith('move', ['node-g1'], 'move-picked')
+        expect(mockDeclarePickedStyle).toHaveBeenCalledWith('move', ['node-g1'], 'node')
     })
 
-    test('移动到碰撞位置 → preview-collision 集合含该节点', async () => {
+    test('移动到碰撞位置 → 警示声明含该节点', async () => {
         const renderer = useRenderer()
         await clickNode(handler, 'node-g1')
         runGlide()
@@ -295,32 +296,30 @@ describe('idle → picked 状态转换', () => {
         const lastGraph = vi.mocked(renderer.syncFromGraphData).mock.calls.at(-1)![0]
         const moved = lastGraph.nodes.find((node: { id: string }) => node.id === 'node-g1')!
         expect(moved.position).toEqual({ x: 350, y: 200 })
-        expect(renderer.setOwnerClasses).toHaveBeenCalledWith('move', ['node-g1'], 'preview-collision')
+        expect(mockDeclareWarningStyle).toHaveBeenCalledWith('move-collision', ['node-g1'], 'node', {
+            motion: false,
+        })
     })
 
-    test('移动到空位 → preview-collision 集合为空', async () => {
-        const renderer = useRenderer()
+    test('移动到空位 → 警示声明为空', async () => {
         await clickNode(handler, 'node-g1')
         runGlide()
 
         move(handler, { x: 1000, y: 400 })
 
-        expect(renderer.setOwnerClasses).toHaveBeenCalledWith('move', [], 'preview-collision')
+        expect(mockDeclareWarningStyle).toHaveBeenCalledWith('move-collision', [], 'node', { motion: false })
     })
 
-    test('碰撞后移动到不碰撞位置 → preview-collision 最后一次声明为空', async () => {
-        const renderer = useRenderer()
+    test('碰撞后移动到不碰撞位置 → 警示最后一次声明为空', async () => {
         await clickNode(handler, 'node-g1')
         runGlide()
 
         move(handler, { x: 350, y: 200 })
         move(handler, { x: 1000, y: 400 })
 
-        const collisionDeclarations = vi
-            .mocked(renderer.setOwnerClasses)
-            .mock.calls.filter(([, , className]) => className === 'preview-collision')
+        const warningDeclarations = mockDeclareWarningStyle.mock.calls.filter(([owner]) => owner === 'move-collision')
 
-        expect(collisionDeclarations.at(-1)![1]).toEqual([])
+        expect(warningDeclarations.at(-1)![1]).toEqual([])
     })
 
     test('idle 时移动 → syncFromGraphData 不被调用', () => {
@@ -356,12 +355,11 @@ describe('picked → idle 无碰撞放置', () => {
         expect(nodeAfter.position).toEqual({ x: 2000, y: 2000 })
     })
 
-    test('无碰撞放置后两个视觉集合声明为空', async () => {
-        const renderer = useRenderer()
+    test('无碰撞放置后声明拾取清除态与空警示', async () => {
         await clickAny(handler, { x: 2000, y: 2000 })
 
-        expect(renderer.setOwnerClasses).toHaveBeenCalledWith('move', [], 'move-picked')
-        expect(renderer.setOwnerClasses).toHaveBeenCalledWith('move', [], 'preview-collision')
+        expect(mockDeclarePickedStyle).toHaveBeenCalledWith('move', ['node-g1'], 'node-clear')
+        expect(mockDeclareWarningStyle).toHaveBeenCalledWith('move-collision', [], 'node', { motion: false })
     })
 
     test('无碰撞放置后工具仍激活、光标回到 crosshair、通知为空', async () => {
@@ -408,12 +406,11 @@ describe('cancelPick（弹回）', () => {
         expect(positions.at(-1)).toEqual({ x: 50, y: 200 })
     })
 
-    test('cancelPick 把两个视觉集合声明为空并回到 crosshair', () => {
-        const renderer = useRenderer()
+    test('cancelPick 把拾取声明切到清除态并回到 crosshair', () => {
         handler.notification!.onCancel()
 
-        expect(renderer.setOwnerClasses).toHaveBeenCalledWith('move', [], 'move-picked')
-        expect(renderer.setOwnerClasses).toHaveBeenCalledWith('move', [], 'preview-collision')
+        expect(mockDeclarePickedStyle).toHaveBeenCalledWith('move', ['node-g1'], 'node-clear')
+        expect(mockDeclareWarningStyle).toHaveBeenCalledWith('move-collision', [], 'node', { motion: false })
         expect(handler.cursorClass).toBe('cursor-grab')
         expect(handler.notification).toBeNull()
     })
@@ -422,8 +419,8 @@ describe('cancelPick（弹回）', () => {
         const renderer = useRenderer()
         handler.deactivate()
 
-        expect(renderer.setOwnerClasses).toHaveBeenCalledWith('move', [], 'move-picked')
-        expect(renderer.setOwnerClasses).toHaveBeenCalledWith('move', [], 'preview-collision')
+        expect(mockDeclarePickedStyle).toHaveBeenLastCalledWith('move', [], 'node')
+        expect(mockDeclareWarningStyle).toHaveBeenLastCalledWith('move-collision', [], 'node', { motion: false })
 
         const calls = vi.mocked(renderer.syncFromGraphData).mock.calls
         const lastGraph = calls.at(-1)![0]

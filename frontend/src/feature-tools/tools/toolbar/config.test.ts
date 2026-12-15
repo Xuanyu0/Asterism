@@ -13,10 +13,10 @@ import { TOP_TOOL } from '../../types'
 vi.mock('@/cytoscape/useRenderer', () => ({
     useRenderer: () => ({
         syncFromGraphData: vi.fn(),
-        setOwnerClasses: vi.fn(),
-        clearAllPreviews: vi.fn(),
-        toModelPosition: vi.fn(),
         getNodePosition: vi.fn(),
+        animateNodePosition: vi.fn(),
+        stopNodeAnimation: vi.fn(),
+        declareStyles: vi.fn(),
     }),
 }))
 

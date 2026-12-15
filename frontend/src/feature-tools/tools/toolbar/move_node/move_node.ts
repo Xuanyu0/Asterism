@@ -5,7 +5,7 @@
  * 1. 两种子工具：`null`（待拾取）与 `picked`（已拾取）；`subTool()` 由 `isPicked` 派生。
  * 2. 待拾取时单击节点即拾取，节点跟随光标；已拾取时单击（任意命中）触发放置尝试。
  * 3. 跟手用的模型坐标直接读观测里的 `modelPosition`，不回读输入状态、不调渲染层换算。
- * 4. 放置碰撞时红色高亮并弹 notification，保持已拾取；中间位置不写 GraphData，走 preview_move_node 整图 sync 预览。
+ * 4. 放置碰撞时红色边框并弹 notification，保持已拾取；中间位置不写 GraphData，走 preview_move_node 整图 sync 预览。
  * 5. 拾取当刻直接读事件携带的模型坐标，不依赖此前的移动事件。
  */
 
@@ -17,6 +17,7 @@ import { computeNodeRadiusOverrides } from '@/graph/utils/node_radius'
 import { hasErrors } from '@/graph/utils/issue_guard'
 import { moveNode } from '@my-project/graph-engine'
 import { useRenderer } from '@/cytoscape/useRenderer'
+import { declarePickedStyle, declareWarningStyle } from '@/feature-tools/capabilities/visual-effect/declare_styles'
 import { glideNodeMove, previewMoveNode } from '@/feature-tools/preview/preview_move_node'
 
 import type { EventRuntimeData } from '@/input/types'
@@ -50,7 +51,7 @@ export function useMoveNodeTool(): MoveNodeToolAPI {
 export function createMoveNodeTool(): MoveNodeToolAPI {
     const graphStore = useGraphStore()
     const operations = useGraphOperation()
-    const { syncFromGraphData, getNodePosition, setOwnerClasses } = useRenderer()
+    const { syncFromGraphData, getNodePosition } = useRenderer()
     const id: ToolId = 'move'
 
     // ── 命令式变量 ──
@@ -99,6 +100,7 @@ export function createMoveNodeTool(): MoveNodeToolAPI {
 
         // 工具已停用：丢弃未完成的回弹补间，直接收敛到真实图
         stopNodeGlide()
+        revokeVisuals()
         if (graphStore.graphView) {
             syncFromGraphData(graphStore.graphView)
         }
@@ -166,7 +168,7 @@ export function createMoveNodeTool(): MoveNodeToolAPI {
 
         if (validation.valid) {
             stopNodeGlide()
-            declareMoveVisuals(null, false)
+            clearMoveVisuals(pickedNodeId)
 
             pickedNodeId = null
             isPicked.value = false
@@ -208,7 +210,7 @@ export function createMoveNodeTool(): MoveNodeToolAPI {
         const nodeId = pickedNodeId
         const from = getNodePosition(nodeId)
 
-        declareMoveVisuals(null, false)
+        clearMoveVisuals(nodeId)
 
         pickedNodeId = null
         isPicked.value = false
@@ -227,10 +229,10 @@ export function createMoveNodeTool(): MoveNodeToolAPI {
     // ── 私有辅助：视觉声明 ──
 
     /**
-     * 声明移动工具当前的视觉集合。
+     * 声明移动工具当前的视觉集合：拾取与碰撞警示各占一个 owner。
      *
      * @remarks
-     * 两个 class 各自声明为一个整体集合：未拾取 / 未碰撞时该集合为空，空集合声明会摘掉上一次预览留下的 class。
+     * 未拾取 / 未碰撞时对应集合为空，空声明会撤销上一次的样式。
      *
      * @param pickedId - 当前拾取节点；null 表示未拾取
      * @param collides - 当前预览位置是否碰撞
@@ -238,8 +240,20 @@ export function createMoveNodeTool(): MoveNodeToolAPI {
     function declareMoveVisuals(pickedId: NodeId | null, collides: boolean): void {
         const pickedIds = pickedId === null ? [] : [pickedId]
 
-        setOwnerClasses('move', pickedIds, 'move-picked')
-        setOwnerClasses('move', collides ? pickedIds : [], 'preview-collision')
+        declarePickedStyle('move', pickedIds, 'node')
+        declareWarningStyle('move-collision', collides ? pickedIds : [], 'node', { motion: false })
+    }
+
+    /** 放置或取消后声明拾取清除态，让节点透明度淡回。 */
+    function clearMoveVisuals(nodeId: NodeId): void {
+        declarePickedStyle('move', [nodeId], 'node-clear')
+        declareWarningStyle('move-collision', [], 'node', { motion: false })
+    }
+
+    /** 撤销本工具施加的全部视觉声明。 */
+    function revokeVisuals(): void {
+        declarePickedStyle('move', [], 'node')
+        declareWarningStyle('move-collision', [], 'node', { motion: false })
     }
 
     /** 当前子工具名：拾取状态是它的派生来源。 */

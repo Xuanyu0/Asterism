@@ -11,15 +11,11 @@ import { useGraphStore } from '@/graph/graph_store'
 import { useGraphOperation } from '@/graph/use-case/useGraphOperation'
 import { useCanvasFocus } from '@/composables/useCanvasFocus'
 import { useFloatingWindow } from '@/composables/useFloatingWindow'
-import { useRenderer } from '@/cytoscape/useRenderer'
-import { CANVAS_NODE_FOCUS_TEXT_OPACITY, CANVAS_NODE_TEXT_OPACITY } from '@/cytoscape/cy_style'
+import { declareFocusStyle } from '@/feature-tools/capabilities/visual-effect/declare_styles'
 
 import type { EventRuntimeData } from '@/input/types'
 import type { NodeData, EdgeData, KnowledgeNodeData, NodeId, EdgeId } from '@my-project/graph-engine'
 import type { ToolHandler, ToolId } from '../../types'
-
-/** 标签聚焦的过渡参数。 */
-const LABEL_FOCUS_ANIMATION = { durationMs: 150, easing: 'ease-out' as const }
 
 /** 默认工具的对外 API：在 ToolHandler 契约上追加供绑定表使用的命令与视图消费成员。 */
 export interface DefaultToolAPI extends ToolHandler {
@@ -56,12 +52,11 @@ export function createDefaultTool(): DefaultToolAPI {
     const operations = useGraphOperation()
     const canvasFocus = useCanvasFocus()
     const floatingWindow = useFloatingWindow()
-    const { setOwnerClasses, animateElementStyle } = useRenderer()
     const id: ToolId = 'default'
 
     const isActive = ref(false)
 
-    /** 当前聚焦的节点；null 表示没有。用于离开时声明反向过渡。 */
+    /** 当前聚焦的节点；null 表示没有。用于离开时声明清除态。 */
     let focusedElementId: string | null = null
 
     // ── 生命周期 ──
@@ -71,7 +66,10 @@ export function createDefaultTool(): DefaultToolAPI {
     }
 
     function deactivate(): void {
-        applyFocus(null)
+        // 工具停用：直接撤销聚焦声明，不再播放淡回过渡
+        declareFocusStyle('hover', [], 'label')
+        declareFocusStyle('hover-clear', [], 'label-clear')
+        focusedElementId = null
         isActive.value = false
     }
 
@@ -217,24 +215,22 @@ export function createDefaultTool(): DefaultToolAPI {
         return 'source' in data && 'target' in data
     }
 
+    /**
+     * 切换标签聚焦：旧焦点淡回基础透明度，新焦点淡入。
+     *
+     * @remarks
+     * 焦点移出与移入各用一个 owner，避免同一次声明把旧焦点的清除态一并抹掉。
+     *
+     * @param elementId - 新焦点；null 表示清空
+     */
     function applyFocus(elementId: string | null): void {
         if (focusedElementId === elementId) return
 
         if (focusedElementId !== null) {
-            animateElementStyle(
-                new Map([[focusedElementId, { 'text-opacity': CANVAS_NODE_TEXT_OPACITY }]]),
-                LABEL_FOCUS_ANIMATION,
-            )
+            declareFocusStyle('hover-clear', [focusedElementId], 'label-clear')
         }
 
-        if (elementId !== null) {
-            animateElementStyle(
-                new Map([[elementId, { 'text-opacity': CANVAS_NODE_FOCUS_TEXT_OPACITY }]]),
-                LABEL_FOCUS_ANIMATION,
-            )
-        }
-
-        setOwnerClasses('hover', elementId === null ? [] : [elementId], 'label-focus')
+        declareFocusStyle('hover', elementId === null ? [] : [elementId], 'label')
         focusedElementId = elementId
     }
 
