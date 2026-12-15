@@ -28,31 +28,16 @@
 
 ## 画布元素样式的代码开发
 
-渲染层有两套样式机制：新的样式声明表（`declareStyles`）与旧的元素 class 表（`setOwnerClasses` / `clearAllPreviews` / `animateElementStyle`）。旧机制只服务尚未迁移的工具，迁移完成后退役；新代码一律走声明表。
-
-### 样式声明表
-
 工具要在画布上表达「某个视觉状态」（选中、待确认、预览、碰撞等）时，只有一个通道与一个动词：**声明**。
 
-1. **只声明不增量**：`renderer.declareStyles(owner, targets, motion?)` —— 一次调用给出该 owner 的完整集合：`targets` 是元素 ID 到样式属性值对象的映射；传空映射即撤销该 owner 的全部声明。不提供增量入口。
+1. **只声明不增量**：一次调用给出该 owner 的完整集合：`targets` 是元素 ID 到样式属性值对象的映射；传空映射即撤销该 owner 的全部声明。不提供增量入口。
    > 理由：声明表在 `syncFromGraphData` 末尾重放，增量写入也会连同「本应撤销的旧增量」一起重放——声明式每次给出应然集合，天然不会残留。
 2. **覆盖与回退**：同一元素同一属性由最后声明它的 owner 覆盖；撤销后露出上一个声明，无人覆盖时移除该属性的内联样式。
 3. **动效并入声明**：带 `motion` 时从当前渲染值过渡；按 Cytoscape 属性类型分流，仅数值与颜色插值，其余立刻写入；补间结束内联样式保留，终态由声明撑住。
-4. **owner = 声明者的标识**（工具 id 或明确的职责名）。
+4. **owner = 声明者的标识**（工具 id 或明确的职责名）。同一工具的多类视觉各占一个 owner，避免一次完整集合声明抹掉其它状态。
 5. **工具不直接调 `declareStyles`**：工具经 `capabilities/visual-effect/` 的 `declare…Style` 入口声明语义效果；样式属性名与值集中在效果定义，不写入 `cy_style.ts`，也不出现在工具代码中。
-6. **同步语义**：整图重建会换成新元素，渲染层在 `syncFromGraphData` 末尾修剪失效元素并按声明顺序重放，**工具不需要在 sync 后手动补样式**。
+6. **同步语义**：`cy.json` 对同 ID 元素原地更新，只新增 / 移除元素；渲染层在 `syncFromGraphData` 末尾修剪失效元素并按声明顺序重放，仍有存活补间的属性由补间播到终值，**工具不需要在 sync 后手动补样式**。
 7. **未挂载时静默 no-op**：工具可在 `setup` 期安全调用声明入口。
-
-### 旧的元素 class 表（待退役）
-
-尚未迁移的工具仍使用 `setOwnerClasses` / `clearAllPreviews`，规则保持原样：
-
-- 只声明不增量；每个视觉状态占一个 (owner, className) 槽位。
-- 不跨 owner 共用 className。
-- 按 owner 整清用 `clearAllPreviews`。
-- class 名定义在本目录 `cy_style.ts`。
-
-不要新增基于 class 表的工具样式；新增视觉状态应登记到 `capabilities/visual-effect/`。
 
 ## 领域名词必须就地解释
 
