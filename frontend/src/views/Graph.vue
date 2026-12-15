@@ -4,7 +4,7 @@
  *
  * @remarks
  * 1. 启动时序：先注册全量图并启动校验，再恢复上次视图根图（无则兜底创建）并载入视图，最后挂载 renderer。
- * 2. 渲染同步：订阅 `graphStore.graphView`，引用替换时先声明尺寸过渡，再经 `syncFromGraphData` 重绘。
+ * 2. 渲染同步：图数据变化接线由工具层负责（订阅引用替换，先声明尺寸过渡再投影），本页挂载后附加、卸载前释放。
  * 3. 输入路由：捕获者经分派器按绑定投递，装配层不再转发 Cy 语义事件。
  * 4. 视觉：工具的视觉由工具自己经效果族声明推送，装配层只负责画布级定位提示。
  * 5. 视口请求：消费 useCanvasFocus 的定位 / 复位请求（消费即清除，保证可重复触发）。
@@ -27,10 +27,8 @@ import { loadRenderHintDismissed, saveRenderHintDismissed } from '@/persistence'
 import { useRenderer } from '@/cytoscape/useRenderer.ts'
 import { useCanvasFocus } from '@/composables/useCanvasFocus'
 
-import {
-    declareFocusStyle,
-    declareGraphSizeTransition,
-} from '@/feature-tools/capabilities/visual-effect/declare_styles'
+import { declareFocusStyle } from '@/feature-tools/capabilities/visual-effect/declare_styles'
+import { attachGraphViewProjection, releaseGraphViewProjection } from '@/feature-tools/graph_view_projection'
 import { useToolMediator } from '@/feature-tools/mediator'
 import { toolConfigs } from '@/feature-tools/tools/config'
 import { createGlobalBindingsOfCanvas } from '@/feature-tools/global_bindings_of_canvas'
@@ -167,25 +165,9 @@ onMounted(async () => {
     // 挂载输入通路：捕获者 + 绑定反馈
     inputWiring.mount()
 
-    if (graphStore.graphView) {
-        renderer.syncFromGraphData(graphStore.graphView)
-    }
+    // 附加图数据投影：立即投影当前图，之后跟随引用替换
+    attachGraphViewProjection()
 })
-
-/**
- * graphView 引用替换后先声明尺寸过渡，再重绘画布。
- */
-watch(
-    () => graphStore.graphView,
-    (newGraph) => {
-        if (!newGraph) {
-            return
-        }
-
-        declareGraphSizeTransition('graph-size', newGraph)
-        renderer.syncFromGraphData(newGraph)
-    },
-)
 
 /**
  * 切图后停用当前工具，清空其选中集。
@@ -270,6 +252,7 @@ watch(
 onBeforeUnmount(() => {
     clearFocusLocate()
     inputWiring.dispose()
+    releaseGraphViewProjection()
     renderer.destroy()
 })
 </script>
