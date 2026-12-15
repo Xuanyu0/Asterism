@@ -4,6 +4,7 @@
  * @remarks
  * 绑定表已归入族级 config，工具只暴露命令；测试直接构造观测传给命令并断言其行为。
  * 悬停命中在工具内部收窄，故节点悬停传节点观测，其余走清空预览命令。
+ * 视觉断言只看语义声明与 owner 划分，属性值由效果层单测覆盖。
  */
 
 import { useGraphStore, resetGraphStoreForTests } from '@/graph/graph_store'
@@ -19,37 +20,68 @@ const {
     mockPreviewAddEdge,
     mockPreviewAddEdgeGrowth,
     mockSyncFromGraphData,
-    mockSetOwnerClasses,
-    mockClearAllPreviews,
-    mockAnimateNodePosition,
-    mockStopNodeAnimation,
-    mockAnimateElementStyle,
+    mockSetNodePosition,
+    mockPlayNodeMotion,
+    mockDeclareCandidateStyle,
+    mockDeclareSelectedStyle,
+    mockDeclarePlaceholderStyle,
+    mockDeclareWarningStyle,
+    mockDeclareGraphSizeTransition,
 } = vi.hoisted(() => ({
     mockPreviewAddEdge: vi.fn(),
     mockPreviewAddEdgeGrowth: vi.fn(),
     mockSyncFromGraphData: vi.fn(),
-    mockSetOwnerClasses: vi.fn(),
-    mockClearAllPreviews: vi.fn(),
-    mockAnimateNodePosition: vi.fn(),
-    mockStopNodeAnimation: vi.fn(),
-    mockAnimateElementStyle: vi.fn(),
+    mockSetNodePosition: vi.fn(),
+    mockPlayNodeMotion: vi.fn(),
+    mockDeclareCandidateStyle: vi.fn(),
+    mockDeclareSelectedStyle: vi.fn(),
+    mockDeclarePlaceholderStyle: vi.fn(),
+    mockDeclareWarningStyle: vi.fn(),
+    mockDeclareGraphSizeTransition: vi.fn(),
 }))
 
 vi.mock('@/cytoscape/useRenderer', () => ({
     useRenderer: () => ({
         syncFromGraphData: mockSyncFromGraphData,
-        setOwnerClasses: mockSetOwnerClasses,
-        clearAllPreviews: mockClearAllPreviews,
-        animateNodePosition: mockAnimateNodePosition,
-        stopNodeAnimation: mockStopNodeAnimation,
-        animateElementStyle: mockAnimateElementStyle,
+        setNodePosition: mockSetNodePosition,
     }),
+}))
+
+vi.mock('@/feature-tools/capabilities/visual-effect/motion_playback', () => ({
+    playNodeMotion: mockPlayNodeMotion,
+}))
+
+vi.mock('@/feature-tools/capabilities/visual-effect/declare_styles', () => ({
+    declareCandidateStyle: mockDeclareCandidateStyle,
+    declareSelectedStyle: mockDeclareSelectedStyle,
+    declarePlaceholderStyle: mockDeclarePlaceholderStyle,
+    declareWarningStyle: mockDeclareWarningStyle,
+    declareGraphSizeTransition: mockDeclareGraphSizeTransition,
 }))
 
 vi.mock('@/feature-tools/preview/preview_add_edge', () => ({
     previewAddEdge: mockPreviewAddEdge,
     previewAddEdgeGrowth: mockPreviewAddEdgeGrowth,
 }))
+
+/** 生长端点播放的入参、帧钩子与取消句柄。 */
+interface PlaybackRecord {
+    from: Point
+    to: Point
+    options: {
+        durationMs: number
+        easing: string
+        onFrame: (position: Point) => void
+        onDone?: () => void
+    }
+    cancel: ReturnType<typeof vi.fn>
+}
+
+const playbacks: PlaybackRecord[] = []
+
+function lastPlayback(): PlaybackRecord {
+    return playbacks.at(-1)!
+}
 
 /** 由命中构造观测；渲染坐标与模型坐标同值。 */
 function observe(hit: Hit, position: Point = { x: 0, y: 0 }): EventRuntimeData {
@@ -91,6 +123,13 @@ beforeEach(async () => {
     await store.loadGraphToView(golden.id)
 
     vi.clearAllMocks()
+    playbacks.length = 0
+
+    mockPlayNodeMotion.mockImplementation((from: Point, to: Point, options: PlaybackRecord['options']) => {
+        const cancel = vi.fn()
+        playbacks.push({ from, to, options, cancel })
+        return { retarget: vi.fn(), cancel }
+    })
 
     mockPreviewAddEdge.mockImplementation(() => ({
         previewGraph: useGraphStore().graphView,
@@ -123,9 +162,9 @@ describe('createAddEdgeTool 生命周期', () => {
         expect(handler.isActive).toBe(true)
     })
 
-    test('首次单击节点记录 source 并声明持久高亮', async () => {
+    test('首次单击节点记录 source 并声明已选起点', async () => {
         await clickNode(handler, 'node-g1')
-        expect(mockSetOwnerClasses).toHaveBeenCalledWith('add-edge', ['node-g1'], 'edge-source-target')
+        expect(mockDeclareSelectedStyle).toHaveBeenCalledWith('add-edge-source', ['node-g1'], 'source')
         expect(handler.cursorClass).toBe('cursor-cell')
     })
 
@@ -135,11 +174,16 @@ describe('createAddEdgeTool 生命周期', () => {
         expect(handler.cursorClass).toBe('cursor-cell')
     })
 
-    test('deactivate 非预览态不冗余 sync，仅清 class 与状态', async () => {
+    test('deactivate 非预览态不冗余 sync，仅撤销声明与状态', async () => {
         await clickNode(handler, 'node-g1')
         handler.deactivate()
 
-        expect(mockClearAllPreviews).toHaveBeenCalledWith('add-edge')
+        expect(mockDeclareCandidateStyle).toHaveBeenCalledWith('add-edge-candidate', [], 'node')
+        expect(mockDeclareSelectedStyle).toHaveBeenLastCalledWith('add-edge-source', [], 'source')
+        expect(mockDeclarePlaceholderStyle).toHaveBeenCalledWith('add-edge-growth', [], 'invisible', {
+            motion: false,
+        })
+        expect(mockDeclareWarningStyle).toHaveBeenCalledWith('add-edge-collision', [], 'node', { motion: false })
         expect(mockSyncFromGraphData).not.toHaveBeenCalled()
         expect(handler.isActive).toBe(false)
     })
@@ -149,7 +193,9 @@ describe('createAddEdgeTool 生命周期', () => {
         hoverNode(handler, 'node-g6')
         handler.deactivate()
 
-        expect(mockClearAllPreviews).toHaveBeenCalledWith('add-edge')
+        expect(mockDeclarePlaceholderStyle).toHaveBeenCalledWith('add-edge-growth', [], 'invisible', {
+            motion: false,
+        })
         expect(mockSyncFromGraphData).toHaveBeenCalledWith(useGraphStore().graphView)
         expect(handler.isActive).toBe(false)
     })
@@ -228,7 +274,7 @@ describe('两次点击添加边', () => {
         const store = useGraphStore()
         expect(store.graphView!.edges.length).toBe(4)
         expect(handler.cursorClass).toBe('cursor-cell')
-        expect(mockClearAllPreviews).not.toHaveBeenCalledWith('add-edge')
+        expect(mockDeclareSelectedStyle).not.toHaveBeenCalledWith('add-edge-source', [], 'source')
     })
 
     test('校验失败时点击被忽略', async () => {
@@ -267,9 +313,10 @@ describe('hover 预览', () => {
         handler.activate()
     })
 
-    test('source 未选中时 hover 不产生预览', () => {
+    test('source 未选中时 hover 只声明候选，不产生预览', () => {
         hoverNode(handler, 'node-g6')
 
+        expect(mockDeclareCandidateStyle).toHaveBeenCalledWith('add-edge-candidate', ['node-g6'], 'node')
         expect(mockPreviewAddEdgeGrowth).not.toHaveBeenCalled()
         expect(mockSyncFromGraphData).not.toHaveBeenCalled()
     })
@@ -292,8 +339,8 @@ describe('hover 预览', () => {
         await clickNode(handler, 'node-g1')
         hoverNode(handler, 'node-g6')
 
-        expect(mockAnimateElementStyle).toHaveBeenCalled()
-        expect(mockAnimateElementStyle.mock.invocationCallOrder[0]!).toBeLessThan(
+        expect(mockDeclareGraphSizeTransition).toHaveBeenCalledWith('add-edge-size', useGraphStore().graphView)
+        expect(mockDeclareGraphSizeTransition.mock.invocationCallOrder[0]!).toBeLessThan(
             mockSyncFromGraphData.mock.invocationCallOrder[0]!,
         )
     })
@@ -310,29 +357,48 @@ describe('hover 预览', () => {
         })
     })
 
-    test('hover 目标时启动端点生长动画', async () => {
+    test('hover 目标时声明隐藏生长端点并经播放接口驱动端点位置', async () => {
         await clickNode(handler, 'node-g1')
         hoverNode(handler, 'node-g6')
 
-        expect(mockSetOwnerClasses).toHaveBeenCalledWith('add-edge', ['__add-edge-preview-end'], 'edge-preview-end')
-        expect(mockAnimateNodePosition).toHaveBeenCalledWith(
-            '__add-edge-preview-end',
-            { x: 50, y: 200 },
-            { x: 350, y: 500 },
-            expect.any(Number),
+        expect(mockDeclarePlaceholderStyle).toHaveBeenCalledWith(
+            'add-edge-growth',
+            ['__add-edge-preview-end'],
+            'invisible',
+            { motion: false },
         )
+        expect(mockSetNodePosition).toHaveBeenCalledWith('__add-edge-preview-end', { x: 50, y: 200 })
+
+        const playback = lastPlayback()
+        expect(playback.from).toEqual({ x: 50, y: 200 })
+        expect(playback.to).toEqual({ x: 350, y: 500 })
+        expect(playback.options).toMatchObject({ easing: 'ease-out', durationMs: expect.any(Number) })
+
+        playback.options.onFrame({ x: 200, y: 300 })
+        expect(mockSetNodePosition).toHaveBeenLastCalledWith('__add-edge-preview-end', { x: 200, y: 300 })
     })
 
-    test('同一目标重复悬停不重启动画', async () => {
+    test('同一目标重复悬停不重启播放', async () => {
         await clickNode(handler, 'node-g1')
         hoverNode(handler, 'node-g6')
         hoverNode(handler, 'node-g6')
 
         expect(mockPreviewAddEdgeGrowth).toHaveBeenCalledTimes(1)
-        expect(mockAnimateNodePosition).toHaveBeenCalledTimes(1)
+        expect(mockPlayNodeMotion).toHaveBeenCalledTimes(1)
     })
 
-    test('source 碰撞时 preview-collision 集合含 source', async () => {
+    test('切换到另一目标时取消上一段生长播放', async () => {
+        await clickNode(handler, 'node-g1')
+        hoverNode(handler, 'node-g6')
+        const firstPlayback = lastPlayback()
+
+        hoverNode(handler, 'node-g3')
+
+        expect(firstPlayback.cancel).toHaveBeenCalled()
+        expect(mockPlayNodeMotion).toHaveBeenCalledTimes(2)
+    })
+
+    test('source 碰撞时警示声明含 source', async () => {
         await clickNode(handler, 'node-g1')
         mockPreviewAddEdgeGrowth.mockReturnValue({
             previewGraph: useGraphStore().graphView,
@@ -345,10 +411,12 @@ describe('hover 预览', () => {
         })
         hoverNode(handler, 'node-g6')
 
-        expect(mockSetOwnerClasses).toHaveBeenLastCalledWith('add-edge', ['node-g1'], 'preview-collision')
+        expect(mockDeclareWarningStyle).toHaveBeenLastCalledWith('add-edge-collision', ['node-g1'], 'node', {
+            motion: false,
+        })
     })
 
-    test('target 碰撞时 preview-collision 集合含 target', async () => {
+    test('target 碰撞时警示声明含 target', async () => {
         await clickNode(handler, 'node-g1')
         mockPreviewAddEdgeGrowth.mockReturnValue({
             previewGraph: useGraphStore().graphView,
@@ -361,7 +429,9 @@ describe('hover 预览', () => {
         })
         hoverNode(handler, 'node-g6')
 
-        expect(mockSetOwnerClasses).toHaveBeenLastCalledWith('add-edge', ['node-g6'], 'preview-collision')
+        expect(mockDeclareWarningStyle).toHaveBeenLastCalledWith('add-edge-collision', ['node-g6'], 'node', {
+            motion: false,
+        })
     })
 
     test('valid=false 时不切换预览图', async () => {
@@ -385,10 +455,13 @@ describe('hover 预览', () => {
         hoverNode(handler, 'node-g6')
         hoverNone(handler)
 
-        expect(mockStopNodeAnimation).toHaveBeenCalledWith('__add-edge-preview-end')
-        expect(mockAnimateElementStyle).toHaveBeenCalled()
+        expect(lastPlayback().cancel).toHaveBeenCalled()
+        expect(mockDeclareGraphSizeTransition).toHaveBeenCalledWith('add-edge-size', useGraphStore().graphView)
         expect(mockSyncFromGraphData).toHaveBeenLastCalledWith(useGraphStore().graphView)
-        expect(mockSetOwnerClasses).toHaveBeenLastCalledWith('add-edge', [], 'preview-collision')
+        expect(mockDeclarePlaceholderStyle).toHaveBeenLastCalledWith('add-edge-growth', [], 'invisible', {
+            motion: false,
+        })
+        expect(mockDeclareWarningStyle).toHaveBeenLastCalledWith('add-edge-collision', [], 'node', { motion: false })
     })
 
     test('hover 到边清空预览', async () => {
@@ -396,7 +469,7 @@ describe('hover 预览', () => {
         hoverNode(handler, 'node-g6')
         hoverEdge(handler, 'edge-g12')
 
-        expect(mockSetOwnerClasses).toHaveBeenLastCalledWith('add-edge', [], 'preview-collision')
+        expect(mockDeclareWarningStyle).toHaveBeenLastCalledWith('add-edge-collision', [], 'node', { motion: false })
     })
 })
 

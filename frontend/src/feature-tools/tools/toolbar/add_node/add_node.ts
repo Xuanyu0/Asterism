@@ -2,8 +2,8 @@
  * 添加节点工具：支持实节点和虚节点两种变体。
  *
  * @remarks
- * 1. 移动绑定实时预览（previewAddNode）：光标下显示占位节点，碰撞时叠加 preview-collision 红色高亮。
- * 2. 占位节点必须带 add-node-preview class（events: 'no'），否则指针下方的命中会被占位节点污染，空白单击再也收不到。
+ * 1. 移动绑定实时预览（previewAddNode）：光标下显示占位节点，碰撞时叠加警示边框。
+ * 2. 占位声明带 events: 'no'，否则指针下方的命中会被占位节点污染，空白单击再也收不到。
  * 3. 空白单击将预览节点定格在模型位置并创建 DraftNode；confirm 前画布保留预览节点，提交后无缝替换为真实节点。
  * 4. onConfirmFloatingWindowEdit 先经 semantic_gate.gateNodeAddition（空标签 / 碰撞）校验，通过才写入；命中则保留 draft。
  * 5. 跟手用的模型坐标直接读观测里的 `modelPosition`，不回读输入状态、不调渲染层换算。
@@ -17,6 +17,7 @@ import { gateNodeAddition } from '@/graph/use-case/semantic_gate'
 import { computeNodeRadiusOverrides } from '@/graph/utils/node_radius'
 import { generateNodeId } from '@my-project/graph-engine'
 import { useRenderer } from '@/cytoscape/useRenderer'
+import { declarePlaceholderStyle, declareWarningStyle } from '@/feature-tools/capabilities/visual-effect/declare_styles'
 import { previewAddNode } from '@/feature-tools/preview/preview_add_node'
 
 import type { EventRuntimeData } from '@/input/types'
@@ -87,7 +88,7 @@ export function useAddNodeTool(kind: 'real' | 'virtual'): AddNodeToolAPI {
 export function createAddNodeTool(kind: 'real' | 'virtual'): AddNodeToolAPI {
     const graphStore = useGraphStore()
     const operations = useGraphOperation()
-    const { syncFromGraphData, setOwnerClasses, clearAllPreviews } = useRenderer()
+    const { syncFromGraphData } = useRenderer()
 
     const id: ToolId = kind === 'real' ? 'add-real-node' : 'add-virtual-node'
 
@@ -121,8 +122,8 @@ export function createAddNodeTool(kind: 'real' | 'virtual'): AddNodeToolAPI {
     }
 
     function deactivate(): void {
-        // 清理预览 class 并切回真实图
-        clearAllPreviews('add-node')
+        // 清理占位与警示声明并切回真实图
+        revokeVisuals()
         if (graphStore.graphView) {
             syncFromGraphData(graphStore.graphView)
         }
@@ -219,7 +220,7 @@ export function createAddNodeTool(kind: 'real' | 'virtual'): AddNodeToolAPI {
         draftNode.value = null
 
         // 取消：清理预览节点并切回真实图（画布不再保留占位节点）
-        clearAllPreviews('add-node')
+        revokeVisuals()
         if (graphStore.graphView) {
             syncFromGraphData(graphStore.graphView)
         }
@@ -253,21 +254,27 @@ export function createAddNodeTool(kind: 'real' | 'virtual'): AddNodeToolAPI {
         const { previewGraph, collides, nodeId } = previewAddNode(graphStore.graphView, pos, kind)
 
         syncFromGraphData(previewGraph)
-        // add-node-preview class 带 events: 'no'，占位节点不参与命中，空白单击不会被污染
+        // 占位声明带 events: 'no'，占位节点不参与命中，空白单击不会被污染
         declareAddNodeVisuals(nodeId, collides)
 
         return { collides, nodeId }
     }
 
     /**
-     * 声明添加节点工具当前的视觉集合：占位节点与碰撞标记各为一个整体集合。
+     * 声明添加节点工具当前的视觉集合：占位与碰撞警示各占一个 owner。
      *
      * @param nodeId - 预览占位节点 ID
-     * @param collides - 该位置是否碰撞；无碰撞时碰撞集合为空，摘掉上一次的红框
+     * @param collides - 该位置是否碰撞；无碰撞时警示集合为空，摘掉上一次的红框
      */
     function declareAddNodeVisuals(nodeId: NodeId, collides: boolean): void {
-        setOwnerClasses('add-node', [nodeId], 'add-node-preview')
-        setOwnerClasses('add-node', collides ? [nodeId] : [], 'preview-collision')
+        declarePlaceholderStyle('add-node', [nodeId], 'translucent', { motion: false }) // 预览节点每次移动都是新元素，立刻写 0.5 避免淡入
+        declareWarningStyle('add-node-collision', collides ? [nodeId] : [], 'node', { motion: false })
+    }
+
+    /** 撤销本工具施加的全部视觉声明。 */
+    function revokeVisuals(): void {
+        declarePlaceholderStyle('add-node', [], 'translucent')
+        declareWarningStyle('add-node-collision', [], 'node', { motion: false })
     }
 
     function subTool(): string | null {

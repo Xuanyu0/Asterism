@@ -16,20 +16,26 @@ import { createAddNodeTool, useAddNodeTool } from './add_node'
 import type { NodeId } from '@my-project/graph-engine'
 import type { Point, EventRuntimeData } from '@/input/types'
 
-const { mockPreviewAddNode, mockSyncFromGraphData, mockSetOwnerClasses, mockClearAllPreviews } = vi.hoisted(() => ({
-    mockPreviewAddNode: vi.fn(),
-    mockSyncFromGraphData: vi.fn(),
-    mockSetOwnerClasses: vi.fn(),
-    mockClearAllPreviews: vi.fn(),
-}))
+const { mockPreviewAddNode, mockSyncFromGraphData, mockDeclarePlaceholderStyle, mockDeclareWarningStyle } = vi.hoisted(
+    () => ({
+        mockPreviewAddNode: vi.fn(),
+        mockSyncFromGraphData: vi.fn(),
+        mockDeclarePlaceholderStyle: vi.fn(),
+        mockDeclareWarningStyle: vi.fn(),
+    }),
+)
 
 // Cytoscape 需要 Canvas API，jsdom 不支持。唯一需要 mock 的边界。
 vi.mock('@/cytoscape/useRenderer', () => ({
     useRenderer: () => ({
         syncFromGraphData: mockSyncFromGraphData,
-        setOwnerClasses: mockSetOwnerClasses,
-        clearAllPreviews: mockClearAllPreviews,
     }),
+}))
+
+// 工具测试只关心语义声明：占位与警示交给效果层，属性值不在本层断言。
+vi.mock('@/feature-tools/capabilities/visual-effect/declare_styles', () => ({
+    declarePlaceholderStyle: mockDeclarePlaceholderStyle,
+    declareWarningStyle: mockDeclareWarningStyle,
 }))
 
 vi.mock('@/feature-tools/preview/preview_add_node', () => ({
@@ -120,20 +126,22 @@ describe('createAddNodeTool 行为', () => {
         expect(store.lastValidationResult?.issues.some((issue) => issue.code === 'EMPTY_LABEL')).toBe(true)
     })
 
-    test('deactivate 清除草稿、清预览并切回真实图', async () => {
+    test('deactivate 清除草稿、撤销视觉声明并切回真实图', async () => {
         await clickBlank(handler, { x: 100, y: 200 })
         handler.deactivate()
         expect(handler.draftNode).toBeNull()
         expect(handler.isActive).toBe(false)
-        expect(mockClearAllPreviews).toHaveBeenCalledWith('add-node')
+        expect(mockDeclarePlaceholderStyle).toHaveBeenCalledWith('add-node', [], 'translucent')
+        expect(mockDeclareWarningStyle).toHaveBeenCalledWith('add-node-collision', [], 'node', { motion: false })
         expect(mockSyncFromGraphData).toHaveBeenCalledWith(useGraphStore().graphView)
     })
 
-    test('onCancelFloatingWindowEdit 清除草稿并清理预览', async () => {
+    test('onCancelFloatingWindowEdit 清除草稿并撤销视觉声明', async () => {
         await clickBlank(handler, { x: 100, y: 200 })
         handler.onCancelFloatingWindowEdit!()
         expect(handler.draftNode).toBeNull()
-        expect(mockClearAllPreviews).toHaveBeenCalledWith('add-node')
+        expect(mockDeclarePlaceholderStyle).toHaveBeenCalledWith('add-node', [], 'translucent')
+        expect(mockDeclareWarningStyle).toHaveBeenCalledWith('add-node-collision', [], 'node', { motion: false })
         expect(mockSyncFromGraphData).toHaveBeenCalledWith(useGraphStore().graphView)
     })
 })
@@ -146,15 +154,17 @@ describe('createAddNodeTool 实时预览', () => {
         handler.activate()
     })
 
-    test('光标移动 → syncFromGraphData 收到预览图并声明 add-node-preview 集合', () => {
+    test('光标移动 → syncFromGraphData 收到预览图并声明占位', () => {
         move(handler, { x: 100, y: 200 })
 
         expect(mockSyncFromGraphData).toHaveBeenCalledTimes(1)
-        expect(mockSetOwnerClasses).toHaveBeenCalledWith('add-node', ['preview-node-1'], 'add-node-preview')
-        expect(mockSetOwnerClasses).toHaveBeenLastCalledWith('add-node', [], 'preview-collision')
+        expect(mockDeclarePlaceholderStyle).toHaveBeenCalledWith('add-node', ['preview-node-1'], 'translucent', {
+            motion: false,
+        })
+        expect(mockDeclareWarningStyle).toHaveBeenLastCalledWith('add-node-collision', [], 'node', { motion: false })
     })
 
-    test('碰撞 → preview-collision 集合含预览节点', () => {
+    test('碰撞 → 警示声明含预览节点', () => {
         mockPreviewAddNode.mockImplementation(() => ({
             previewGraph: useGraphStore().graphView,
             valid: true,
@@ -164,17 +174,23 @@ describe('createAddNodeTool 实时预览', () => {
 
         move(handler, { x: 50, y: 200 })
 
-        expect(mockSetOwnerClasses).toHaveBeenCalledWith('add-node', ['preview-node-1'], 'add-node-preview')
-        expect(mockSetOwnerClasses).toHaveBeenLastCalledWith('add-node', ['preview-node-1'], 'preview-collision')
+        expect(mockDeclarePlaceholderStyle).toHaveBeenCalledWith('add-node', ['preview-node-1'], 'translucent', {
+            motion: false,
+        })
+        expect(mockDeclareWarningStyle).toHaveBeenLastCalledWith('add-node-collision', ['preview-node-1'], 'node', {
+            motion: false,
+        })
     })
 
-    test('空白单击定格预览节点在点击位置并创建草稿，不清理预览', async () => {
+    test('空白单击定格预览节点在点击位置并创建草稿，不撤销声明', async () => {
         move(handler, { x: 100, y: 200 })
         await clickBlank(handler, { x: 100, y: 200 })
 
         expect(mockPreviewAddNode).toHaveBeenCalled()
-        expect(mockSetOwnerClasses).toHaveBeenCalledWith('add-node', ['preview-node-1'], 'add-node-preview')
-        expect(mockClearAllPreviews).not.toHaveBeenCalled()
+        expect(mockDeclarePlaceholderStyle).toHaveBeenCalledWith('add-node', ['preview-node-1'], 'translucent', {
+            motion: false,
+        })
+        expect(mockDeclarePlaceholderStyle).not.toHaveBeenCalledWith('add-node', [], 'translucent')
         expect(handler.draftNode).not.toBeNull()
     })
 

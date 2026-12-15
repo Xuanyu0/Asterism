@@ -12,7 +12,7 @@ import { createMediator } from './mediator'
 
 // useDefaultTool 构造时调用 useRenderer；jsdom 无 Cytoscape 容器，拦截为 no-op。
 vi.mock('@/cytoscape/useRenderer', () => ({
-    useRenderer: () => ({ setOwnerClasses: vi.fn() }),
+    useRenderer: () => ({ declareStyles: vi.fn() }),
 }))
 
 // 呈现器以假实现替换：本文件的用例只关心注入与查询，不往 body 挂元素、不订阅通知。
