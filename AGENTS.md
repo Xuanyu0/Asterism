@@ -247,20 +247,21 @@ Asterism
     工具交互逻辑层
         ≝  负责操作、认知、布局与默认工具的管理与定义、按绑定表路由到活跃工具的当前子工具、工具自包含地完成选择/预览/确认的工具层
         ⊃  frontend/src/feature-tools/
-            ├── types.ts             ≝ 工具系统类型契约接口
-            ├── mediator.ts          ≝ 工具生命周期管理的中介者，并且是工具层的【协调者】
-            │                        = { activeToolId, activeHandler, defaultHandler, register, activate, deactivate, setGlobalBindings, hasGlobalBindings, activeBindings, assertBindingConflicts }
-            │                        s.t. 同一时刻一个活跃工具 ∧ (deactivate ⇒ 恢复 default 工具) ∧ ¬存在"无工具"状态
-            ├── tools/default_tool/  ≝ 无其他工具激活时承接画布点击的默认工具  ← 交互流程：点节点/边 → 浮空窗 → 确认后写入
-            ├── tools/toolbar/       ≝ 常驻（操作）工具栏的按钮配置与各工具处理器
-            ├── tools/cognition/     ≝ 认知工具的处理器  ← 设计意图见文末附
-            │                        ⊃ {deconstruct}
-            ├── ui/                  ≝ 工具层自身的界面构件
-            │                        ⊃ {binding-ui/、toggle_tool.ts、toolbar/}  ← 浮动 UI 呈现器 / 工具切换与快捷键 / 常驻操作栏
-            ├── capabilities/        ≝ 工具可借用的能力集合  ← 交互逻辑增强与视觉增强分目录，见该目录 AGENTS.md
-            │                        ⊃ {interaction/、visual-effect/}
-            └── preview/             ≝ 预览模拟管道
-                                     s.t. ¬写持久化 GraphData
+            ├── types.ts                  ≝ 工具系统类型契约接口
+            ├── mediator.ts               ≝ 工具生命周期管理的中介者，并且是工具层的【协调者】
+            │                             = { activeToolId, activeHandler, defaultHandler, register, activate, deactivate, setGlobalBindings, hasGlobalBindings, activeBindings, assertBindingConflicts }
+            │                             s.t. 同一时刻一个活跃工具 ∧ (deactivate ⇒ 恢复 default 工具) ∧ ¬存在"无工具"状态
+            ├── graph_view_projection.ts  ≝ 订阅图数据引用替换、声明尺寸过渡后投影的接线
+            ├── tools/default_tool/       ≝ 无其他工具激活时承接画布点击的默认工具  ← 交互流程：点节点/边 → 浮空窗 → 确认后写入
+            ├── tools/toolbar/            ≝ 常驻（操作）工具栏的按钮配置与各工具处理器
+            ├── tools/cognition/          ≝ 认知工具的处理器  ← 设计意图见文末附
+            │                             ⊃ {deconstruct}
+            ├── ui/                       ≝ 工具层自身的界面构件
+            │                             ⊃ {binding-ui/、toggle_tool.ts、toolbar/}  ← 浮动 UI 呈现器 / 工具切换与快捷键 / 常驻操作栏
+            ├── capabilities/             ≝ 工具可借用的能力集合  ← 交互逻辑增强与视觉增强分目录，见该目录 AGENTS.md
+            │                             ⊃ {interaction/、visual-effect/}
+            └── preview/                  ≝ 预览模拟管道
+                                          s.t. ¬写持久化 GraphData
         s.t. ¬直接写 GraphData ∧ (写 GraphData ⇒ 经 commitToCurrentGraph ∨ commitBatches) ∧ ¬(存储 GraphData ∨ UI 模式切换)
     
                                                                                                                           §组件与装配层                  §组件与装配层                               §组件与装配层  ← 数据源的临时入口，未来计划移除
@@ -345,15 +346,14 @@ Asterism
     ↓ loaded `GraphData` / graph ids / last active root id
     §Runtime 状态与图业务层
 
-    ↓                       ↓
-    new `graphView`         `lastValidationResult`
-    ↓ `watch(GraphView)`    ↓
+    ↓                            ↓
+    new `graphView`              `lastValidationResult`
+    ↓ graph_view_projection ↓
 
-    §组件与装配层
-                                          §工具交互逻辑层
-    ↓                                     ↓
-    `GraphView` (after reference swap)    preview graph
-    ↓ `renderer.syncFromGraphData`        ↓ `renderer.syncFromGraphData`
+    §工具交互逻辑层: graph_view_projection.ts    §工具交互逻辑层: preview/
+    ↓                                            ↓
+    `GraphView` (after reference swap)           preview graph
+    ↓ `renderer.syncFromGraphData`               ↓ `renderer.syncFromGraphData`
     
     §Cytoscape 渲染与交互层
 
