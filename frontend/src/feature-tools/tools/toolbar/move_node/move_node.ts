@@ -17,12 +17,13 @@ import { computeNodeRadiusOverrides } from '@/graph/utils/node_radius'
 import { hasErrors } from '@/graph/utils/issue_guard'
 import { moveNode } from '@my-project/graph-engine'
 import { useRenderer } from '@/cytoscape/useRenderer'
+import { playNodeMotion, NODE_GLIDE_DURATION_MS } from '@/feature-tools/capabilities/visual-effect/motion_playback'
 import { declarePickedStyle, declareWarningStyle } from '@/feature-tools/capabilities/visual-effect/declare_styles'
-import { glideNodeMove, previewMoveNode } from '@/feature-tools/preview/preview_move_node'
+import { previewMoveNode, previewMoveNodeStep } from '@/feature-tools/preview/preview_move_node'
 
 import type { EventRuntimeData } from '@/input/types'
 import type { GraphData, NodeId, NodePosition } from '@my-project/graph-engine'
-import type { NodeMoveGlide } from '@/feature-tools/preview/preview_move_node'
+import type { MotionPlayback } from '@/feature-tools/capabilities/visual-effect/motion_playback'
 
 import type { ToolId, ToolHandler, ToolNotification } from '../../../types'
 
@@ -58,8 +59,8 @@ export function createMoveNodeTool(): MoveNodeToolAPI {
     /** 已拾取节点的 ID。 */
     let pickedNodeId: NodeId | null = null
 
-    /** 进行中的位移补间（拾取吸附或取消回弹）；null 表示无补间。 */
-    let nodeGlide: NodeMoveGlide | null = null
+    /** 进行中的位移播放（拾取吸附或取消回弹）；null 表示无播放。 */
+    let nodeMotion: MotionPlayback | null = null
 
     // ── 响应式状态 ──
     const isActive = ref(false)
@@ -85,7 +86,7 @@ export function createMoveNodeTool(): MoveNodeToolAPI {
     // ── 生命周期 ──
 
     function activate(): void {
-        stopNodeGlide()
+        stopNodeMotion()
         isActive.value = true
         isPicked.value = false
         pickedNodeId = null
@@ -99,7 +100,7 @@ export function createMoveNodeTool(): MoveNodeToolAPI {
         }
 
         // 工具已停用：丢弃未完成的回弹补间，直接收敛到真实图
-        stopNodeGlide()
+        stopNodeMotion()
         revokeVisuals()
         if (graphStore.graphView) {
             syncFromGraphData(graphStore.graphView)
@@ -124,9 +125,9 @@ export function createMoveNodeTool(): MoveNodeToolAPI {
     function followPicked(data: EventRuntimeData): void {
         if (pickedNodeId === null) return
 
-        // 补间进行中：只把目标点换成最新指针，落位由补间帧负责，避免两路同时写位置
-        if (nodeGlide !== null) {
-            nodeGlide.retarget(data.pointer.modelPosition)
+        // 播放进行中：只把目标点换成最新指针，落位由帧钩子负责，避免两路同时写位置
+        if (nodeMotion !== null) {
+            nodeMotion.retarget(data.pointer.modelPosition)
             return
         }
 
@@ -167,7 +168,7 @@ export function createMoveNodeTool(): MoveNodeToolAPI {
         })
 
         if (validation.valid) {
-            stopNodeGlide()
+            stopNodeMotion()
             clearMoveVisuals(pickedNodeId)
 
             pickedNodeId = null
@@ -186,7 +187,7 @@ export function createMoveNodeTool(): MoveNodeToolAPI {
         isPicked.value = true
 
         // 拾取当刻不直接落位：从原位补间滑向指针，避免节点瞬移
-        startPickGlide(pos, pointerModelPos)
+        startPickMotion(pos, pointerModelPos)
     }
 
     function applyPreviewMove(pos: NodePosition): void {
@@ -204,7 +205,7 @@ export function createMoveNodeTool(): MoveNodeToolAPI {
     function cancelPick(): void {
         if (pickedNodeId === null) return
 
-        stopNodeGlide()
+        stopNodeMotion()
 
         const graph = graphStore.graphView
         const nodeId = pickedNodeId
@@ -223,7 +224,7 @@ export function createMoveNodeTool(): MoveNodeToolAPI {
             return
         }
 
-        startReturnGlide(graph, nodeId, from)
+        startReturnMotion(graph, nodeId, from)
     }
 
     // ── 私有辅助：视觉声明 ──
@@ -261,19 +262,19 @@ export function createMoveNodeTool(): MoveNodeToolAPI {
         return isPicked.value ? 'picked' : null
     }
 
-    // ── 私有辅助：位移补间 ──
+    // ── 私有辅助：位移播放 ──
 
     /**
-     * 启动拾取补间：在时长内把节点从原位滑到指针。
+     * 启动拾取播放：在时长内把节点从原位滑到指针。
      *
      * @remarks
-     * 补间期间指针移动只更新目标点，落位由预览引擎逐帧计算。
+     * 补间期间指针移动只更新目标点，落位由预览引擎逐帧计算；工作图只在播放开始时克隆一次。
      *
      * @param from - 节点当前模型坐标
      * @param to - 拾取当刻的指针模型坐标
      */
-    function startPickGlide(from: NodePosition, to: NodePosition): void {
-        stopNodeGlide()
+    function startPickMotion(from: NodePosition, to: NodePosition): void {
+        stopNodeMotion()
 
         const graph = graphStore.graphView
         const nodeId = pickedNodeId
@@ -282,13 +283,19 @@ export function createMoveNodeTool(): MoveNodeToolAPI {
         // 拾取反馈立即生效：不等到补间首帧
         declareMoveVisuals(nodeId, false)
 
-        nodeGlide = glideNodeMove(graph, nodeId, from, to, {
-            onFrame: (frame) => {
-                syncFromGraphData(frame.previewGraph)
-                declareMoveVisuals(nodeId, frame.collides)
+        let workingGraph = structuredClone(graph)
+
+        nodeMotion = playNodeMotion(from, to, {
+            durationMs: NODE_GLIDE_DURATION_MS,
+            easing: 'ease-out',
+            onFrame: (position) => {
+                const { previewGraph, collides } = previewMoveNodeStep(workingGraph, nodeId, position)
+                workingGraph = previewGraph
+                syncFromGraphData(previewGraph)
+                declareMoveVisuals(nodeId, collides)
             },
             onDone: () => {
-                nodeGlide = null
+                nodeMotion = null
             },
         })
     }
@@ -297,13 +304,14 @@ export function createMoveNodeTool(): MoveNodeToolAPI {
      * 取消拾取后把节点滑回真实位置，再切回真实图。
      *
      * @remarks
-     * 回弹只做视觉，工具状态在启动补间前已清空；补间结束统一同步一次真实图。
+     * 回弹只做视觉，工具状态在启动播放前已清空；播放结束统一同步一次真实图。
+     * 工作图只在播放开始时克隆一次。
      *
      * @param graph - 真实图快照
      * @param nodeId - 被拾取节点
      * @param from - 弹回起点（当前预览位置）
      */
-    function startReturnGlide(graph: GraphData, nodeId: NodeId, from: NodePosition): void {
+    function startReturnMotion(graph: GraphData, nodeId: NodeId, from: NodePosition): void {
         const realNode = graph.nodes.find((node) => node.id === nodeId)
         const to = realNode?.position
         if (!to) {
@@ -311,12 +319,18 @@ export function createMoveNodeTool(): MoveNodeToolAPI {
             return
         }
 
-        nodeGlide = glideNodeMove(graph, nodeId, from, to, {
-            onFrame: (frame) => {
-                syncFromGraphData(frame.previewGraph)
+        let workingGraph = structuredClone(graph)
+
+        nodeMotion = playNodeMotion(from, to, {
+            durationMs: NODE_GLIDE_DURATION_MS,
+            easing: 'ease-out',
+            onFrame: (position) => {
+                const { previewGraph } = previewMoveNodeStep(workingGraph, nodeId, position)
+                workingGraph = previewGraph
+                syncFromGraphData(previewGraph)
             },
             onDone: () => {
-                nodeGlide = null
+                nodeMotion = null
                 if (graphStore.graphView) {
                     syncFromGraphData(graphStore.graphView)
                 }
@@ -324,10 +338,10 @@ export function createMoveNodeTool(): MoveNodeToolAPI {
         })
     }
 
-    /** 结束当前补间；重复调用安全。 */
-    function stopNodeGlide(): void {
-        nodeGlide?.cancel()
-        nodeGlide = null
+    /** 结束当前播放；重复调用安全。 */
+    function stopNodeMotion(): void {
+        nodeMotion?.cancel()
+        nodeMotion = null
     }
 
     // ── 公开 API ──

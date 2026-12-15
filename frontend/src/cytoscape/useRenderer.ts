@@ -111,25 +111,16 @@ interface RendererAPI {
     getNodePosition(nodeId: string): NodePosition | null
 
     /**
-     * 把节点瞬时放到起点，再以固定时长先快后慢地移动到终点。
+     * 把节点瞬时放到指定视觉位置。
      *
      * @remarks
-     * 节点不在当前渲染中时静默返回；同一节点上的既有动画会先停止。
-     * 只动位置，不改 GraphData；供预览层让边端点生长。
+     * 只写 Cytoscape 的视觉坐标，不写 GraphData，也不做动画。
+     * 未挂载或节点不在当前渲染中时静默。
      *
      * @param nodeId - 目标节点 ID
-     * @param from - 动画起点（模型坐标）
-     * @param to - 动画终点（模型坐标）
-     * @param durationMs - 动画时长（毫秒）
+     * @param position - 目标模型坐标
      */
-    animateNodePosition(nodeId: string, from: NodePosition, to: NodePosition, durationMs: number): void
-
-    /**
-     * 停止节点上正在运行的动画。
-     *
-     * @param nodeId - 目标节点 ID
-     */
-    stopNodeAnimation(nodeId: string): void
+    setNodePosition(nodeId: string, position: NodePosition): void
 
     /**
      * 声明某 owner 施加的全部样式，一次调用给出完整集合。
@@ -363,7 +354,7 @@ export function useRenderer(containerRef?: Ref<HTMLElement | null>): RendererAPI
         return { x: pos.x, y: pos.y }
     }
 
-    function animateNodePosition(nodeId: string, from: NodePosition, to: NodePosition, durationMs: number): void {
+    function setNodePosition(nodeId: string, position: NodePosition): void {
         if (!cy) {
             return
         }
@@ -373,17 +364,7 @@ export function useRenderer(containerRef?: Ref<HTMLElement | null>): RendererAPI
             return
         }
 
-        settleAfterStop(nodeId)
-        el.position(from)
-        el.animate({ position: to }, { duration: durationMs, easing: 'ease-out' })
-    }
-
-    function stopNodeAnimation(nodeId: string): void {
-        if (!cy) {
-            return
-        }
-
-        settleAfterStop(nodeId)
+        el.position(position)
     }
 
     function resetView(): void {
@@ -465,36 +446,6 @@ export function useRenderer(containerRef?: Ref<HTMLElement | null>): RendererAPI
 
     function zoomTo(level: number, anchor: Point): void {
         cy?.zoom({ level, renderedPosition: anchor })
-    }
-
-    // ── 私有辅助：位置动画停播 ──
-
-    /**
-     * 停掉元素上的全部动画，并让样式声明重新撑住内联样式。
-     *
-     * @remarks
-     * element.stop() 不触发完成回调：声明补间句柄必须在此丢弃；
-     * 随后把声明的有效值整体写回，避免停在补间中间值。
-     */
-    function settleAfterStop(id: string): void {
-        activeDeclarationAnimations.delete(id)
-
-        const currentCy = cy
-        if (!currentCy) {
-            return
-        }
-
-        const element = currentCy.getElementById(id)
-        if (element.length === 0) {
-            return
-        }
-
-        element.stop()
-
-        // 被停掉的声明补间可能停在中间值，写回声明值
-        for (const [name, value] of Object.entries(declaredStylesFor(id))) {
-            element.style(name, value)
-        }
     }
 
     // ── 私有辅助：样式声明表 ──
@@ -634,18 +585,6 @@ export function useRenderer(containerRef?: Ref<HTMLElement | null>): RendererAPI
         return Boolean(type && (type.number || type.color))
     }
 
-    /** 某元素当前的有效声明值：按声明先后合并，后声明覆盖先声明。 */
-    function declaredStylesFor(id: string): Record<string, number | string> {
-        const styles: Record<string, number | string> = {}
-        for (const declaration of orderedDeclarations()) {
-            const declared = declaration.targets.get(id)
-            if (declared) {
-                Object.assign(styles, declared)
-            }
-        }
-        return styles
-    }
-
     /** 统一属性名为 Cytoscape 的连字符形式，保证不同拼写的同名属性可以互相覆盖。 */
     function normalizeStyleName(name: string): string {
         return name.replace(/[A-Z]/g, (char) => `-${char.toLowerCase()}`)
@@ -777,8 +716,7 @@ export function useRenderer(containerRef?: Ref<HTMLElement | null>): RendererAPI
         centerOnElement,
         resetView,
         getNodePosition,
-        animateNodePosition,
-        stopNodeAnimation,
+        setNodePosition,
         declareStyles,
         attachPopper,
         resolveHit,

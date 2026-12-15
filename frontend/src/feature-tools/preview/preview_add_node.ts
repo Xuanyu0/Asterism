@@ -23,7 +23,7 @@ import type { AddNodeOperation, GraphData, NodeId, NodePosition } from '@my-proj
  * @param position - 待添加节点的模型坐标
  * @param kind - 'real' 实节点 / 'virtual' 虚节点
  * @returns previewGraph（valid 为 false 时等于 clone）、valid（false 时 collides 恒为 false）、
- * collides（新节点与任一已有节点是否碰撞）、nodeId（预览节点 ID，渲染层据此施加 class 高亮）。
+ * collides（新节点与任一已有节点是否碰撞）、nodeId（预览节点 ID，调用方据此声明占位样式）。
  */
 export function previewAddNode(
     graph: GraphData,

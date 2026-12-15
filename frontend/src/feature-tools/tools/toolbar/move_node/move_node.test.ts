@@ -13,7 +13,7 @@ import { useLifecycle } from '@/graph/use-case/useLifecycle'
 import { commitGraphs } from '@/persistence'
 import * as medium from '@/persistence/medium/indexed_db'
 import { createGoldenTestGraphV2 } from '@/dev/test_case_factory'
-import { NODE_MOVE_GLIDE_DURATION_MS } from '@/feature-tools/preview/preview_move_node'
+import { NODE_GLIDE_DURATION_MS } from '@/feature-tools/capabilities/visual-effect/motion_playback'
 import { createMoveNodeTool } from './move_node'
 import { useRenderer } from '@/cytoscape/useRenderer'
 
@@ -101,8 +101,8 @@ const raf = vi.hoisted(() => {
 /** 跑完一次拾取/回弹补间：首帧、半程、末帧。步长取自补间常量，改时长不会失效。 */
 function runGlide(base = 1000): void {
     raf.flush(base)
-    raf.flush(base + NODE_MOVE_GLIDE_DURATION_MS / 2)
-    raf.flush(base + NODE_MOVE_GLIDE_DURATION_MS)
+    raf.flush(base + NODE_GLIDE_DURATION_MS / 2)
+    raf.flush(base + NODE_GLIDE_DURATION_MS)
 }
 
 /** 由命中与位置构造观测；渲染坐标与模型坐标同值。 */

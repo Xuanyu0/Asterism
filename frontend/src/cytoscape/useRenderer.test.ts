@@ -32,9 +32,7 @@ const harness = vi.hoisted(() => {
         style: ReturnType<typeof vi.fn>
         removeStyle: ReturnType<typeof vi.fn>
         position: ReturnType<typeof vi.fn>
-        animate: ReturnType<typeof vi.fn>
         animation: ReturnType<typeof vi.fn>
-        stop: ReturnType<typeof vi.fn>
     }
 
     const BASE: StyleValues = {
@@ -69,7 +67,6 @@ const harness = vi.hoisted(() => {
 
     function createElement(id: string): FakeElement {
         const bypass = new Map<string, number | string>()
-        const live: AnimationCall[] = []
 
         // 动画首帧写到中间值；起点在动画创建时捕获，与真实库一致
         function writeMid(call: AnimationCall): void {
@@ -90,9 +87,7 @@ const harness = vi.hoisted(() => {
                 }
             }),
             position: vi.fn(),
-            animate: vi.fn(() => element),
             animation: vi.fn(),
-            stop: vi.fn(),
         }
 
         element.animation.mockImplementation((options: Record<string, unknown>) => {
@@ -115,25 +110,12 @@ const harness = vi.hoisted(() => {
                 },
             }
             animationCalls.push(call)
-            live.push(call)
             return {
                 play: vi.fn(() => call.play()),
                 stop: vi.fn(() => {
                     call.stopped = true
-                    const index = live.indexOf(call)
-                    if (index >= 0) {
-                        live.splice(index, 1)
-                    }
                 }),
             }
-        })
-
-        // 真实库的 stop 只中止动画，不触发完成回调
-        element.stop.mockImplementation(() => {
-            for (const call of live) {
-                call.stopped = true
-            }
-            live.length = 0
         })
 
         elements.set(id, element)
@@ -488,18 +470,25 @@ describe('次序变换与元素恢复', () => {
 
         expect(harness.element('node-late').bypass.get('opacity')).toBe(0.4)
     })
+})
 
-    test('位置动画停掉声明补间后，句柄丢弃且声明值撑住', () => {
-        renderer.declareStyles('tool-a', targets({ 'node-1': { opacity: 0.4 } }), MOTION)
-        expect(harness.element('node-1').bypass.get('opacity')).toBe(0.7)
+describe('位置原语', () => {
+    test('setNodePosition 写节点的视觉位置', () => {
+        renderer.setNodePosition('node-1', { x: 30, y: 40 })
 
-        renderer.animateNodePosition('node-1', { x: 0, y: 0 }, { x: 10, y: 10 }, 100)
+        expect(harness.element('node-1').position).toHaveBeenCalledWith({ x: 30, y: 40 })
+    })
 
-        expect(harness.animationCalls[0]!.stopped).toBe(true)
-        expect(harness.element('node-1').bypass.get('opacity')).toBe(0.4)
+    test('元素不在当前图中时静默', () => {
+        expect(() => renderer.setNodePosition('missing', { x: 0, y: 0 })).not.toThrow()
 
-        renderer.declareStyles('tool-a', targets({ 'node-1': { opacity: 0.6 } }))
-        expect(harness.element('node-1').bypass.get('opacity')).toBe(0.6)
+        expect(harness.fakeCy.getElementById).toHaveBeenCalledWith('missing')
+    })
+
+    test('未挂载时静默', () => {
+        renderer.destroy()
+
+        expect(() => renderer.setNodePosition('node-1', { x: 0, y: 0 })).not.toThrow()
     })
 })
 

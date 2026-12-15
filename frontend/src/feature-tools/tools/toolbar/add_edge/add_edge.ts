@@ -21,11 +21,13 @@ import {
     declareWarningStyle,
 } from '@/feature-tools/capabilities/visual-effect/declare_styles'
 import { previewAddEdge, previewAddEdgeGrowth } from '@/feature-tools/preview/preview_add_edge'
+import { playNodeMotion } from '@/feature-tools/capabilities/visual-effect/motion_playback'
 import { generateEdgeId } from '@my-project/graph-engine'
 
 import type { AddEdgeGrowthPreview } from '@/feature-tools/preview/preview_add_edge'
+import type { MotionPlayback } from '@/feature-tools/capabilities/visual-effect/motion_playback'
 import type { EventRuntimeData } from '@/input/types'
-import type { EdgeData, GraphData, NodeId } from '@my-project/graph-engine'
+import type { EdgeData, NodeId, NodePosition } from '@my-project/graph-engine'
 
 import type { ToolId, ToolHandler, ToolNotification } from '../../../types'
 
@@ -78,7 +80,7 @@ export function useAddEdgeTool(kind: 'real' | 'virtual', direction: 'directed' |
 export function createAddEdgeTool(kind: 'real' | 'virtual', direction: 'directed' | 'undirected'): AddEdgeToolAPI {
     const graphStore = useGraphStore()
     const operations = useGraphOperation()
-    const { syncFromGraphData, animateNodePosition, stopNodeAnimation } = useRenderer()
+    const { syncFromGraphData, setNodePosition } = useRenderer()
     const id: ToolId = `add-${kind}-${direction}-edge`
 
     const isActive = ref(false)
@@ -87,8 +89,8 @@ export function createAddEdgeTool(kind: 'real' | 'virtual', direction: 'directed
     /** 当前预览的目标节点。非空即画布处于预览态；清空预览、提交成功与 deactivate 都会把它复位。 */
     const hoverTargetId = ref<NodeId | null>(null)
 
-    /** 生长预览的透明端点 id；非空表示端点动画仍在或尚未清理。 */
-    let growthEndpointId: NodeId | null = null
+    /** 生长端点的位置播放句柄；null 表示未在播放。 */
+    let growthPlayback: MotionPlayback | null = null
 
     /** 当前起点候选；null 表示没有。 */
     let sourceCandidateId: NodeId | null = null
@@ -123,7 +125,7 @@ export function createAddEdgeTool(kind: 'real' | 'virtual', direction: 'directed
     function deactivate(): void {
         sourceCandidateId = null
         revokeAddEdgeVisuals()
-        stopGrowthAnimation()
+        stopGrowthPlayback()
 
         if (hoverTargetId.value !== null) {
             hoverTargetId.value = null
@@ -151,7 +153,7 @@ export function createAddEdgeTool(kind: 'real' | 'virtual', direction: 'directed
         clearSourceCandidate()
         if (hoverTargetId.value === null) return
 
-        stopGrowthAnimation()
+        stopGrowthPlayback()
 
         if (graphStore.graphView) {
             declareGraphSizeTransition(SIZE_OWNER, graphStore.graphView)
@@ -265,7 +267,7 @@ export function createAddEdgeTool(kind: 'real' | 'virtual', direction: 'directed
         )
 
         if (validation.valid) {
-            stopGrowthAnimation()
+            stopGrowthPlayback()
             hoverTargetId.value = null
             // 起点保持选中：sourceNodeId 不清空
         }
@@ -275,13 +277,12 @@ export function createAddEdgeTool(kind: 'real' | 'virtual', direction: 'directed
     function applyHoverPreview(growth: AddEdgeGrowthPreview, targetId: NodeId): void {
         if (sourceNodeId.value === null) return
 
-        stopGrowthAnimation()
+        stopGrowthPlayback()
 
         declareGraphSizeTransition(SIZE_OWNER, growth.previewGraph)
         syncFromGraphData(growth.previewGraph)
 
         if (growth.endpointId !== null) {
-            growthEndpointId = growth.endpointId
             declarePlaceholderStyle(GROWTH_OWNER, [growth.endpointId], 'invisible', { motion: false })
         }
 
@@ -295,8 +296,8 @@ export function createAddEdgeTool(kind: 'real' | 'virtual', direction: 'directed
 
         declareWarningStyle(COLLISION_OWNER, collidingNodeIds, 'node', { motion: false })
 
-        if (growthEndpointId !== null && growth.from !== null && growth.to !== null) {
-            animateNodePosition(growthEndpointId, growth.from, growth.to, EDGE_GROWTH_DURATION_MS)
+        if (growth.endpointId !== null && growth.from !== null && growth.to !== null) {
+            startGrowthPlayback(growth.endpointId, growth.from, growth.to)
         }
 
         hoverTargetId.value = targetId
@@ -327,11 +328,35 @@ export function createAddEdgeTool(kind: 'real' | 'virtual', direction: 'directed
         declareCandidateStyle(CANDIDATE_OWNER, [nodeId], 'node-clear')
     }
 
-    /** 停止生长端点动画并复位端点记录；无可停对象时静默。 */
-    function stopGrowthAnimation(): void {
-        if (growthEndpointId === null) return
-        stopNodeAnimation(growthEndpointId)
-        growthEndpointId = null
+    /**
+     * 从起点把生长端点播到终点。
+     *
+     * @remarks
+     * 先落位到起点再开始播放；帧钩子只写视觉位置，不碰图数据与声明。
+     *
+     * @param endpointId - 生长端点节点 ID
+     * @param from - 起点（模型坐标）
+     * @param to - 终点（模型坐标）
+     */
+    function startGrowthPlayback(endpointId: NodeId, from: NodePosition, to: NodePosition): void {
+        setNodePosition(endpointId, from)
+        growthPlayback = playNodeMotion(from, to, {
+            durationMs: EDGE_GROWTH_DURATION_MS,
+            easing: 'ease-out',
+            onFrame: (position) => {
+                setNodePosition(endpointId, position)
+            },
+            onDone: () => {
+                growthPlayback = null
+            },
+        })
+    }
+
+    /** 停止生长端点播放并复位句柄；无可停对象时静默。 */
+    function stopGrowthPlayback(): void {
+        if (growthPlayback === null) return
+        growthPlayback.cancel()
+        growthPlayback = null
     }
 
     /** 撤销预览期间的两项声明：生长端点占位与碰撞警示。 */

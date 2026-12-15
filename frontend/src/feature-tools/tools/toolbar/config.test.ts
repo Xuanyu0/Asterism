@@ -14,8 +14,7 @@ vi.mock('@/cytoscape/useRenderer', () => ({
     useRenderer: () => ({
         syncFromGraphData: vi.fn(),
         getNodePosition: vi.fn(),
-        animateNodePosition: vi.fn(),
-        stopNodeAnimation: vi.fn(),
+        setNodePosition: vi.fn(),
         declareStyles: vi.fn(),
     }),
 }))
