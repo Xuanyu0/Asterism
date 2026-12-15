@@ -39,6 +39,20 @@ interface ActiveStyleAnimation {
     onComplete?: () => void
 }
 
+/** 某 owner 最近一次的完整样式声明，以及它在声明序列中的次序。 */
+interface StyleDeclaration {
+    order: number
+    targets: Map<string, Readonly<Record<string, number | string>>>
+}
+
+/** 声明内补间的动效参数。 */
+export interface StyleDeclarationMotion {
+    /** 时长（毫秒）。 */
+    durationMs: number
+    /** 缓动。 */
+    easing: cytoscape.Css.TransitionTimingFunction
+}
+
 /** 临时样式过渡的选项；缺省采用 Cytoscape 的默认动画参数。 */
 export interface ElementStyleAnimationOptions {
     /** 时长（毫秒）；缺省 400ms。 */
@@ -73,7 +87,7 @@ interface RendererAPI {
     mount(): void
 
     /**
-     * 销毁当前 Cytoscape 实例并释放全部资源：格点层、定时器与元素 class 表。
+     * 销毁当前 Cytoscape 实例并释放全部资源：格点层、定时器、元素 class 表、样式声明表与声明补间句柄。
      *
      * @remarks
      * 组件卸载前必须调用。
@@ -182,6 +196,41 @@ interface RendererAPI {
     animateElementStyle(
         targets: ReadonlyMap<string, Readonly<Record<string, number | string>>>,
         options?: ElementStyleAnimationOptions,
+    ): void
+
+    /**
+     * 声明某 owner 施加的全部样式，一次调用给出完整集合。
+     *
+     * @remarks
+     * 同一元素同一属性由最后声明它的 owner 覆盖；撤销后露出上一个声明，无人覆盖时移除该属性的内联样式。
+     * 带 motion 且属性可插值时从当前渲染值过渡，其余情形立刻写入；补间结束不清理内联样式。
+     * 整图重建后按声明顺序重放。未挂载或元素不在当前图中时静默。
+     *
+     * @param owner - 声明者标识
+     * @param targets - 元素 ID 到样式属性值对象的完整映射；空映射撤销该 owner
+     * @param motion - 本次声明的补间参数；缺省立刻写入
+     *
+     * @example
+     * ```ts
+     * // 悬停时声明红色描边，200ms 过渡过去
+     * declareStyles(
+     *     'delete',
+     *     new Map([['node-1', { 'outline-color': '#f87171', 'outline-width': 4 }]]),
+     *     { durationMs: 200, easing: 'ease-out' },
+     * )
+     *
+     * // 另一个 owner 覆盖同一属性，撤销后露出 'delete' 的声明
+     * declareStyles('collision', new Map([['node-1', { 'outline-color': '#3b82f6' }]]))
+     * declareStyles('collision', new Map())
+     *
+     * // 声明空映射即撤销该 owner 的全部声明
+     * declareStyles('delete', new Map())
+     * ```
+     */
+    declareStyles(
+        owner: string,
+        targets: ReadonlyMap<string, Readonly<Record<string, number | string>>>,
+        motion?: StyleDeclarationMotion,
     ): void
 
     /**
@@ -308,6 +357,15 @@ export function useRenderer(containerRef?: Ref<HTMLElement | null>): RendererAPI
     /** 正在进行的临时样式动画：元素 ID → 过渡属性名 + 本次动画令牌（防止旧动画结束时误清新动画）。 */
     const activeStyleAnimations = new Map<string, ActiveStyleAnimation[]>()
 
+    /** 样式声明表：owner → 完整声明；按 order 排序即同一元素上各 owner 的声明先后。 */
+    const styleDeclarations = new Map<string, StyleDeclaration>()
+
+    /** 声明次序计数：每次非空声明自增。 */
+    let declarationOrder = 0
+
+    /** 声明补间句柄：元素 ID → 属性名 → 动画；按属性单独停止，互不影响。 */
+    const activeDeclarationAnimations = new Map<string, Map<string, cytoscape.AnimationManipulation>>()
+
     function mount(): void {
         const container = containerRef?.value
         if (!container) {
@@ -358,6 +416,8 @@ export function useRenderer(containerRef?: Ref<HTMLElement | null>): RendererAPI
 
         elementClassesByOwner.clear()
         activeStyleAnimations.clear()
+        styleDeclarations.clear()
+        activeDeclarationAnimations.clear()
     }
 
     function syncFromGraphData(graphData: GraphData): void {
@@ -371,6 +431,8 @@ export function useRenderer(containerRef?: Ref<HTMLElement | null>): RendererAPI
 
         pruneOwnerClasses()
         replayOwnerClasses()
+        pruneDeclaredStyles()
+        replayDeclaredStyles()
     }
 
     // ── 视口定位 ──
@@ -430,7 +492,7 @@ export function useRenderer(containerRef?: Ref<HTMLElement | null>): RendererAPI
             return
         }
 
-        el.stop()
+        settleAfterStop(nodeId)
         el.position(from)
         el.animate({ position: to }, { duration: durationMs, easing: 'ease-out' })
     }
@@ -440,7 +502,7 @@ export function useRenderer(containerRef?: Ref<HTMLElement | null>): RendererAPI
             return
         }
 
-        cy.getElementById(nodeId).stop()
+        settleAfterStop(nodeId)
     }
 
     function resetView(): void {
@@ -505,6 +567,20 @@ export function useRenderer(containerRef?: Ref<HTMLElement | null>): RendererAPI
         }
 
         elementClassesByOwner.delete(owner)
+    }
+
+    function declareStyles(
+        owner: string,
+        targets: ReadonlyMap<string, Readonly<Record<string, number | string>>>,
+        motion?: StyleDeclarationMotion,
+    ): void {
+        if (!cy) {
+            return
+        }
+
+        const previous = computeEffectiveStyles() // 声明前的有效样式，用于求差异
+        replaceDeclaration(owner, targets) // 整体替换该 owner 的声明
+        applyDeclaredStyles(previous, computeEffectiveStyles(), motion) // 按新旧有效样式 diff 直接写入样式或补间
     }
 
     function attachPopper(
@@ -593,10 +669,7 @@ export function useRenderer(containerRef?: Ref<HTMLElement | null>): RendererAPI
             const changedNames = Object.keys(changed)
             let records = activeStyleAnimations.get(id) ?? []
             if (records.some((record) => recordsOverlap(record.names, changedNames))) {
-                element.stop()
-                for (const record of records) {
-                    element.removeStyle(record.names.join(' '))
-                }
+                settleAfterStop(id)
                 records = []
             }
 
@@ -655,7 +728,243 @@ export function useRenderer(containerRef?: Ref<HTMLElement | null>): RendererAPI
 
         const element = cy.getElementById(id)
         if (element.length === 0) return
-        element.removeStyle(record.names.join(' '))
+        settleStyles(element, declaredStylesFor(id), record.names)
+    }
+
+    /** 属性收尾：names 中被声明撑住的写回声明值，其余移除内联样式。 */
+    function settleStyles(
+        element: ReturnType<Core['getElementById']>,
+        declared: Record<string, number | string>,
+        names: readonly string[],
+    ): void {
+        const removable: string[] = []
+
+        for (const name of new Set(names.map(normalizeStyleName))) {
+            const declaredValue = declared[name]
+            if (declaredValue === undefined) {
+                removable.push(name)
+            } else {
+                element.style(name, declaredValue) // 动画终值盖住了声明值，写回
+            }
+        }
+
+        if (removable.length > 0) {
+            element.removeStyle(removable.join(' '))
+        }
+    }
+
+    /**
+     * 停掉元素上的全部动画，并让样式声明重新撑住内联样式。
+     *
+     * @remarks
+     * element.stop() 不触发完成回调：临时动画记录与声明补间句柄必须在此丢弃，
+     * 否则陈旧记录会让该属性此后的撤销一直跳过内联样式清理。
+     */
+    function settleAfterStop(id: string): void {
+        const records = activeStyleAnimations.get(id) ?? []
+        activeStyleAnimations.delete(id)
+        activeDeclarationAnimations.delete(id)
+
+        const currentCy = cy
+        if (!currentCy) {
+            return
+        }
+
+        const element = currentCy.getElementById(id)
+        if (element.length === 0) {
+            return
+        }
+
+        element.stop()
+
+        const declared = declaredStylesFor(id)
+        // 声明值整体写回：被停掉的补间可能停在中间值
+        // 临时动画负责的属性若无声明撑住，即为残留
+        settleStyles(element, declared, [...Object.keys(declared), ...records.flatMap((record) => record.names)])
+    }
+
+    // ── 私有辅助：样式声明表 ──
+
+    /** 按声明先后合并出每个元素的有效样式：后声明的同名属性覆盖前者。 */
+    function computeEffectiveStyles(): Map<string, Record<string, number | string>> {
+        const effective = new Map<string, Record<string, number | string>>()
+        for (const declaration of orderedDeclarations()) {
+            for (const [id, styles] of declaration.targets) {
+                effective.set(id, { ...effective.get(id), ...styles })
+            }
+        }
+        return effective
+    }
+
+    /** 按 order 升序取全部声明。 */
+    function orderedDeclarations(): StyleDeclaration[] {
+        return [...styleDeclarations.values()].sort((left, right) => left.order - right.order)
+    }
+
+    /** 一次调用替换该 owner 的完整声明；空映射即撤销。 */
+    function replaceDeclaration(
+        owner: string,
+        targets: ReadonlyMap<string, Readonly<Record<string, number | string>>>,
+    ): void {
+        if (targets.size === 0) {
+            styleDeclarations.delete(owner)
+            return
+        }
+
+        const copy = new Map<string, Readonly<Record<string, number | string>>>()
+        for (const [id, styles] of targets) {
+            const normalized: Record<string, number | string> = {}
+            for (const [name, value] of Object.entries(styles)) {
+                normalized[normalizeStyleName(name)] = value
+            }
+            copy.set(id, normalized)
+        }
+        styleDeclarations.set(owner, { order: ++declarationOrder, targets: copy })
+    }
+
+    /** 把有效样式写到元素上：变化或缺省 motion 时立刻写，可插值属性带 motion 时补间。 */
+    function applyDeclaredStyles(
+        previous: Map<string, Record<string, number | string>>,
+        next: Map<string, Record<string, number | string>>,
+        motion?: StyleDeclarationMotion,
+    ): void {
+        const currentCy = cy
+        if (!currentCy) {
+            return
+        }
+
+        const propertyTable = currentCy.style() as unknown as CyStylePropertyTable
+
+        for (const id of new Set([...previous.keys(), ...next.keys()])) {
+            const element = currentCy.getElementById(id)
+            if (element.length === 0) {
+                continue
+            }
+
+            const before = previous.get(id) ?? {}
+            const after = next.get(id) ?? {}
+
+            for (const name of Object.keys(before)) {
+                if (name in after) {
+                    continue
+                }
+                stopDeclarationAnimation(id, name)
+                element.removeStyle(name)
+            }
+
+            for (const [name, value] of Object.entries(after)) {
+                if (before[name] === value) {
+                    continue
+                }
+                stopDeclarationAnimation(id, name)
+                if (motion && isInterpolableStyle(propertyTable, name)) {
+                    startDeclarationAnimation(id, name, value, motion, element)
+                } else {
+                    element.style(name, value)
+                }
+            }
+        }
+    }
+
+    /** 停掉某属性上的声明补间，保留当前内联样式作为下次补间的起点。 */
+    function stopDeclarationAnimation(id: string, name: string): void {
+        const animations = activeDeclarationAnimations.get(id)
+        const animation = animations?.get(name)
+        if (!animations || !animation) {
+            return
+        }
+        animation.stop()
+        animations.delete(name)
+        if (animations.size === 0) {
+            activeDeclarationAnimations.delete(id)
+        }
+    }
+
+    /** 逐属性启动补间：起点由 Cytoscape 从当前渲染值读取，结束后内联样式保留。 */
+    function startDeclarationAnimation(
+        id: string,
+        name: string,
+        value: number | string,
+        motion: StyleDeclarationMotion,
+        element: ReturnType<Core['getElementById']>,
+    ): void {
+        const animation = (element as unknown as CyElementAnimation).animation({
+            style: { [name]: value },
+            duration: motion.durationMs,
+            easing: motion.easing,
+        })
+        animation.play()
+
+        const animations = activeDeclarationAnimations.get(id) ?? new Map<string, cytoscape.AnimationManipulation>()
+        animations.set(name, animation)
+        activeDeclarationAnimations.set(id, animations)
+    }
+
+    /** 按 Cytoscape 的属性类型判定可插值性：数值与颜色可插值。 */
+    function isInterpolableStyle(propertyTable: CyStylePropertyTable, name: string): boolean {
+        const property = propertyTable.properties[name]
+        const type = property?.type ?? property?.pointsTo?.type
+        return Boolean(type && (type.number || type.color))
+    }
+
+    /** 某元素当前的有效声明值：按声明先后合并，后声明覆盖先声明。 */
+    function declaredStylesFor(id: string): Record<string, number | string> {
+        const styles: Record<string, number | string> = {}
+        for (const declaration of orderedDeclarations()) {
+            const declared = declaration.targets.get(id)
+            if (declared) {
+                Object.assign(styles, declared)
+            }
+        }
+        return styles
+    }
+
+    /** 统一属性名为 Cytoscape 的连字符形式，保证不同拼写的同名属性可以互相覆盖。 */
+    function normalizeStyleName(name: string): string {
+        return name.replace(/[A-Z]/g, (char) => `-${char.toLowerCase()}`)
+    }
+
+    /** 修剪声明表中已不在当前图的元素 ID。 */
+    function pruneDeclaredStyles(): void {
+        const currentCy = cy
+        if (!currentCy) {
+            return
+        }
+
+        for (const [owner, declaration] of styleDeclarations) {
+            // targets 是 replaceDeclaration 自建的副本，可就地改写
+            // 将来若直接把调用方的 Map 放进声明表，这层前提就不成立
+            for (const id of declaration.targets.keys()) {
+                if (currentCy.getElementById(id).length === 0) {
+                    declaration.targets.delete(id)
+                }
+            }
+
+            if (declaration.targets.size === 0) {
+                styleDeclarations.delete(owner)
+            }
+        }
+    }
+
+    /** 按声明顺序立刻重写样式：整图重建会抹掉元素上的内联样式。 */
+    function replayDeclaredStyles(): void {
+        const currentCy = cy
+        if (!currentCy) {
+            return
+        }
+
+        activeDeclarationAnimations.clear() // cy.json 替换了元素，旧补间句柄已失效
+        for (const declaration of orderedDeclarations()) {
+            for (const [id, styles] of declaration.targets) {
+                const element = currentCy.getElementById(id)
+                if (element.length === 0) {
+                    continue
+                }
+                for (const [name, value] of Object.entries(styles)) {
+                    element.style(name, value)
+                }
+            }
+        }
     }
 
     // ── 私有辅助：元素 class 表 ──
@@ -760,6 +1069,7 @@ export function useRenderer(containerRef?: Ref<HTMLElement | null>): RendererAPI
         animateNodePosition,
         stopNodeAnimation,
         animateElementStyle,
+        declareStyles,
         setOwnerClasses,
         clearAllPreviews,
         attachPopper,
@@ -773,6 +1083,21 @@ export function useRenderer(containerRef?: Ref<HTMLElement | null>): RendererAPI
 
     singleton = api
     return api
+}
+
+/** `ele.animation()` 未挂在集合类型上，只声明本文件用到的形状。 */
+interface CyElementAnimation {
+    animation(options: cytoscape.ElementAnimateOptionsBase): cytoscape.AnimationManipulation
+}
+
+/** 样式表的属性类型表是同时以属性名为键的数组，只声明本文件用到的形状。 */
+interface CyStylePropertyTable {
+    properties: Record<string, { type?: CyStylePropertyType; pointsTo?: { type?: CyStylePropertyType } } | undefined>
+}
+
+interface CyStylePropertyType {
+    number?: boolean
+    color?: boolean
 }
 
 /** `cy.renderer()` 与 `findNearestElement` 不在 Cytoscape 的公开类型里，只声明本文件用到的形状。 */
