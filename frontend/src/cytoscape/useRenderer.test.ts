@@ -3,7 +3,7 @@
  *
  * @remarks
  * jsdom 下不挂载真实 Cytoscape，以可控假实例替换 cytoscape 模块，
- * 断言内联样式写入、逐属性补间句柄与整图重建后的重放。
+ * 断言内联样式写入、逐属性补间句柄与图同步后的重放。
  */
 
 import { ref } from 'vue'
@@ -26,31 +26,15 @@ const harness = vi.hoisted(() => {
         complete(): void
     }
 
-    /** 一次动画：临时样式动画由 animate 创建，声明补间由 animation 创建。 */
-    interface FakeTween {
-        kind: 'temporary' | 'declaration'
-        names: string[]
-        start: StyleValues
-        target: StyleValues
-        options: Record<string, unknown>
-        stopped: boolean
-        call?: AnimationCall
-    }
-
     interface FakeElement {
         length: number
         bypass: Map<string, number | string>
         style: ReturnType<typeof vi.fn>
         removeStyle: ReturnType<typeof vi.fn>
-        numericStyle: ReturnType<typeof vi.fn>
         position: ReturnType<typeof vi.fn>
         animate: ReturnType<typeof vi.fn>
         animation: ReturnType<typeof vi.fn>
         stop: ReturnType<typeof vi.fn>
-        addClass: ReturnType<typeof vi.fn>
-        removeClass: ReturnType<typeof vi.fn>
-        /** 让运行中的临时动画走到终点：先写终值再触发完成回调。 */
-        finishTemporary(): void
     }
 
     const BASE: StyleValues = {
@@ -85,21 +69,13 @@ const harness = vi.hoisted(() => {
 
     function createElement(id: string): FakeElement {
         const bypass = new Map<string, number | string>()
-        const live: FakeTween[] = []
+        const live: AnimationCall[] = []
 
         // 动画首帧写到中间值；起点在动画创建时捕获，与真实库一致
-        function writeMid(tween: FakeTween, name: string): void {
-            const start = Number(tween.start[name] ?? BASE[name])
-            const end = Number(tween.target[name])
-            bypass.set(name, Number.isFinite(start) && Number.isFinite(end) ? (start + end) / 2 : tween.target[name]!)
-        }
-
-        function captureStart(target: StyleValues): StyleValues {
-            const start: StyleValues = {}
-            for (const name of Object.keys(target)) {
-                start[name] = bypass.get(name) ?? BASE[name]!
-            }
-            return start
+        function writeMid(call: AnimationCall): void {
+            const from = Number(call.startValue ?? BASE[call.name])
+            const to = Number(call.value)
+            bypass.set(call.name, Number.isFinite(from) && Number.isFinite(to) ? (from + to) / 2 : call.value)
         }
 
         const element: FakeElement = {
@@ -113,74 +89,38 @@ const harness = vi.hoisted(() => {
                     bypass.delete(name)
                 }
             }),
-            numericStyle: vi.fn((name: string) => bypass.get(name) ?? BASE[name]),
             position: vi.fn(),
-            animate: vi.fn(),
+            animate: vi.fn(() => element),
             animation: vi.fn(),
             stop: vi.fn(),
-            addClass: vi.fn(),
-            removeClass: vi.fn(),
-            finishTemporary: () => {
-                for (const tween of [...live]) {
-                    if (tween.kind !== 'temporary' || tween.stopped) continue
-                    tween.stopped = true
-                    for (const name of tween.names) {
-                        bypass.set(name, tween.target[name]!)
-                    }
-                    ;(tween.options.complete as (() => void) | undefined)?.()
-                }
-            },
         }
-
-        element.animate.mockImplementation((props: { style?: StyleValues }, params?: Record<string, unknown>) => {
-            const style = props.style ?? {}
-            const tween: FakeTween = {
-                kind: 'temporary',
-                names: Object.keys(style),
-                start: captureStart(style),
-                target: style,
-                options: params ?? {},
-                stopped: false,
-            }
-            live.push(tween)
-            for (const name of tween.names) {
-                writeMid(tween, name)
-            }
-            return element
-        })
 
         element.animation.mockImplementation((options: Record<string, unknown>) => {
             const style = options.style as StyleValues
             const name = Object.keys(style)[0]!
             const value = style[name]!
-            const start = captureStart(style)
+            const startValue = bypass.get(name) ?? BASE[name]
             const call: AnimationCall = {
                 id,
                 name,
                 value,
-                startValue: start[name],
+                startValue,
                 options,
                 stopped: false,
-                play: () => writeMid(tween, name),
-                complete: () => bypass.set(name, value),
-            }
-            const tween: FakeTween = {
-                kind: 'declaration',
-                names: [name],
-                start,
-                target: style,
-                options,
-                stopped: false,
-                call,
+                play: () => writeMid(call),
+                complete: () => {
+                    if (call.stopped) return
+                    bypass.set(name, value)
+                    ;(options.complete as (() => void) | undefined)?.()
+                },
             }
             animationCalls.push(call)
-            live.push(tween)
+            live.push(call)
             return {
                 play: vi.fn(() => call.play()),
                 stop: vi.fn(() => {
                     call.stopped = true
-                    tween.stopped = true
-                    const index = live.indexOf(tween)
+                    const index = live.indexOf(call)
                     if (index >= 0) {
                         live.splice(index, 1)
                     }
@@ -188,13 +128,10 @@ const harness = vi.hoisted(() => {
             }
         })
 
-        // 真实库的 stop 只中止动画，不触发完成回调，也不清理已写入的内联样式
+        // 真实库的 stop 只中止动画，不触发完成回调
         element.stop.mockImplementation(() => {
-            for (const tween of live) {
-                tween.stopped = true
-                if (tween.call) {
-                    tween.call.stopped = true
-                }
+            for (const call of live) {
+                call.stopped = true
             }
             live.length = 0
         })
@@ -207,12 +144,24 @@ const harness = vi.hoisted(() => {
         getElementById: vi.fn(findElement),
         json: vi.fn(
             (config: { elements: { nodes: { data: { id: string } }[]; edges: { data: { id: string } }[] } }) => {
-                elements.clear()
+                // 真实库对同 ID 元素原地更新：保留实例与动画，只新增 / 移除元素
+                const nextIds = new Set<string>()
                 for (const node of config.elements.nodes) {
-                    createElement(node.data.id)
+                    nextIds.add(node.data.id)
                 }
                 for (const edge of config.elements.edges) {
-                    createElement(edge.data.id)
+                    nextIds.add(edge.data.id)
+                }
+
+                for (const id of [...elements.keys()]) {
+                    if (!nextIds.has(id)) {
+                        elements.delete(id)
+                    }
+                }
+                for (const id of nextIds) {
+                    if (!elements.has(id)) {
+                        createElement(id)
+                    }
                 }
             },
         ),
@@ -404,7 +353,6 @@ describe('声明内补间', () => {
 
         expect(harness.element('node-1').bypass.get('opacity')).toBe(0.4)
         expect(harness.element('node-1').removeStyle).not.toHaveBeenCalled()
-        expect(harness.animationCalls[0]!.options.complete).toBeUndefined()
     })
 
     test('同一属性重新声明时从当前插值接续，同元素其他属性独立补间', () => {
@@ -421,85 +369,10 @@ describe('声明内补间', () => {
         expect(harness.animationCalls).toHaveLength(3)
         expect(harness.animationCalls[2]).toMatchObject({ name: 'opacity', value: 0.8, startValue: 0.6 })
     })
-
-    test('旧临时动画结束时不会清掉新声明的内联样式', () => {
-        renderer.animateElementStyle(targets({ 'node-1': { opacity: 0.7 } }), { durationMs: 50 })
-        renderer.declareStyles('tool-a', targets({ 'node-1': { opacity: 0.3 } }))
-
-        harness.element('node-1').finishTemporary()
-
-        expect(harness.element('node-1').bypass.get('opacity')).toBe(0.3)
-        expect(harness.element('node-1').removeStyle).not.toHaveBeenCalled()
-    })
-})
-
-describe('旧入口扰动内联样式后的不变量', () => {
-    test('临时动画自然结束后，声明值不被动画终值顶掉', () => {
-        renderer.declareStyles('tool-a', targets({ 'node-1': { opacity: 0.3 } }))
-        renderer.animateElementStyle(targets({ 'node-1': { opacity: 0.9 } }), { durationMs: 90 })
-        expect(harness.element('node-1').bypass.get('opacity')).toBe(0.6) // 动画运行中临时值优先
-
-        harness.element('node-1').finishTemporary()
-
-        expect(harness.element('node-1').bypass.get('opacity')).toBe(0.3)
-    })
-
-    test('位置动画停掉临时动画后，声明值立刻重新撑住', () => {
-        renderer.declareStyles('tool-a', targets({ 'node-1': { opacity: 0.2, 'border-width': 6 } }))
-        renderer.animateElementStyle(targets({ 'node-1': { opacity: 0.9 } }), { durationMs: 90 })
-        expect(harness.element('node-1').bypass.get('opacity')).toBe(0.55)
-
-        renderer.animateNodePosition('node-1', { x: 0, y: 0 }, { x: 10, y: 10 }, 100)
-
-        expect(harness.element('node-1').bypass.get('opacity')).toBe(0.2)
-        expect(harness.element('node-1').bypass.get('border-width')).toBe(6)
-    })
-
-    test('位置动画停掉声明补间后，停在声明值而非中间值', () => {
-        renderer.declareStyles('tool-a', targets({ 'node-1': { opacity: 0.4 } }), MOTION)
-        expect(harness.element('node-1').bypass.get('opacity')).toBe(0.7)
-
-        renderer.animateNodePosition('node-1', { x: 0, y: 0 }, { x: 10, y: 10 }, 100)
-
-        expect(harness.element('node-1').bypass.get('opacity')).toBe(0.4)
-    })
-
-    test('停掉临时动画时清掉没有声明撑住的内联样式', () => {
-        renderer.animateElementStyle(targets({ 'node-1': { width: 40 } }), { durationMs: 90 })
-        expect(harness.element('node-1').bypass.get('width')).toBe(25)
-
-        renderer.stopNodeAnimation('node-1')
-
-        expect(harness.element('node-1').bypass.has('width')).toBe(false)
-    })
-
-    test('临时动画被停掉后撤销声明，内联样式仍被移除', () => {
-        renderer.declareStyles('tool-a', targets({ 'node-1': { opacity: 0.3 } }))
-        renderer.animateElementStyle(targets({ 'node-1': { opacity: 0.9 } }), { durationMs: 90 })
-        renderer.stopNodeAnimation('node-1')
-
-        renderer.declareStyles('tool-a', new Map())
-
-        expect(harness.element('node-1').removeStyle).toHaveBeenCalledWith('opacity')
-        expect(harness.element('node-1').bypass.has('opacity')).toBe(false)
-    })
-
-    test('撤销时临时动画仍在跑，内联样式立即移除且结束后不复活', () => {
-        renderer.declareStyles('tool-a', targets({ 'node-1': { opacity: 0.3 } }))
-        renderer.animateElementStyle(targets({ 'node-1': { opacity: 0.9 } }), { durationMs: 90 })
-
-        renderer.declareStyles('tool-a', new Map())
-
-        expect(harness.element('node-1').bypass.has('opacity')).toBe(false)
-
-        harness.element('node-1').finishTemporary()
-
-        expect(harness.element('node-1').bypass.has('opacity')).toBe(false)
-    })
 })
 
 describe('重放与修剪', () => {
-    test('整图重建后声明仍在，重放无过渡', () => {
+    test('图同步后声明仍在，重放无过渡', () => {
         renderer.declareStyles('tool-a', targets({ 'node-1': { opacity: 0.4 } }), MOTION)
         harness.animationCalls[0]!.complete()
 
@@ -513,6 +386,7 @@ describe('重放与修剪', () => {
     test('重放按声明顺序进行，后声明的属性覆盖先声明的', () => {
         renderer.declareStyles('tool-a', targets({ 'node-1': { opacity: 0.5, width: 20 } }))
         renderer.declareStyles('tool-b', targets({ 'node-1': { opacity: 0.2 } }))
+        harness.element('node-1').style.mockClear()
 
         renderer.syncFromGraphData(buildGraph(['node-1', 'node-2']))
 
@@ -531,6 +405,54 @@ describe('重放与修剪', () => {
 
         expect(harness.element('node-2').style).not.toHaveBeenCalled()
         expect(harness.element('node-2').bypass.size).toBe(0)
+    })
+
+    test('修剪时停掉已移除元素的声明补间句柄', () => {
+        renderer.declareStyles('tool-a', targets({ 'node-2': { opacity: 0.4 } }), MOTION)
+        const animation = harness.animationCalls[0]!
+        expect(animation.stopped).toBe(false)
+
+        renderer.syncFromGraphData(buildGraph(['node-1']))
+
+        expect(animation.stopped).toBe(true)
+    })
+})
+
+describe('同步时的存活补间', () => {
+    test('运动中的声明补间经过图同步后仍在跑，同属性重新声明先停旧动画并以新值为终态', () => {
+        renderer.declareStyles('tool-a', targets({ 'node-1': { opacity: 0.2 } }), { durationMs: 600, easing: 'linear' })
+        const oldAnimation = harness.animationCalls[0]!
+        expect(harness.element('node-1').bypass.get('opacity')).toBe(0.6)
+
+        renderer.syncFromGraphData(buildGraph(['node-1', 'node-2']))
+
+        expect(oldAnimation.stopped).toBe(false)
+        expect(harness.element('node-1').style).not.toHaveBeenCalled()
+
+        renderer.declareStyles('tool-a', targets({ 'node-1': { opacity: 0.8 } }), { durationMs: 200, easing: 'linear' })
+
+        expect(oldAnimation.stopped).toBe(true)
+        expect(harness.animationCalls).toHaveLength(2)
+        expect(harness.animationCalls[1]).toMatchObject({ name: 'opacity', value: 0.8, startValue: 0.6 })
+
+        harness.animationCalls[1]!.complete()
+        oldAnimation.complete()
+
+        expect(harness.element('node-1').bypass.get('opacity')).toBe(0.8)
+    })
+
+    test('重放跳过存活补间的属性，也不写入无声明的新元素', () => {
+        renderer.declareStyles('tool-a', targets({ 'node-1': { opacity: 0.2 } }), { durationMs: 600, easing: 'linear' })
+        renderer.declareStyles('tool-b', targets({ 'node-2': { width: 40 } }))
+        harness.element('node-1').style.mockClear()
+        harness.element('node-2').style.mockClear()
+
+        renderer.syncFromGraphData(buildGraph(['node-1', 'node-2', 'node-new']))
+
+        expect(harness.element('node-1').style).not.toHaveBeenCalled()
+        expect(harness.element('node-2').style).toHaveBeenCalledWith('width', 40)
+        expect(harness.element('node-new').style).not.toHaveBeenCalled()
+        expect(harness.animationCalls[0]!.stopped).toBe(false)
     })
 })
 
@@ -567,11 +489,11 @@ describe('次序变换与元素恢复', () => {
         expect(harness.element('node-late').bypass.get('opacity')).toBe(0.4)
     })
 
-    test('声明补间被旧入口 stopNodeAnimation 停掉后，句柄丢弃且声明值撑住', () => {
+    test('位置动画停掉声明补间后，句柄丢弃且声明值撑住', () => {
         renderer.declareStyles('tool-a', targets({ 'node-1': { opacity: 0.4 } }), MOTION)
         expect(harness.element('node-1').bypass.get('opacity')).toBe(0.7)
 
-        renderer.stopNodeAnimation('node-1')
+        renderer.animateNodePosition('node-1', { x: 0, y: 0 }, { x: 10, y: 10 }, 100)
 
         expect(harness.animationCalls[0]!.stopped).toBe(true)
         expect(harness.element('node-1').bypass.get('opacity')).toBe(0.4)

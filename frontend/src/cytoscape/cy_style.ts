@@ -1,25 +1,12 @@
 /**
- * Cytoscape 渲染样式配置。
+ * Cytoscape 渲染样式配置：只放基础外观。
  */
-
-/** 画布警示色：删除目标与碰撞冲突共用。 */
-export const CANVAS_WARNING_COLOR = '#f87171'
 
 /** 边的默认线色与箭头色。 */
 export const CANVAS_EDGE_BASE_COLOR = '#ccc'
 
-/** 删除高亮的节点描边宽度。 */
-export const CANVAS_DELETE_OUTLINE_WIDTH = 4
-
-/** 节点描边的默认间隙。 */
-export const CANVAS_NODE_OUTLINE_OFFSET = 4
-
-/** 实验：起点候选描边的间隙。 */
-export const CANVAS_SOURCE_HOVER_OUTLINE_OFFSET = 16
-
-/** 节点标签的默认透明度与聚焦透明度。 */
+/** 节点标签的默认透明度。 */
 export const CANVAS_NODE_TEXT_OPACITY = 0.6
-export const CANVAS_NODE_FOCUS_TEXT_OPACITY = 1
 
 /**
  * 创建 Cytoscape 样式配置。
@@ -51,15 +38,6 @@ export function createCytoscapeStyle() {
                 // text-max-width 暂设极大值，本轮只让 \n 生效，不引入软折行
                 'text-wrap': 'wrap' as const,
                 'text-max-width': '9999px',
-                // 过渡只覆盖元素不透明度；尺寸、描边与标签透明度由工具声明显式动画
-                'transition-property': 'opacity',
-                'transition-duration': 90,
-            },
-        },
-        {
-            selector: 'node.label-focus',
-            style: {
-                'text-opacity': CANVAS_NODE_FOCUS_TEXT_OPACITY,
             },
         },
         {
@@ -133,43 +111,6 @@ export function createCytoscapeStyle() {
                 opacity: 0.5,
             },
         },
-        // 删除目标高亮：节点保留原边框，描边在固定间隙外由 0 长到 4px；边换线色与箭头色
-        {
-            selector: 'node.delete-target',
-            style: {
-                'outline-color': CANVAS_WARNING_COLOR,
-                'outline-width': CANVAS_DELETE_OUTLINE_WIDTH,
-                'outline-style': 'solid',
-                'outline-offset': CANVAS_NODE_OUTLINE_OFFSET,
-            },
-        },
-        {
-            selector: 'edge.delete-target',
-            style: {
-                'line-color': CANVAS_WARNING_COLOR,
-                'target-arrow-color': CANVAS_WARNING_COLOR,
-            },
-        },
-        // 边添加起点高亮：已选起点，蓝色描边 + 默认间隙
-        {
-            selector: 'node.edge-source-target',
-            style: {
-                'outline-color': '#3b82f6',
-                'outline-width': 4,
-                'outline-style': 'solid',
-                'outline-offset': CANVAS_NODE_OUTLINE_OFFSET,
-            },
-        },
-        // 实验：起点候选的持久悬停样式，间隙 50
-        {
-            selector: 'node.edge-source-hover',
-            style: {
-                'outline-color': '#3b82f6',
-                'outline-width': 4,
-                'outline-style': 'solid',
-                'outline-offset': CANVAS_SOURCE_HOVER_OUTLINE_OFFSET,
-            },
-        },
         // 折叠依赖指示
         {
             selector: '.has-folded-deps',
@@ -177,77 +118,6 @@ export function createCytoscapeStyle() {
                 'border-width': 4,
                 'border-color': '#9333ea',
                 'border-style': 'double',
-            },
-        },
-        // 预览层：碰撞冲突高亮（add-edge / move 等工具复用）
-        {
-            selector: '.preview-collision',
-            style: {
-                'border-color': CANVAS_WARNING_COLOR,
-            },
-        },
-        // 添加节点工具：光标跟随占位节点（半透明表示"预览中"；
-        // 碰撞时叠加 preview-collision 红框）
-        // events: 'no' 让预览节点不参与命中，指针下方的命中不会被占位节点污染，
-        // 否则跟随光标的预览节点会挡住空白单击。
-        {
-            selector: '.add-node-preview',
-            style: {
-                opacity: 0.5,
-                events: 'no' as const,
-            },
-        },
-        // 加边预览：生长端点完全透明，只给预览边提供端点裁剪与箭头落点
-        {
-            selector: '.edge-preview-end',
-            style: {
-                opacity: 0,
-                events: 'no' as const,
-            },
-        },
-        // 移动工具：已拾取节点半透明（“拾取”不是“多选选中”，不与 multi-selected 共用视觉）
-        // 值对齐拖拽中的导航卡片：0.6，过渡 150ms（见节点基础样式的 transition-*）
-        {
-            selector: '.move-picked',
-            style: {
-                opacity: 0.6,
-            },
-        },
-        // 搜索定位提示（centerOnElement 施加，1.2s 后移除）
-        {
-            selector: 'node.search-focus',
-            style: {
-                'overlay-color': '#3b82f6',
-                'overlay-opacity': 0.25,
-                'overlay-padding': 10,
-            },
-        },
-        {
-            selector: 'edge.search-focus',
-            style: {
-                'line-color': '#3b82f6',
-                width: 4,
-                'target-arrow-color': '#3b82f6',
-            },
-        },
-        /**
-         * 多选态。不用 Cy 原生 `:selected`：原生选中是 Cy 内部状态，整图重建时会随 elements 一并抹掉。
-         */
-        {
-            selector: 'node.multi-selected',
-            style: {
-                'outline-color': '#10b981',
-                'outline-width': 3,
-                'outline-style': 'solid',
-                'outline-offset': 0,
-            },
-        },
-        {
-            selector: 'edge.multi-selected',
-            style: {
-                'line-color': '#10b981',
-                width: 4,
-                'target-arrow-color': '#10b981',
             },
         },
         /**
