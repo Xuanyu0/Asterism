@@ -257,6 +257,8 @@ Asterism
             │                        ⊃ {deconstruct}
             ├── ui/                  ≝ 工具层自身的界面构件
             │                        ⊃ {binding-ui/、toggle_tool.ts、toolbar/}  ← 浮动 UI 呈现器 / 工具切换与快捷键 / 常驻操作栏
+            ├── capabilities/        ≝ 工具可借用的能力集合  ← 交互逻辑增强与视觉增强分目录，见该目录 AGENTS.md
+            │                        ⊃ {selection.ts、box_selection.ts、visual-effect/}
             └── preview/             ≝ 预览模拟管道
                                      s.t. ¬写持久化 GraphData
         s.t. ¬直接写 GraphData ∧ (写 GraphData ⇒ 经 commitToCurrentGraph ∨ commitBatches) ∧ ¬(存储 GraphData ∨ UI 模式切换)
@@ -365,7 +367,7 @@ Asterism
 
 > 契约：层间依赖**单向向下**：上层可 import 下层，反向禁止；`Runtime` 不得 import 上层，`cytoscape` 不得写 `graph_store`，`graph-engine` 不得 import `frontend`。各层契约以图中 `s.t.` 行为唯一权威表述，代码注释不复述。
 
-**Architecture Graph Last Update At** `2026-12-10`
+**Architecture Graph Last Update At** `2026-12-15`
 
 ### 附：设计意图与约定
 
