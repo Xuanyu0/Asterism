@@ -64,16 +64,16 @@ python3 scripts/format_architecture_blocks.py --check
 
 ## 文档地图与任务落点
 
-| 目标 | 那么读 |
+| 目标 | 那么，读 |
 | --- | --- |
 | 查设计概念 / 设计名词 | [设计术语表](docs/设计/设计术语表.md) |
 | 查代码标识符 | [开发术语表](docs/开发文档/开发术语表.md) |
 | 查文件 / 文件夹 / 分层的定义 | 本文件 §项目架构 |
 | 查交流口径 / 项目术语 | [项目术语表](项目术语表.md) |
 | 写 / 改代码注释 | [注释资料](FOR-AGENTS/注释资料.md) |
-| 了解设计意图 / 交互规则 | [docs/设计/](docs/设计/)（L1，最高权威，只读） |
-| 查开发历史 / 过程文档 | [docs/开发文档/](docs/开发文档/)（历史快照，不代表当前 API） |
-| 了解目录局部规则 | 该目录及祖先目录的 `AGENTS.md`（见下） |
+| 了解设计意图 / 交互规则 | [docs/设计/](docs/设计/) |
+| 查开发历史 / 过程文档 | [docs/开发文档/](docs/开发文档/)（历史快照，不代表当前 API，一般不需要同步更新） |
+| 了解目录局部规则 | 该目录及祖先目录的 `AGENTS.md` |
 | 理解架构 / 依赖方向 | 本文件 §项目架构 |
 | 编写 / 修改架构图 | [分层森林图详细规则](FOR-AGENTS/分层森林图详细规则.md) |
 | 查阅外部技术文档 | [Vue 3](https://cn.vuejs.org/guide/introduction.html)、[HTML](https://developer.mozilla.org/zh-CN/docs/Learn_web_development/Core/Structuring_content)、[CSS](https://developer.mozilla.org/zh-CN/docs/Learn_web_development/Core/Styling_basics)、[Tailwind CSS](https://tailwindcss.zhcndoc.com/docs/styling-with-utility-classes)、[Cytoscape](https://js.cytoscape.org/) |
@@ -364,11 +364,11 @@ Asterism
 - 长度随作用域变化（即：局部变量短小即可）
 - 模块级作用域或对象内部跨多个函数体的共享变量命名必须明确，可以被检索
 
-### 标识符别名（禁止）
+### 标识符别名
 
-禁止为项目**内部标识符**创建别名（第二个名字）。
+尽量避免为项目内部概念的标识符创建别名。
 
-一个概念只对应一个标识符。需要更名时，直接改定义处并同步全部引用，不保留别名。
+需要更名时，直接改定义处并同步全部引用，不保留别名。
 理由：别名使同一概念出现两个可检索名，破坏 grep 定位与一致性（同义两名）。
 
 ### 文件命名（snake_case）
@@ -399,9 +399,9 @@ function helperA() { ... }                   // 私有辅助在末尾
 function helperB() { ... }
 ```
 
-### 就近声明（colocation）
+### 前端代码的就近声明
 
-前端非 OOP 的 TypeScript 模块中，类型/接口声明在**紧邻其使用者**的位置（而非集中堆在文件顶部）；函数之间仍遵守"公开在前、私有在末尾"。
+前端非 OOP 的 TypeScript 模块中，类型/接口声明在**紧邻其使用者**的位置
 
 ### Vue 模板语法规范
 
