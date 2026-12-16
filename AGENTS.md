@@ -60,38 +60,14 @@ python3 scripts/format_architecture_blocks.py --check
 - 模块级单例 store（`useGraphStore`，非 Pinia）
 - Tailwind CSS v4
 - Cytoscape.js 3.33
-- pnpm（禁止 npm / yarn）
-
-### 后端（规划中）
-
-- FastAPI (Python)
-
-### 数据库（规划中）
-
-- Supabase
-
-### AI（规划中）
-
-- LangChain
-- LangGraph
-
-### 开发环境
-
-- WSL Ubuntu + VSCode
-
-### MVP 阶段暂不启动
-
-- FastAPI 后端
-- Supabase 集成
+- pnpm
 
 ## 文档地图与任务落点
 
-先按「我要做的事」定方向，再读「先读」。
-
-| 我要做的事 | 先读 |
+| 目标 | 那么读 |
 | --- | --- |
 | 查设计概念 / 设计名词 | [设计术语表](docs/设计/设计术语表.md) |
-| 查代码标识符 | [开发术语表](docs/开发文档/开发术语表.md)（只做检索索引，**不定义文件 / 目录 / 层**） |
+| 查代码标识符 | [开发术语表](docs/开发文档/开发术语表.md) |
 | 查文件 / 文件夹 / 分层的定义 | 本文件 §项目架构 |
 | 查交流口径 / 项目术语 | [项目术语表](项目术语表.md) |
 | 写 / 改代码注释 | [注释资料](FOR-AGENTS/注释资料.md) |
@@ -101,10 +77,6 @@ python3 scripts/format_architecture_blocks.py --check
 | 理解架构 / 依赖方向 | 本文件 §项目架构 |
 | 编写 / 修改架构图 | [分层森林图详细规则](FOR-AGENTS/分层森林图详细规则.md) |
 | 查阅外部技术文档 | [Vue 3](https://cn.vuejs.org/guide/introduction.html)、[HTML](https://developer.mozilla.org/zh-CN/docs/Learn_web_development/Core/Structuring_content)、[CSS](https://developer.mozilla.org/zh-CN/docs/Learn_web_development/Core/Styling_basics)、[Tailwind CSS](https://tailwindcss.zhcndoc.com/docs/styling-with-utility-classes)、[Cytoscape](https://js.cytoscape.org/) |
-
-> 分工：**文件 / 文件夹 / 分层的定义看架构图；代码标识符的检索看开发术语表。**
-
-当前版本 tag：`v0.3.0`。
 
 ### 目录就地规则（AGENTS.md）
 
@@ -348,9 +320,9 @@ Asterism
 
     ↓                            ↓
     new `graphView`              `lastValidationResult`
-    ↓ graph_view_projection ↓
+    ↓ graph_view_projection      ↓
 
-    §工具交互逻辑层: graph_view_projection.ts    §工具交互逻辑层: preview/
+    §工具交互逻辑层: graph_view_projection.ts     §工具交互逻辑层: preview/
     ↓                                            ↓
     `GraphView` (after reference swap)           preview graph
     ↓ `renderer.syncFromGraphData`               ↓ `renderer.syncFromGraphData`
@@ -383,13 +355,6 @@ Asterism
 8. **业务逻辑归用例层** — 图数据业务逻辑写在 `use-case/` 中，不写进 store。
 9. **`new Date()` 兜底的落点（实现快照，随代码演进更新）** — 作为兜底的 `new Date()` 仅存于 `core/replay.ts` 与前端 `commitBatchToGraphs`；`preview_engine.ts`、`dev/test_case_factory.ts` 里的 `new Date()` 是调用方自选的时间源，不算引擎兜底。
 
-## 前端架构设计
-
-### UI/UX设计指导
-
-- 对于 UX，代码中的状态设计应当遵循用户在交互时可感知的最小**交互单元**
-- 对于 UI 的架构设计，应当满足用户在页面上可见的最小可分类的**视觉单元**
-
 ---
 
 ## 代码规范
@@ -401,93 +366,38 @@ Asterism
 
 ### 标识符别名（禁止）
 
-禁止为项目**内部标识符**创建别名（第二个名字）。包括：
-
-- 导出别名：`export { InternalName as PublicName }`
-- 导入改名：`import { InternalName as LocalName }`
-- 用 `type B = A` 为已有类型起等价别名；或为同一概念维护两个类型 / 函数 / 常量名（含标注"向后兼容别名"者）
+禁止为项目**内部标识符**创建别名（第二个名字）。
 
 一个概念只对应一个标识符。需要更名时，直接改定义处并同步全部引用，不保留别名。
-理由：别名使同一概念出现两个可检索名，破坏 grep 定位与一致性（同义两名）。本项目唯一用户是开发者本人，旧名无外部兼容负担——这是 §早期开发策略 中"不写兼容代码"在标识符层的落地。
-
-> 注：`type NodeData = KnowledgeNodeData | ReferenceNodeData` 这类**并集/派生定义**是定义新概念，不属别名，允许。
+理由：别名使同一概念出现两个可检索名，破坏 grep 定位与一致性（同义两名）。
 
 ### 文件命名（snake_case）
 
-所有 `.ts` 文件统一 `snake_case`：
-
-- ✅ `graph_store.ts`, `graph_registry.ts`, `local_storage.ts`
-- ❌ `GraphStore.ts`, `graphStore.ts`, `Graph_Store.ts`
-
-其他两类：
-
-1. **Vue 组件文件**（`.vue`）：统一 **PascalCase**（Vue 生态约定）
-   - ✅ `GraphFloatingWindow.vue`, `GraphPermanentToolbar.vue`, `NotificationPanel.vue`
-
-2. **Vue 组合式函数**（以 `use` 开头的 `.ts` 文件）：统一 **camelCase**（Vue 生态约定 + 区分于普通工具函数）
-   - ✅ `useRenderer.ts`, `useDragPosition.ts`, `useOverflowDetection.ts`
-   - ❌ `use_renderer.ts`, `useDrag_Position.ts`
-
-### 缩进规范
-
-**4 空格**。禁止 Tab，禁止 2 空格。
+1. 一般 `.ts` 文件：使用 `snake_case`
+2. **Vue 组件文件**（`.vue`）：统一 **PascalCase**
+3. **Vue 组合式函数**（以 `use` 开头的 `.ts` 文件）：统一 **camelCase**
 
 ### 注释参考资料
 
-任何要编写或修改代码注释（含单行注释与 TSDoc）的任务，动手前必须先阅读：[注释资料](FOR-AGENTS/注释资料.md)
-
-委派编码子代理（fixer / designer 等）时，若其任务会编写或改动代码注释，须在委托指令中要求该子代理先阅读上述注释资料。
+任何要编写或修改代码注释的任务，动手前必须先阅读：[注释资料](FOR-AGENTS/注释资料.md)
+委派编码子代理时，若其任务会编写或改动代码注释，须在委托指令中要求该子代理先阅读上述注释资料。
 
 ### Import 组织规范
-
-强制分组 + 空行分隔
-规则：
 
 - 每组之间空一行
 - `type` import 和普通 import 不要混在同一组
 
 ### 私有函数放在文件末尾
 
-模块内部辅助函数（不 export）按调用链从公开到私有的顺序排列，即私有函数放在文件末尾。阅读者自上而下先看到公开 API，按需跳转到末尾的私有实现。
+模块内部辅助函数（不 export）按调用链从公开到私有的顺序排列，即私有函数放在文件末尾。
+阅读者自上而下先看到公开 API，按需跳转到末尾的私有实现。
 
 ```ts
-// 推荐的顺序
 export function publicApi() { ... }          // 公开函数在前
 
 function helperA() { ... }                   // 私有辅助在末尾
 function helperB() { ... }
 ```
-
-> **适用范围**：非 `.vue` 的 TS 模块。`.vue` 组件的 `<script setup>` **不适用**本条 —— 区域私有的辅助函数留在它所服务的那一组内，见 §Vue 组件 script 的组织（按模板顺序分组）。
-
-### Vue 组件 script 的组织：围绕`<template>`中的代码出现顺序分组
-
-**目的**：降低审查时的往返跳转 —— 读 `<template>` 的某一块时，脚本里对应的代码就在同一相对位置。
-
-**适用**：`.vue` 的 `<script setup>` 中**声明的分组与顺序**。
-
-**三条规则**：
-
-1. **共享段最前**：跨组复用的常量、组件契约（`props` / `emits`）、用例单例（`useXxx()`）置于 script 开头。
-2. **其余声明按「它服务于模板的哪一块」分组**；组与组的先后**基本按该块在 `<template>` 中出现的顺序**。每组以分节注释声明管辖范围，注释里写**模板锚点**（如 `<ul class="root-list">` / `<form class="create-row">` / `<GraphExportDialog>`），**不写行号**（会腐化）。
-3. **组内固定三段**：
-
-| 段 | 内容 | 排序依据 |
-| --- | --- | --- |
-| 常量 | 本组专用常量 | 置于该组**最前**（先声明后使用） |
-| ① 状态 | `ref` / `computed` / `let` | 该组对应模板中首次出现顺序 |
-| ② handler | 模板绑定的函数 | 模板中绑定出现顺序 |
-| ③ 私有辅助与生命周期 | 本组专用辅助、`onMounted` 等 | 按调用链：公开在前、私有在后 |
-
-**细则**：
-
-- **覆盖 §私有函数放在文件末尾**：`.vue` 组件**不适用**「私有函数置尾」—— 区域私有的辅助函数留在**它所服务的那一组内**，不下沉到文件末尾。
-- **模板绑定而无脚本符号的**（如 `v-on:close="visible = false"` 这类内联表达式）不产生分组项。
-- **同一符号被多组引用**时归**其首次出现处**；不得为它复制定义或另辟一组（代价见下）。
-- 组间顺序由模板唯一决定，因此**可机器校验**（比对模板绑定序与脚本声明序）。
-- **存量**：其余 `.vue` 组件按需迁移，不强制一次性改完（改动该组件时顺带对齐）。
-
-**已知代价（接受）**：一个「特征」会被切散 —— 例如「导入」的入口按钮（`openImportDialog`）属操作栏组，而弹窗的状态与 handler 属弹窗组；且**模板重排会连带脚本重排**。这是为「顺序可推导」支付的代价。
 
 ### 就近声明（colocation）
 
@@ -500,6 +410,5 @@ function helperB() { ... }
 ## 早期开发策略
 
 - 错误消息的构造提取为私有辅助函数调用，不打扰核心逻辑代码的阅读
-- 校验结果统一模式：GE 产出 `ValidationResult`，前端用例层统一写入 `graphStore.lastValidationResult`，UI 按 `issue.code` 区分提示；业务规则校验（如 title 非空、根图谱间唯一）下沉 GE 图级校验（注册表全量可查），前端不散落
-- 本项目当前唯一用户是**开发者本人**（无外部 / 第三方用户）：不写面向外部用户的**数据兼容与版本迁移代码**，以保持代码简洁、核心逻辑突出。破坏性变更（含持久化字段 / 结构）由开发者自行承担——变更前按需备份本地数据（localStorage）
-- 写完代码后自查代码本身是否利于未来变更（ETC：Easier To Change，易于变更），否则向上报告
+- 不写面向外部用户的**数据兼容与版本迁移代码**，以保持代码简洁、核心逻辑突出。
+- 写完代码后需要检查代码本身是否利于未来变更
