@@ -1,5 +1,5 @@
 /**
- * 输入接线：把分派器、事件捕获者与绑定反馈收成一个可挂载 / 释放的组合对象。
+ * 输入接线：把分派器、事件捕获者与共享反馈生命周期收成一个可挂载 / 释放的组合对象。
  *
  * @remarks
  * 视图拿到 `mount` / `dispose` 两个出口，挂载与释放顺序固定在本模块内部。
@@ -9,13 +9,12 @@
  * 渲染层与工具层直接取单例：本模块只服务这一个视图，不再把它们作为参数转发。
  */
 
-import type { FlashFeedback } from '@/feature-tools/ui/binding-ui/feedback/flash_feedback'
 import type { CapturerHandle } from '@/input/event_capturer'
 import type { Point } from '@/input/types'
 
 import { useRenderer } from '@/cytoscape/useRenderer'
 import { useToolMediator } from '@/feature-tools/mediator'
-import { createFlashFeedback } from '@/feature-tools/ui/binding-ui/feedback/flash_feedback'
+import { disposeFeedback } from '@/feature-tools/ui/binding-ui/feedback/flash_feedback'
 import { DATA_INTEGRITY_PREFIX } from '@/graph/utils/data_integrity_reporter'
 import { createDispatcher } from '@/input/binding_dispatcher'
 import { attachEventCapturer } from '@/input/event_capturer'
@@ -35,9 +34,9 @@ interface InputWiringDependencies {
 
 /** 输入通路的两个出口。 */
 interface InputWiring {
-    /** 清零输入状态、创建反馈实例并挂载捕获者。 */
+    /** 清零输入状态、重置共享反馈并挂载捕获者。 */
     mount(): void
-    /** 解绑捕获者并销毁反馈实例；未挂载时安全。 */
+    /** 解绑捕获者并释放共享反馈；未挂载时安全。 */
     dispose(): void
 }
 
@@ -45,8 +44,8 @@ interface InputWiring {
  * 创建输入通路的挂载 / 释放组合对象。
  *
  * @remarks
- * 挂载顺序：先清零输入状态，再创建反馈实例，最后挂载捕获者。
- * 重复 `mount()` 先释放旧的反馈实例与捕获者再挂新的，同一时刻各只有一个。
+ * 挂载顺序：先清零输入状态，再重置共享反馈，最后挂载捕获者。
+ * 重复 `mount()` 先重置共享反馈与旧的捕获者再挂新的，同一时刻各只有一个。
  * 容器缺失时只走开发者通道报告，不挂载捕获者。
  *
  * @param dependencies - 画布容器、移动出口与坐标换算
@@ -57,15 +56,10 @@ export function useInputWiring(dependencies: InputWiringDependencies): InputWiri
     const mediator = useToolMediator()
 
     let capturer: CapturerHandle | null = null
-    let globalFlashFeedback: FlashFeedback | null = null
 
     const dispatcher = createDispatcher({
         activeBindings: () => mediator.activeBindings(),
         reportRejection: reportInputRejection,
-        presentFeedback: (payload, scope) => {
-            // 工具作用域当前没有反馈接收者，丢弃；不为它创建空实例
-            if (scope === 'global') globalFlashFeedback?.show(payload.text, payload.durationMs)
-        },
     })
 
     function mount(): void {
@@ -73,9 +67,8 @@ export function useInputWiring(dependencies: InputWiringDependencies): InputWiri
         inputState.clearModifiers()
         inputState.resetHit()
 
-        // 反馈只订阅通知模块、不依赖容器，故先于容器检查创建；重复挂载先释放旧实例
-        globalFlashFeedback?.dispose()
-        globalFlashFeedback = createFlashFeedback()
+        // 共享反馈不依赖容器，先于容器检查重置，避免跨挂载残留订阅与 DOM
+        disposeFeedback()
 
         const container = dependencies.container()
         if (container === null) {
@@ -97,8 +90,7 @@ export function useInputWiring(dependencies: InputWiringDependencies): InputWiri
     function dispose(): void {
         capturer?.detach()
         capturer = null
-        globalFlashFeedback?.dispose()
-        globalFlashFeedback = null
+        disposeFeedback()
     }
 
     return { mount, dispose }

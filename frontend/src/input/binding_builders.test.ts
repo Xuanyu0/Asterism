@@ -1,5 +1,5 @@
 /**
- * binding_builders 的单元测试：五类事件的缺省值、回调接收观测与反馈透传。
+ * binding_builders 的单元测试：五类事件的缺省值、回调接收观测与提示透传。
  */
 
 import { onHover, onKey, onMove, onPointer, onWheel } from './binding_builders'
@@ -59,7 +59,7 @@ describe('binding_builders', () => {
         expect(onWheel({ run }).when).not.toHaveProperty('delta')
     })
 
-    test('反馈与回调原样透传：回调收到观测', () => {
+    test('提示与回调原样透传：回调收到观测', () => {
         const ui: BindingUi = { hint: { glyph: '⌫', tone: 'invalid' } }
         const callback = vi.fn()
         const binding = onKey('delete', 'press', { run: callback, ui })
@@ -71,7 +71,7 @@ describe('binding_builders', () => {
         expect(callback).toHaveBeenCalledWith(observation)
     })
 
-    test('不给反馈时 ui 为 undefined', () => {
+    test('不给提示时 ui 为 undefined', () => {
         expect(onKey('a', 'press', { run }).ui).toBeUndefined()
         expect(onPointer('left', 'click', { run }).ui).toBeUndefined()
         expect(onMove({ run }).ui).toBeUndefined()

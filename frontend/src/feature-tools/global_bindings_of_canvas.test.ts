@@ -11,13 +11,14 @@ import { createGlobalBindingsOfCanvas } from './global_bindings_of_canvas'
 import type { Point, EventRuntimeData } from '@/input/types'
 import type { Viewport } from '@/views/global-capabilities/viewport'
 
-const { fakeUndo, fakeRedo, fakeActiveToolId, fakeActivate, fakeDeactivate } = vi.hoisted(() => ({
+const { fakeUndo, fakeRedo, fakeActiveToolId, fakeActivate, fakeDeactivate, fakePresentFeedback } = vi.hoisted(() => ({
     fakeOnRightClick: vi.fn(),
     fakeUndo: vi.fn(),
     fakeRedo: vi.fn(),
     fakeActiveToolId: { value: 'default' },
     fakeActivate: vi.fn(),
     fakeDeactivate: vi.fn(),
+    fakePresentFeedback: vi.fn(),
 }))
 
 vi.mock('@/feature-tools/mediator', () => ({
@@ -30,6 +31,10 @@ vi.mock('@/feature-tools/mediator', () => ({
 
 vi.mock('@/graph/use-case/useGraphOperation', () => ({
     useGraphOperation: () => ({ undo: fakeUndo, redo: fakeRedo }),
+}))
+
+vi.mock('./ui/binding-ui/feedback/flash_feedback', () => ({
+    presentFeedback: fakePresentFeedback,
 }))
 
 /** 由观测字段覆盖项构造运行期观测；缺省为未识别命中、零滚动、原点。 */
@@ -52,6 +57,7 @@ beforeEach(() => {
     fakeActiveToolId.value = 'default'
     fakeActivate.mockReset()
     fakeDeactivate.mockReset()
+    fakePresentFeedback.mockReset()
 })
 
 function fakeViewport(initialZoom = 1): {
@@ -185,13 +191,16 @@ test('滚轮绑定：锚点取自观测的渲染坐标，模型坐标不参与',
     expect(zoomByDelta).toHaveBeenCalledWith(100, { x: 7, y: 9 })
 })
 
-test('滚轮绑定：反馈文本为缩放完成后的整数百分比', () => {
-    const { viewport, setZoom } = fakeViewport(1)
+test('滚轮绑定：缩放完成后经共享入口呈现整数百分比', () => {
+    const { viewport, setZoom, zoomByDelta } = fakeViewport(1)
     const [, , , wheel] = createGlobalBindingsOfCanvas({ viewport })
+    zoomByDelta.mockImplementation(() => setZoom(1.234))
 
-    setZoom(1.234)
+    wheel?.run(observe({ wheelDelta: 100 }))
 
-    expect(wheel?.ui?.feedback?.text()).toBe('123%')
+    expect(zoomByDelta).toHaveBeenCalledTimes(1)
+    expect(fakePresentFeedback).toHaveBeenCalledTimes(1)
+    expect(fakePresentFeedback).toHaveBeenCalledWith('123%')
 })
 
 test('右键单击：节点上的单击也退出工具，一次单击只退出一次', () => {

@@ -214,23 +214,13 @@ export interface BindingHint {
     tone?: 'invalid'
 }
 
-/** “反馈”：执行成功后交由出口呈现的一条瞬时文本。 */
-export interface BindingFeedback {
-    /** 执行成功后才求值，可读取执行后的状态。 */
-    text(): string
-    /** 呈现总时长（含淡出）；缺省由呈现实现决定。 */
-    durationMs?: number
-}
-
-/** 一条绑定的 UI 数据：提示与反馈均为纯数据，不含呈现行为。 */
+/** 一条绑定的 UI 数据：提示为纯数据，不含呈现行为。 */
 export interface BindingUi {
     /** 操作的前置提示：告诉用户接下来会执行什么操作 */
     hint?: BindingHint
-    /** 操作的后置反馈：出现在指针旁 */
-    feedback?: BindingFeedback
 }
 
-/** 一条绑定：事件模式、处理函数与 UI 反馈。 */
+/** 一条绑定：事件模式、处理函数与 UI 提示。 */
 export interface Binding {
     /** 事件模式；真实事件的条件须落在其中。 */
     when: EventPattern
@@ -240,17 +230,14 @@ export interface Binding {
      * @returns 无返回值，或一个 Promise；拒绝由分派器交给注入的上报函数。
      */
     run(data: EventRuntimeData): void | Promise<void>
-    /** 操作的提示与反馈。 */
+    /** 操作的提示。 */
     ui?: BindingUi
 }
 
-// ═══════════ 分派作用域 ═══════════
+// ═══════════ 分派绑定表 ═══════════
 
 /** 一次查表用到的绑定表；先 `global` 后 `tool` 的顺序由分派器落实。 */
 export interface ActiveBindings {
     readonly global: readonly Binding[]
     readonly tool: readonly Binding[]
 }
-
-/** 命中来源的判别值；只以枚举值出现在反馈出口。 */
-export type BindingScope = 'global' | 'tool'

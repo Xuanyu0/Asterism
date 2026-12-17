@@ -35,7 +35,7 @@ export interface BindingOptions {
      * 回调拿到的是调用当刻的快照，之后新到的输入不会改写它。
      */
     run: (data: EventRuntimeData) => void | Promise<void>
-    /** UI 反馈；缺省不产出提示与反馈。 */
+    /** UI 提示；缺省不产出提示。 */
     ui?: BindingUi
     /** 只在这一组修饰键按下时生效；缺省值按事件种类取：键盘与按键类为 `''`（精确），其余为 `'*'`。 */
     modifiers?: ModifierPattern
@@ -48,7 +48,7 @@ export interface BindingOptions {
  *
  * @param key - 归一后的键名，如 `space` / `escape` / `ctrl`
  * @param form - 键盘只有按下与松开
- * @param options - 修饰键、命中种类、反馈与回调；字段见 {@link BindingOptions}
+ * @param options - 修饰键、命中种类、提示与回调；字段见 {@link BindingOptions}
  * @returns 绑定：命中种类缺省“任意”，修饰键缺省“不按”
  */
 export function onKey(key: string, form: 'press' | 'release', options: BindingOptions): Binding {
@@ -63,7 +63,7 @@ export function onKey(key: string, form: 'press' | 'release', options: BindingOp
  *
  * @param key - 指针按键
  * @param form - 按下 / 松开 / 单击 / 双击 / 中止
- * @param options - 修饰键、命中种类、反馈与回调；字段见 {@link BindingOptions}
+ * @param options - 修饰键、命中种类、提示与回调；字段见 {@link BindingOptions}
  * @returns 绑定：命中种类缺省“任意”，修饰键缺省“不按”
  */
 export function onPointer(key: PointerKey, form: PointerKeyForm, options: BindingOptions): Binding {
@@ -79,7 +79,7 @@ export function onPointer(key: PointerKey, form: PointerKeyForm, options: Bindin
  * @remarks
  * 移动没有按键参与，也没有命中维度（命中变化另有悬停事件），所以只剩修饰键可匹配。
  *
- * @param options - 修饰键、反馈与回调；字段见 {@link BindingOptions}
+ * @param options - 修饰键、提示与回调；字段见 {@link BindingOptions}
  * @returns 绑定：修饰键缺省“任意”
  */
 export function onMove(options: BindingOptions): Binding {
@@ -92,7 +92,7 @@ export function onMove(options: BindingOptions): Binding {
  * @remarks
  * 捕获者只在命中变化时投递悬停，因此 `run` 的次数等于命中切换次数，不是移动帧数。
  *
- * @param options - 命中种类、修饰键、反馈与回调；字段见 {@link BindingOptions}
+ * @param options - 命中种类、修饰键、提示与回调；字段见 {@link BindingOptions}
  * @returns 绑定：命中种类缺省“任意”，修饰键缺省“任意”
  */
 export function onHover(options: BindingOptions): Binding {
@@ -108,7 +108,7 @@ export function onHover(options: BindingOptions): Binding {
  * @remarks
  * 声明不写 `delta`：绑定只关心“滚了”，不关心滚多少；滚动量在运行期观测里。
  *
- * @param options - 命中种类、修饰键、反馈与回调；字段见 {@link BindingOptions}
+ * @param options - 命中种类、修饰键、提示与回调；字段见 {@link BindingOptions}
  * @returns 绑定：命中种类缺省“任意”，修饰键缺省“任意”
  */
 export function onWheel(options: BindingOptions): Binding {
