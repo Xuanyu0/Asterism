@@ -96,6 +96,10 @@ import { useRenderer } from '@/cytoscape/useRenderer'
 import type { ComponentPublicInstance } from 'vue'
 import type { NodeData, EdgeData, KnowledgeNodeData } from '@my-project/graph-engine'
 
+const emit = defineEmits<{
+    saved: []
+}>()
+
 const mediator = useToolMediator()
 const floatingWindow = useFloatingWindow()
 const renderer = useRenderer()
@@ -206,7 +210,7 @@ function handleCancelDraftNode(): void {
 
 async function handleFloatingConfirm(): Promise<void> {
     if (!editingData.value) {
-        // 无任何编辑则关闭浮空窗，不产生无变更的操作记录，也不提示
+        // 无任何编辑则关闭浮空窗，不产生无变更的操作记录，也不提示已保存
         floatingWindow.close()
         return
     }
@@ -216,8 +220,12 @@ async function handleFloatingConfirm(): Promise<void> {
     const label = editingData.value.label ?? ''
     const summary = data && isKnowledgeNode.value ? ((data as KnowledgeNodeData).summary ?? '') : ''
 
-    await mediator.activeHandler.value?.onConfirmFloatingWindowEdit?.(label, summary)
+    const saved = await mediator.activeHandler.value?.onConfirmFloatingWindowEdit?.(label, summary)
+
     // 失败时保留 editingData，输入不弹回旧值。成功时 close 已置空 floatingData，watch 随之清掉 editingData。
+    if (saved) {
+        emit('saved')
+    }
 }
 
 function closeFloatingWindow(): void {
@@ -253,13 +261,6 @@ function cancel(): void {
         return
     }
 
-    const active = mediator.activeHandler.value
-    if (active?.onCancelFloatingWindowEdit) {
-        active.onCancelFloatingWindowEdit()
-        return
-    }
-
-    // 活跃工具未提供取消回调时退回直接关窗，避免浮空窗无法关闭
     closeFloatingWindow()
 }
 
