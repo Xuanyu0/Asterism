@@ -12,10 +12,16 @@ import { useGraphOperation } from '@/graph/use-case/useGraphOperation'
 import { useCanvasFocus } from '@/composables/useCanvasFocus'
 import { useFloatingWindow } from '@/composables/useFloatingWindow'
 import { declareFocusStyle } from '@/feature-tools/capabilities/visual-effect/declare_styles'
+import { presentFeedback } from '@/feature-tools/ui/binding-ui/feedback/flash_feedback'
 
 import type { EventRuntimeData } from '@/input/types'
 import type { NodeData, EdgeData, KnowledgeNodeData, NodeId, EdgeId } from '@my-project/graph-engine'
 import type { ToolHandler, ToolId } from '../../types'
+
+/** 编辑确认成功反馈的文本色；与 visual-effect 的画布色调一致，不依赖效果定义。 */
+const SAVED_TEXT_COLOR = '#3b82f6'
+/** 编辑取消反馈的文本色；与 visual-effect 的画布色调一致，不依赖效果定义。 */
+const CANCELED_TEXT_COLOR = '#f87171'
 
 /** 默认工具的对外 API：在 ToolHandler 契约上追加供绑定表使用的命令与视图消费成员。 */
 export interface DefaultToolAPI extends ToolHandler {
@@ -34,6 +40,8 @@ export interface DefaultToolAPI extends ToolHandler {
     readonly floatingWindowData: NodeData | EdgeData | null
     /** 浮空窗确认：写入 label（知识节点另写 summary），校验失败返回 false 并保留浮空窗。 */
     onConfirmFloatingWindowEdit(label: string, summary: string): Promise<boolean>
+    /** 浮空窗取消编辑：关闭浮空窗并提示已取消。 */
+    onCancelFloatingWindowEdit(): void
 }
 
 let singleton: DefaultToolAPI | null = null
@@ -159,8 +167,9 @@ export function createDefaultTool(): DefaultToolAPI {
      *
      * @remarks
      * 从浮空窗单例的展示数据读出要编辑的原实体。
-     * 1. 校验通过后关闭浮空窗并返回 true。
-     * 2. 校验失败时浮空窗保留，返回 false。
+     * 1. 校验通过后关闭浮空窗、提示 Saved 并返回 true。
+     * 2. 校验失败时浮空窗保留，返回 false 且不提示。
+     * 3. 无浮空窗数据或无当前图时返回 false 且不提示。
      */
     async function onConfirmFloatingWindowEdit(label: string, summary: string): Promise<boolean> {
         const data = floatingWindow.floatingData.value
@@ -184,6 +193,7 @@ export function createDefaultTool(): DefaultToolAPI {
             }
 
             floatingWindow.closeIfCurrent(targetId)
+            presentFeedback('Saved', { textColor: SAVED_TEXT_COLOR })
             return true
         }
 
@@ -202,7 +212,14 @@ export function createDefaultTool(): DefaultToolAPI {
         }
 
         floatingWindow.closeIfCurrent(targetId)
+        presentFeedback('Saved', { textColor: SAVED_TEXT_COLOR })
         return true
+    }
+
+    /** 浮空窗取消编辑：关闭浮空窗并提示已取消。 */
+    function onCancelFloatingWindowEdit(): void {
+        floatingWindow.close()
+        presentFeedback('Canceled', { textColor: CANCELED_TEXT_COLOR })
     }
 
     function subTool(): string | null {
@@ -263,5 +280,6 @@ export function createDefaultTool(): DefaultToolAPI {
             return floatingWindow.floatingData.value
         },
         onConfirmFloatingWindowEdit,
+        onCancelFloatingWindowEdit,
     }
 }

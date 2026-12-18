@@ -186,6 +186,22 @@ interface RendererAPI {
     toModelPosition(position: Point): Point
 
     /**
+     * 把模型坐标换算为渲染坐标。
+     *
+     * @param position - 模型坐标
+     * @returns 同一位置在渲染坐标系下的取值
+     */
+    toRenderedPosition(position: Point): Point
+
+    /**
+     * 订阅视口变化（平移 / 缩放 / 画布尺寸变化）。
+     *
+     * @param listener - 每次变化后调用的回调
+     * @returns 取消订阅函数；未挂载时返回空函数
+     */
+    onViewportChange(listener: () => void): () => void
+
+    /**
      * 读取当前缩放级别。
      *
      * @returns 未挂载时为 `1`
@@ -430,6 +446,22 @@ export function useRenderer(containerRef?: Ref<HTMLElement | null>): RendererAPI
     function toModelPosition(position: Point): Point {
         const currentCy = cy
         return currentCy ? cyCoords.toModelPosition(position, currentCy.pan(), currentCy.zoom()) : position
+    }
+
+    function toRenderedPosition(position: Point): Point {
+        const currentCy = cy
+        return currentCy ? cyCoords.toRenderedPosition(position, currentCy.pan(), currentCy.zoom()) : position
+    }
+
+    function onViewportChange(listener: () => void): () => void {
+        const currentCy = cy
+        if (!currentCy) return () => {}
+
+        const handler = (): void => listener()
+        currentCy.on('pan zoom resize', handler)
+        return () => {
+            currentCy.off('pan zoom resize', handler)
+        }
     }
 
     function getZoom(): number {
@@ -721,6 +753,8 @@ export function useRenderer(containerRef?: Ref<HTMLElement | null>): RendererAPI
         attachPopper,
         resolveHit,
         toModelPosition,
+        toRenderedPosition,
+        onViewportChange,
         getZoom,
         getZoomLimits,
         panBy,

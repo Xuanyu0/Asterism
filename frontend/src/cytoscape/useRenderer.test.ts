@@ -149,6 +149,8 @@ const harness = vi.hoisted(() => {
         ),
         resize: vi.fn(),
         style: vi.fn(() => ({ properties: PROPERTIES })),
+        pan: vi.fn(() => ({ x: 40, y: 20 })),
+        zoom: vi.fn(() => 2),
         on: vi.fn(),
         off: vi.fn(),
         cyCanvas: vi.fn(() => ({
@@ -489,6 +491,37 @@ describe('位置原语', () => {
         renderer.destroy()
 
         expect(() => renderer.setNodePosition('node-1', { x: 0, y: 0 })).not.toThrow()
+    })
+})
+
+describe('视口换算与变化订阅', () => {
+    test('toModelPosition 与 toRenderedPosition 互为逆变换', () => {
+        expect(renderer.toModelPosition({ x: 300, y: 220 })).toEqual({ x: 130, y: 100 })
+        expect(renderer.toRenderedPosition({ x: 130, y: 100 })).toEqual({ x: 300, y: 220 })
+    })
+
+    test('onViewportChange 绑定 pan zoom resize，退订时解绑同一回调', () => {
+        const listener = vi.fn()
+
+        const off = renderer.onViewportChange(listener)
+
+        const call = harness.fakeCy.on.mock.calls.find(([events]) => events === 'pan zoom resize')
+        expect(call).toBeDefined()
+        const handler = call![1] as () => void
+        handler()
+        expect(listener).toHaveBeenCalledTimes(1)
+
+        off()
+        expect(harness.fakeCy.off).toHaveBeenCalledWith('pan zoom resize', handler)
+    })
+
+    test('未挂载时 onViewportChange 返回安全的空退订', () => {
+        renderer.destroy()
+
+        const off = renderer.onViewportChange(() => {})
+
+        expect(() => off()).not.toThrow()
+        expect(renderer.toRenderedPosition({ x: 1, y: 2 })).toEqual({ x: 1, y: 2 })
     })
 })
 

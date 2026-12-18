@@ -13,8 +13,7 @@
  * 7. 提示与错误：业务校验错误与存储错误合并到同一面板，点击面板外关闭。
  * 8. 输入层：画布容器交给输入接线挂载捕获者；相机能力与全局绑定表由装配层创建并注入；
  *    中键与滚轮经全局表调到相机能力，平移的跟手来自捕获者的无条件移动出口；卸载时先解绑捕获者再销毁渲染器。
- * 9. 绑定反馈：分派器成功后求值的载荷交给出口，落在全局反馈实例的单槽，
- *    指针旁显示约 1 秒后淡出。
+ * 9. 反馈：调用方经共享反馈入口在指针旁显示并淡出；输入接线在挂载时重置、卸载时释放共享实例。
  */
 
 import { ref, computed, onMounted, onBeforeUnmount, watch } from 'vue'
@@ -107,14 +106,6 @@ const storageErrorMessage = computed(() => graphStore.storageError?.message ?? n
 const errorPanelVisible = computed(() => storageErrorMessage.value !== null || canvasErrorIssues.value.length > 0)
 
 /**
- * 编辑窗保存成功提示
- *
- * @todo
- * 同前：错误消息统一时一并处理
- */
-const saveNoticeVisible = ref(false)
-
-/**
  * 渲染硬件提示：启动时检测一次实际承担合成的 GPU。
  *
  * @remarks
@@ -162,7 +153,7 @@ onMounted(async () => {
 
     renderer.mount()
 
-    // 挂载输入通路：捕获者 + 绑定反馈
+    // 挂载输入通路：捕获者 + 共享反馈生命周期
     inputWiring.mount()
 
     // 附加图数据投影：立即投影当前图，之后跟随引用替换
@@ -263,7 +254,7 @@ onBeforeUnmount(() => {
         <div ref="cyContainer" class="h-full w-full" v-bind:class="cursorClasses" v-on:contextmenu.prevent></div>
 
         <!-- 节点 / 边浮空窗：新建草稿与已有元素都经它展示 -->
-        <GraphNodeWindow v-on:saved="saveNoticeVisible = true" />
+        <GraphNodeWindow />
 
         <!-- 常驻操作栏：承接用户激活工具的意图 -->
         <Toolbar />
@@ -292,15 +283,6 @@ onBeforeUnmount(() => {
                     {{ issue.message }}
                 </p>
             </template>
-        </NotificationPanel>
-
-        <NotificationPanel
-            v-bind:visible="saveNoticeVisible"
-            v-bind:close-on-outside-click="true"
-            accent="blue"
-            v-on:close="saveNoticeVisible = false"
-        >
-            <span>已保存</span>
         </NotificationPanel>
 
         <!--
