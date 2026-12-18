@@ -65,7 +65,15 @@ describe('createDefaultTool 浮空窗反馈', () => {
 
         expect(result).toBe(true)
         expect(mockPresentFeedback).toHaveBeenCalledTimes(1)
-        expect(mockPresentFeedback).toHaveBeenCalledWith('Saved', { textColor: '#3b82f6' })
+        expect(mockPresentFeedback).toHaveBeenCalledWith('Saved', '#0EA5E9', {
+            followPointer: false,
+            floatUpPx: 25,
+            floatUpMs: 600,
+            holdMs: 1200,
+            fadeMs: 400,
+            offsetPx: 18,
+            fontSizePx: 14,
+        })
         expect(useFloatingWindow().floatingData.value).toBeNull()
         expect(useGraphStore().graphView!.nodes.find((n) => n.id === 'node-g1')!.label).toBe('新标签')
     })
@@ -77,7 +85,15 @@ describe('createDefaultTool 浮空窗反馈', () => {
 
         expect(result).toBe(true)
         expect(mockPresentFeedback).toHaveBeenCalledTimes(1)
-        expect(mockPresentFeedback).toHaveBeenCalledWith('Saved', { textColor: '#3b82f6' })
+        expect(mockPresentFeedback).toHaveBeenCalledWith('Saved', '#0EA5E9', {
+            followPointer: false,
+            floatUpPx: 25,
+            floatUpMs: 600,
+            holdMs: 1200,
+            fadeMs: 400,
+            offsetPx: 18,
+            fontSizePx: 14,
+        })
         expect(useFloatingWindow().floatingData.value).toBeNull()
         expect(useGraphStore().graphView!.edges.find((e) => e.id === 'edge-g12')!.label).toBe('新边标签')
     })
@@ -110,6 +126,14 @@ describe('createDefaultTool 浮空窗反馈', () => {
 
         expect(useFloatingWindow().floatingData.value).toBeNull()
         expect(mockPresentFeedback).toHaveBeenCalledTimes(1)
-        expect(mockPresentFeedback).toHaveBeenCalledWith('Canceled', { textColor: '#f87171' })
+        expect(mockPresentFeedback).toHaveBeenCalledWith('Canceled', undefined, {
+            followPointer: false,
+            floatUpPx: 25,
+            floatUpMs: 600,
+            holdMs: 1200,
+            fadeMs: 400,
+            offsetPx: 18,
+            fontSizePx: 14,
+        })
     })
 })

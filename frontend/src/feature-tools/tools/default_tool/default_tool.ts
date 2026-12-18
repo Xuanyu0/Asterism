@@ -18,11 +18,6 @@ import type { EventRuntimeData } from '@/input/types'
 import type { NodeData, EdgeData, KnowledgeNodeData, NodeId, EdgeId } from '@my-project/graph-engine'
 import type { ToolHandler, ToolId } from '../../types'
 
-/** 编辑确认成功反馈的文本色；与 visual-effect 的画布色调一致，不依赖效果定义。 */
-const SAVED_TEXT_COLOR = '#3b82f6'
-/** 编辑取消反馈的文本色；与 visual-effect 的画布色调一致，不依赖效果定义。 */
-const CANCELED_TEXT_COLOR = '#f87171'
-
 /** 默认工具的对外 API：在 ToolHandler 契约上追加供绑定表使用的命令与视图消费成员。 */
 export interface DefaultToolAPI extends ToolHandler {
     // ── 供绑定表使用 ──
@@ -193,7 +188,7 @@ export function createDefaultTool(): DefaultToolAPI {
             }
 
             floatingWindow.closeIfCurrent(targetId)
-            presentFeedback('Saved', { textColor: SAVED_TEXT_COLOR })
+            showSavedFeedback()
             return true
         }
 
@@ -212,14 +207,14 @@ export function createDefaultTool(): DefaultToolAPI {
         }
 
         floatingWindow.closeIfCurrent(targetId)
-        presentFeedback('Saved', { textColor: SAVED_TEXT_COLOR })
+        showSavedFeedback()
         return true
     }
 
     /** 浮空窗取消编辑：关闭浮空窗并提示已取消。 */
     function onCancelFloatingWindowEdit(): void {
         floatingWindow.close()
-        presentFeedback('Canceled', { textColor: CANCELED_TEXT_COLOR })
+        showCanceledFeedback()
     }
 
     function subTool(): string | null {
@@ -227,6 +222,26 @@ export function createDefaultTool(): DefaultToolAPI {
     }
 
     // ── 私有辅助 ──
+
+    const option = {
+        followPointer: false,
+        floatUpPx: 25,
+        floatUpMs: 600,
+        holdMs: 1200,
+        fadeMs: 400,
+        offsetPx: 18,
+        fontSizePx: 14,
+    }
+
+    /** 编辑确认成功的反馈参数 */
+    function showSavedFeedback(): void {
+        presentFeedback('Saved', '#0EA5E9', option)
+    }
+
+    /** 编辑取消的反馈参数 */
+    function showCanceledFeedback(): void {
+        presentFeedback('Canceled', undefined, option)
+    }
 
     function isEdgeData(data: NodeData | EdgeData): data is EdgeData {
         return 'source' in data && 'target' in data
