@@ -13,7 +13,7 @@ const mocks = vi.hoisted(() => {
         handles: [] as Array<{ detach: ReturnType<typeof vi.fn> }>,
         clearModifiers: vi.fn(),
         resetHit: vi.fn(),
-        disposeFeedback: vi.fn(),
+        disposePointerFeedback: vi.fn(),
         attachEventCapturer: vi.fn(),
         resolveHit: vi.fn(() => ({ kind: 'unknown' }) as Hit),
         activeBindings: vi.fn((): ActiveBindings => ({ global: [], tool: [] })),
@@ -33,8 +33,8 @@ vi.mock('@/input/event_capturer', () => ({
     attachEventCapturer: mocks.attachEventCapturer,
 }))
 
-vi.mock('@/feature-tools/ui/binding-ui/feedback/flash_feedback', () => ({
-    disposeFeedback: mocks.disposeFeedback,
+vi.mock('@/feature-tools/ui/binding-ui/feedback/pointer_feedback', () => ({
+    disposePointerFeedback: mocks.disposePointerFeedback,
 }))
 
 vi.mock('@/cytoscape/useRenderer', () => ({
@@ -56,7 +56,7 @@ beforeEach(() => {
 
     mocks.clearModifiers.mockReset()
     mocks.resetHit.mockReset()
-    mocks.disposeFeedback.mockReset()
+    mocks.disposePointerFeedback.mockReset()
     mocks.attachEventCapturer.mockReset()
     mocks.resolveHit.mockReset()
     mocks.activeBindings.mockReset()
@@ -66,7 +66,7 @@ beforeEach(() => {
 
     mocks.clearModifiers.mockImplementation(() => mocks.order.push('clear-modifiers'))
     mocks.resetHit.mockImplementation(() => mocks.order.push('reset-hit'))
-    mocks.disposeFeedback.mockImplementation(() => mocks.order.push('dispose-feedback'))
+    mocks.disposePointerFeedback.mockImplementation(() => mocks.order.push('dispose-pointer-feedback'))
     mocks.setGlobalBindings.mockImplementation(() => mocks.order.push('set-global-bindings'))
 
     mocks.attachEventCapturer.mockImplementation((dependencies: CapturerDependencies) => {
@@ -78,13 +78,13 @@ beforeEach(() => {
 })
 
 describe('useInputWiring', () => {
-    test('mount 顺序：清零输入状态 → 重置共享反馈 → 挂载捕获者', () => {
+    test('mount 顺序：清零输入状态 → 重置锚定指针反馈 → 挂载捕获者', () => {
         createWiring().mount()
 
-        expect(mocks.order).toEqual(['clear-modifiers', 'reset-hit', 'dispose-feedback', 'attach-capturer'])
+        expect(mocks.order).toEqual(['clear-modifiers', 'reset-hit', 'dispose-pointer-feedback', 'attach-capturer'])
     })
 
-    test('容器缺失：报告开发者通道，仍重置共享反馈，不挂载捕获者', () => {
+    test('容器缺失：报告开发者通道，仍重置锚定指针反馈，不挂载捕获者', () => {
         const error = vi.spyOn(console, 'error').mockImplementation(() => {})
         const container = vi.fn(() => {
             mocks.order.push('container')
@@ -95,31 +95,31 @@ describe('useInputWiring', () => {
 
         expect(mocks.attachEventCapturer).not.toHaveBeenCalled()
         expect(error).toHaveBeenCalledWith(expect.stringContaining('[INPUT_REJECTED]'), expect.any(Error))
-        // 共享反馈不依赖容器：容器缺失时仍在容器检查前重置
-        expect(mocks.disposeFeedback).toHaveBeenCalledTimes(1)
-        expect(mocks.order).toEqual(['clear-modifiers', 'reset-hit', 'dispose-feedback', 'container'])
+        // 锚定指针反馈不依赖容器：容器缺失时仍在容器检查前重置
+        expect(mocks.disposePointerFeedback).toHaveBeenCalledTimes(1)
+        expect(mocks.order).toEqual(['clear-modifiers', 'reset-hit', 'dispose-pointer-feedback', 'container'])
 
         error.mockRestore()
     })
 
-    test('重复 mount：先重置共享反馈与旧捕获者，只保留一个捕获者', () => {
+    test('重复 mount：先重置锚定指针反馈与旧捕获者，只保留一个捕获者', () => {
         const wiring = createWiring()
 
         wiring.mount()
         wiring.mount()
 
-        expect(mocks.disposeFeedback).toHaveBeenCalledTimes(2)
+        expect(mocks.disposePointerFeedback).toHaveBeenCalledTimes(2)
         expect(mocks.attachEventCapturer).toHaveBeenCalledTimes(2)
         expect(mocks.handles[0]!.detach).toHaveBeenCalledTimes(1)
         expect(mocks.handles[1]!.detach).not.toHaveBeenCalled()
         expect(mocks.order).toEqual([
             'clear-modifiers',
             'reset-hit',
-            'dispose-feedback',
+            'dispose-pointer-feedback',
             'attach-capturer',
             'clear-modifiers',
             'reset-hit',
-            'dispose-feedback',
+            'dispose-pointer-feedback',
             'detach-capturer',
             'attach-capturer',
         ])
@@ -136,7 +136,7 @@ describe('useInputWiring', () => {
         wiring.dispose()
 
         expect(mocks.handles[0]!.detach).toHaveBeenCalledTimes(1)
-        expect(mocks.order).toEqual(['detach-capturer', 'dispose-feedback', 'dispose-feedback'])
+        expect(mocks.order).toEqual(['detach-capturer', 'dispose-pointer-feedback', 'dispose-pointer-feedback'])
     })
 
     test('捕获者的命中查询取自渲染层，分派入口走向分派器', () => {
@@ -164,14 +164,14 @@ describe('useInputWiring', () => {
         expect(onPointerMove).toHaveBeenCalledWith({ x: 3, y: 4 })
     })
 
-    test('dispose 解绑捕获者后释放共享反馈', () => {
+    test('dispose 解绑捕获者后释放锚定指针反馈', () => {
         const wiring = createWiring()
 
         wiring.mount()
         mocks.order.length = 0
         wiring.dispose()
 
-        expect(mocks.order).toEqual(['detach-capturer', 'dispose-feedback'])
+        expect(mocks.order).toEqual(['detach-capturer', 'dispose-pointer-feedback'])
     })
 })
 

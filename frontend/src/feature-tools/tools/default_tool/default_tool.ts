@@ -12,7 +12,7 @@ import { useGraphOperation } from '@/graph/use-case/useGraphOperation'
 import { useCanvasFocus } from '@/composables/useCanvasFocus'
 import { useFloatingWindow } from '@/composables/useFloatingWindow'
 import { declareFocusStyle } from '@/feature-tools/capabilities/visual-effect/declare_styles'
-import { presentFeedback } from '@/feature-tools/ui/binding-ui/feedback/flash_feedback'
+import { presentCanvasFeedback } from '@/feature-tools/ui/binding-ui/feedback/canvas_feedback'
 
 import type { EventRuntimeData } from '@/input/types'
 import type { NodeData, EdgeData, KnowledgeNodeData, NodeId, EdgeId } from '@my-project/graph-engine'
@@ -224,7 +224,6 @@ export function createDefaultTool(): DefaultToolAPI {
     // ── 私有辅助 ──
 
     const option = {
-        followPointer: false,
         floatUpPx: 25,
         floatUpMs: 600,
         holdMs: 1200,
@@ -233,14 +232,14 @@ export function createDefaultTool(): DefaultToolAPI {
         fontSizePx: 14,
     }
 
-    /** 编辑确认成功的反馈参数 */
+    /** 编辑确认成功，呈现 Saved 提示 */
     function showSavedFeedback(): void {
-        presentFeedback('Saved', '#0EA5E9', option)
+        presentCanvasFeedback('Saved', '#0EA5E9', option)
     }
 
-    /** 编辑取消的反馈参数 */
+    /** 编辑取消，呈现 Canceled 提示 */
     function showCanceledFeedback(): void {
-        presentFeedback('Canceled', undefined, option)
+        presentCanvasFeedback('Canceled', undefined, option)
     }
 
     function isEdgeData(data: NodeData | EdgeData): data is EdgeData {

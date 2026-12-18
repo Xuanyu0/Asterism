@@ -2,7 +2,7 @@
  * 默认工具（createDefaultTool）的浮空窗反馈测试。
  *
  * @remarks
- * 共享反馈入口以假实现替换，只断言调用条件与选项；图数据读写走真实 store 与金牌图夹具。
+ * 锚定画布反馈入口以假实现替换，只断言调用条件与选项；图数据读写走真实 store 与金牌图夹具。
  */
 
 import { useGraphStore, resetGraphStoreForTests } from '@/graph/graph_store'
@@ -15,12 +15,12 @@ import { createDefaultTool } from './default_tool'
 
 import type { NodeId } from '@my-project/graph-engine'
 
-const { mockPresentFeedback } = vi.hoisted(() => ({
-    mockPresentFeedback: vi.fn(),
+const { mockPresentCanvasFeedback } = vi.hoisted(() => ({
+    mockPresentCanvasFeedback: vi.fn(),
 }))
 
-vi.mock('@/feature-tools/ui/binding-ui/feedback/flash_feedback', () => ({
-    presentFeedback: mockPresentFeedback,
+vi.mock('@/feature-tools/ui/binding-ui/feedback/canvas_feedback', () => ({
+    presentCanvasFeedback: mockPresentCanvasFeedback,
 }))
 
 function openNode(id: string): void {
@@ -43,7 +43,7 @@ beforeEach(async () => {
     await store.loadGraphToView(golden.id)
 
     useFloatingWindow().close()
-    mockPresentFeedback.mockClear()
+    mockPresentCanvasFeedback.mockClear()
 })
 
 afterAll(async () => {
@@ -64,9 +64,8 @@ describe('createDefaultTool 浮空窗反馈', () => {
         const result = await tool.onConfirmFloatingWindowEdit('新标签', '')
 
         expect(result).toBe(true)
-        expect(mockPresentFeedback).toHaveBeenCalledTimes(1)
-        expect(mockPresentFeedback).toHaveBeenCalledWith('Saved', '#0EA5E9', {
-            followPointer: false,
+        expect(mockPresentCanvasFeedback).toHaveBeenCalledTimes(1)
+        expect(mockPresentCanvasFeedback).toHaveBeenCalledWith('Saved', '#0EA5E9', {
             floatUpPx: 25,
             floatUpMs: 600,
             holdMs: 1200,
@@ -84,9 +83,8 @@ describe('createDefaultTool 浮空窗反馈', () => {
         const result = await tool.onConfirmFloatingWindowEdit('新边标签', '')
 
         expect(result).toBe(true)
-        expect(mockPresentFeedback).toHaveBeenCalledTimes(1)
-        expect(mockPresentFeedback).toHaveBeenCalledWith('Saved', '#0EA5E9', {
-            followPointer: false,
+        expect(mockPresentCanvasFeedback).toHaveBeenCalledTimes(1)
+        expect(mockPresentCanvasFeedback).toHaveBeenCalledWith('Saved', '#0EA5E9', {
             floatUpPx: 25,
             floatUpMs: 600,
             holdMs: 1200,
@@ -108,7 +106,7 @@ describe('createDefaultTool 浮空窗反馈', () => {
         const result = await tool.onConfirmFloatingWindowEdit('新标签', '')
 
         expect(result).toBe(false)
-        expect(mockPresentFeedback).not.toHaveBeenCalled()
+        expect(mockPresentCanvasFeedback).not.toHaveBeenCalled()
         expect(useFloatingWindow().floatingData.value).not.toBeNull()
     })
 
@@ -116,7 +114,7 @@ describe('createDefaultTool 浮空窗反馈', () => {
         const result = await tool.onConfirmFloatingWindowEdit('新标签', '')
 
         expect(result).toBe(false)
-        expect(mockPresentFeedback).not.toHaveBeenCalled()
+        expect(mockPresentCanvasFeedback).not.toHaveBeenCalled()
     })
 
     test('取消编辑：关闭浮空窗并提示 Canceled', () => {
@@ -125,9 +123,8 @@ describe('createDefaultTool 浮空窗反馈', () => {
         tool.onCancelFloatingWindowEdit()
 
         expect(useFloatingWindow().floatingData.value).toBeNull()
-        expect(mockPresentFeedback).toHaveBeenCalledTimes(1)
-        expect(mockPresentFeedback).toHaveBeenCalledWith('Canceled', undefined, {
-            followPointer: false,
+        expect(mockPresentCanvasFeedback).toHaveBeenCalledTimes(1)
+        expect(mockPresentCanvasFeedback).toHaveBeenCalledWith('Canceled', undefined, {
             floatUpPx: 25,
             floatUpMs: 600,
             holdMs: 1200,

@@ -3,7 +3,7 @@
  *
  * @remarks
  * 中键的三条绑定只负责开启与结束平移会话；平移锚点与滚轮量取自观测里的渲染坐标与滚动量，不回读输入状态。
- * 缩放反馈在缩放完成后直接经共享反馈入口呈现。
+ * 缩放反馈在缩放完成后直接经锚定指针反馈入口呈现。
  * 右键与键盘的语义定死在本表：退出工具、撤销 / 重做。
  * 长按的重复按下由捕获者过滤，绑定侧不判断 `repeat`。
  */
@@ -13,7 +13,7 @@ import type { Binding } from '@/input/types'
 import { useGraphOperation } from '@/graph/use-case/useGraphOperation'
 import { onKey, onPointer, onWheel } from '@/input/binding_builders'
 import { MODE_TOOL_SHORTCUT_KEYS, toggleModeToolAt, toggleTool } from './ui/toggle_tool'
-import { presentFeedback } from './ui/binding-ui/feedback/flash_feedback'
+import { presentPointerFeedback } from './ui/binding-ui/feedback/pointer_feedback'
 import { useToolMediator } from './mediator'
 
 import type { Viewport } from '@/views/global-capabilities/viewport'
@@ -43,7 +43,7 @@ export function createGlobalBindingsOfCanvas(dependencies: GlobalBindingsOfCanva
         // 平移：指针被系统中止 / 捕获丢失 / 窗口失焦，结束会话
         onPointer('middle', 'abort', { modifiers: '*', run: () => dependencies.viewport.endPan() }),
         // 缩放：按滚动量与指针锚点改级别，并在指针旁显示整数百分比
-        onWheel({ run: (data) => { dependencies.viewport.zoomByDelta(data.pointer.wheelDelta, data.pointer.renderedPosition); presentFeedback(`${Math.round(dependencies.viewport.getZoom() * 100)}%`) } }),
+        onWheel({ run: (data) => { dependencies.viewport.zoomByDelta(data.pointer.wheelDelta, data.pointer.renderedPosition); presentPointerFeedback(`${Math.round(dependencies.viewport.getZoom() * 100)}%`) } }),
 
         // 操作回溯绑定
         // Ctrl+Z：撤销最近一次操作
