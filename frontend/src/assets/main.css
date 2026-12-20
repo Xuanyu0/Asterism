@@ -1,11 +1,11 @@
 @import 'tailwindcss';
 
-/* 画布标签字体：思源黑体可变字重，覆盖基本汉字区 */
-/* 字体默认轴是 250（ExtraLight），必须声明范围，否则画布上的字会极细 */
+/* 画布标签字体：思源黑体子集（GB2312 汉字、ASCII、希腊字母、常用符号） */
+/* 可变轴限 400–700，覆盖 normal、medium、semibold、bold */
 @font-face {
     font-family: 'Source Han Sans SC VF';
     src: url('/fonts/SourceHanSansSC-VF.ttf.woff2') format('woff2');
-    font-weight: 250 900;
+    font-weight: 400 700;
     font-style: normal;
     font-display: swap;
 }
