@@ -6,7 +6,7 @@
 export const CANVAS_EDGE_BASE_COLOR = '#ccc'
 
 /** 节点标签的默认透明度。 */
-export const CANVAS_NODE_TEXT_OPACITY = 0.6
+export const CANVAS_NODE_TEXT_OPACITY = 0.75
 
 /**
  * 创建 Cytoscape 样式配置。
@@ -24,13 +24,15 @@ export function createCytoscapeStyle() {
                 // 字体：项目自带的思源黑体（Source Han Sans SC VF），中英文同一字形
                 // 值受 Cytoscape 的 fontFamily 正则限制：族名只能用双引号
                 'font-family': '"Source Han Sans SC VF", "Noto Sans SC", monospace',
+                'font-weight': 400,
                 'background-color': `#f5f5f4`,
                 'border-color': '#78716c',
                 'border-width': 2,
                 label: 'data(label)',
                 'text-valign': 'center' as const,
                 'text-halign': 'center' as const,
-                color: '#374151',
+                // 节点在不透明时标签为 gray-800
+                color: '#1e2939',
                 'text-opacity': CANVAS_NODE_TEXT_OPACITY,
                 'text-outline-color': '#f5f5f4',
                 'text-outline-width': 2,
@@ -64,16 +66,15 @@ export function createCytoscapeStyle() {
                 'line-color': CANVAS_EDGE_BASE_COLOR,
                 'curve-style': 'bezier',
                 'arrow-scale': 1.4,
-                // 边标签：与节点同源 data(label)；白底半透明保证跨线可读
+                // 边标签：与节点同源 data(label)；白色描边保证跨线可读
                 label: 'data(label)',
                 'font-size': 16,
                 'line-height': 1.3,
                 // 与节点同一字体
                 'font-family': '"Source Han Sans SC VF", "Noto Sans SC", monospace',
-                color: '#6b7280',
-                'text-background-color': '#ffffff',
-                'text-background-opacity': 0.75,
-                'text-background-padding': '2px',
+                color: '#4a5565',
+                'text-outline-color': '#ffffff',
+                'text-outline-width': 1,
                 // 与节点同源：硬换行需要 text-wrap=wrap，软折行阈值暂设极大值
                 'text-wrap': 'wrap' as const,
                 'text-max-width': '9999px',
