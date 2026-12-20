@@ -15,7 +15,7 @@
                 <kbd
                     v-if="btn.shortcut"
                     aria-hidden="true"
-                    class="pointer-events-none absolute top-[calc(100%+0.5rem)] left-1/2 -translate-x-1/2 font-sans text-[10px] leading-none font-medium text-slate-400 opacity-0 transition-opacity duration-150 group-hover:opacity-100"
+                    class="pointer-events-none absolute top-[calc(100%+0.5rem)] left-1/2 -translate-x-1/2 font-sans text-[10px] leading-none font-bold text-slate-400 opacity-0 transition-opacity duration-150 group-hover:opacity-100"
                 >
                     {{ btn.shortcut }}
                 </kbd>
