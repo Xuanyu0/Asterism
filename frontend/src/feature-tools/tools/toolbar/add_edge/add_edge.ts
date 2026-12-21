@@ -11,7 +11,7 @@ import { ref, computed } from 'vue'
 
 import { useGraphStore } from '@/graph/graph_store'
 import { useGraphOperation } from '@/graph/use-case/useGraphOperation'
-import { gateEdgeAddition } from '@/graph/use-case/semantic_gate'
+import { collectEdgeAdditionIssues, gateEdgeAddition } from '@/graph/use-case/semantic_gate'
 import { useRenderer } from '@/cytoscape/useRenderer'
 import {
     declareCandidateStyle,
@@ -27,7 +27,7 @@ import { generateEdgeId } from '@my-project/graph-engine'
 import type { AddEdgeGrowthPreview } from '@/feature-tools/preview/preview_add_edge'
 import type { MotionPlayback } from '@/feature-tools/capabilities/visual-effect/motion_playback'
 import type { EventRuntimeData } from '@/input/types'
-import type { EdgeData, NodeId, NodePosition } from '@my-project/graph-engine'
+import type { EdgeData, GraphId, NodeId, NodePosition } from '@my-project/graph-engine'
 
 import type { ToolId, ToolHandler, ToolNotification } from '../../../types'
 
@@ -169,7 +169,8 @@ export function createAddEdgeTool(kind: 'real' | 'virtual', direction: 'directed
     function previewTarget(data: EventRuntimeData): void {
         const hit = data.pointer.hit
         const nodeId = hit.kind === 'node' ? hit.id : null
-        if (nodeId === null || !graphStore.graphView) {
+        const graph = graphStore.graphView
+        if (nodeId === null || !graph) {
             clearHoverPreview()
             return
         }
@@ -186,7 +187,15 @@ export function createAddEdgeTool(kind: 'real' | 'virtual', direction: 'directed
 
         if (nodeId === hoverTargetId.value) return
 
-        const growth = previewAddEdgeGrowth(graphStore.graphView, {
+        // 调整预览前先做与提交一致的无副作用语义检查，不合法直接清掉旧预览
+        const candidateEdge = buildCandidateEdge(graph.id, sourceNodeId.value, nodeId)
+
+        if (collectEdgeAdditionIssues({ graph, edge: candidateEdge }).some((issue) => issue.severity === 'error')) {
+            clearHoverPreview()
+            return
+        }
+
+        const growth = previewAddEdgeGrowth(graph, {
             sourceId: sourceNodeId.value,
             targetId: nodeId,
             kind,
@@ -217,7 +226,8 @@ export function createAddEdgeTool(kind: 'real' | 'virtual', direction: 'directed
             return
         }
 
-        if (!graphStore.graphView) {
+        const graph = graphStore.graphView
+        if (!graph) {
             return
         }
 
@@ -227,7 +237,7 @@ export function createAddEdgeTool(kind: 'real' | 'virtual', direction: 'directed
         }
 
         // 用预览层进行碰撞校验
-        const { valid, sourceCollides, targetCollides } = previewAddEdge(graphStore.graphView, {
+        const { valid, sourceCollides, targetCollides } = previewAddEdge(graph, {
             sourceId: sourceNodeId.value,
             targetId: nodeId,
             kind,
@@ -237,19 +247,12 @@ export function createAddEdgeTool(kind: 'real' | 'virtual', direction: 'directed
             return
         }
 
-        const edge: EdgeData = {
-            id: generateEdgeId(),
-            graphId: graphStore.graphView.id,
-            source: sourceNodeId.value,
-            target: nodeId,
-            kind,
-            direction,
-            label: '',
-        }
+        const edge = buildCandidateEdge(graph.id, sourceNodeId.value, nodeId)
 
-        // 提交前语义 gate（端点 kind / 有向实边环）：命中则不提交并保持 source 选中
-        const gate = gateEdgeAddition({ graph: graphStore.graphView, edge })
+        // 提交前语义 gate（端点 kind / 有向实边环）：命中则清除预览并保持 source 选中
+        const gate = gateEdgeAddition({ graph, edge })
         if (gate.blocked) {
+            clearHoverPreview()
             gateMessage.value = gate.message
             return
         }
@@ -363,6 +366,19 @@ export function createAddEdgeTool(kind: 'real' | 'virtual', direction: 'directed
     function revokeHoverVisuals(): void {
         declarePlaceholderStyle(GROWTH_OWNER, [], 'invisible', { motion: false })
         declareWarningStyle(COLLISION_OWNER, [], 'node', { motion: false })
+    }
+
+    /** 构造待添加的候选边；悬停预览与提交共用。 */
+    function buildCandidateEdge(graphId: GraphId, sourceId: NodeId, targetId: NodeId): EdgeData {
+        return {
+            id: generateEdgeId(),
+            graphId,
+            source: sourceId,
+            target: targetId,
+            kind,
+            direction,
+            label: '',
+        }
     }
 
     /** 撤销本工具的全部声明。 */

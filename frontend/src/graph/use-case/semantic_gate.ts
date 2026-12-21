@@ -96,24 +96,35 @@ export function gateNodeAddition(input: {
 }
 
 /**
+ * 收集添加边的全部语义问题（纯查询，不写校验状态）。
+ *
+ * @remarks
+ * `gateEdgeAddition` 与悬停预览共用同一组规则；本函数只返回 issues，不触碰 store。
+ *
+ * @param input - graph 为待判定的图；edge 为待添加边
+ * @returns 命中的 issues；无问题时为空数组
+ */
+export function collectEdgeAdditionIssues(input: { graph: GraphData; edge: EdgeData }): ValidationIssue[] {
+    const hypotheticalGraph: GraphData = {
+        ...input.graph,
+        edges: [...input.graph.edges, input.edge],
+    }
+
+    return [
+        ...validateRealDirectedCycle(hypotheticalGraph),
+        ...validateVirtualNodeEdgeType(hypotheticalGraph),
+        ...validateHeuristicReferences(hypotheticalGraph),
+    ]
+}
+
+/**
  * 添加边的提交前 gate：有向实边环 + 虚节点边类型 + 启发节点引用。
  *
  * @param input - graph 为待写入的图；edge 为待添加边
  * @returns blocked / message；命中时已写入 lastValidationResult
  */
 export function gateEdgeAddition(input: { graph: GraphData; edge: EdgeData }): GateResult {
-    const hypotheticalGraph: GraphData = {
-        ...input.graph,
-        edges: [...input.graph.edges, input.edge],
-    }
-
-    const issues: ValidationIssue[] = [
-        ...validateRealDirectedCycle(hypotheticalGraph),
-        ...validateVirtualNodeEdgeType(hypotheticalGraph),
-        ...validateHeuristicReferences(hypotheticalGraph),
-    ]
-
-    return buildGateResult(issues)
+    return buildGateResult(collectEdgeAdditionIssues(input))
 }
 
 /**

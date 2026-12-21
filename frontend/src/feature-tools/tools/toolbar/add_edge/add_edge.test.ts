@@ -303,6 +303,30 @@ describe('两次点击添加边', () => {
             store.lastValidationResult?.issues.some((issue) => issue.code === 'VIRTUAL_NODE_EDGE_TYPE_INVALID'),
         ).toBe(true)
     })
+
+    test('gate 拒绝时清除预览并保留 source 选中与错误消息', async () => {
+        await clickNode(handler, 'node-g1')
+        hoverNode(handler, 'node-g6')
+        const playback = lastPlayback()
+
+        // 绕过悬停直接点击不合法的虚节点目标，验证拒绝分支会回退成功态预览
+        await clickNode(handler, 'node-g4')
+
+        const store = useGraphStore()
+        expect(store.graphView!.edges.length).toBe(4)
+        expect(handler.notification).not.toBeNull()
+        expect(handler.notification!.message).toContain('虚节点')
+        expect(playback.cancel).toHaveBeenCalled()
+        expect(mockDeclarePlaceholderStyle).toHaveBeenLastCalledWith('add-edge-growth', [], 'invisible', {
+            motion: false,
+        })
+        expect(mockSyncFromGraphData).toHaveBeenLastCalledWith(store.graphView)
+        expect(handler.cursorClass).toBe('cursor-cell')
+
+        // 起点仍可重试：合法目标继续加边
+        await clickNode(handler, 'node-g6')
+        expect(useGraphStore().graphView!.edges.length).toBe(5)
+    })
 })
 
 describe('hover 预览', () => {
@@ -470,6 +494,30 @@ describe('hover 预览', () => {
         hoverEdge(handler, 'edge-g12')
 
         expect(mockDeclareWarningStyle).toHaveBeenLastCalledWith('add-edge-collision', [], 'node', { motion: false })
+    })
+
+    test('hover 到语义不合法目标不生成预览并清掉旧预览', async () => {
+        await clickNode(handler, 'node-g1')
+        hoverNode(handler, 'node-g6')
+        const playback = lastPlayback()
+        const growthCallsBefore = mockPreviewAddEdgeGrowth.mock.calls.length
+
+        hoverNode(handler, 'node-g4')
+
+        expect(mockPreviewAddEdgeGrowth).toHaveBeenCalledTimes(growthCallsBefore)
+        expect(playback.cancel).toHaveBeenCalled()
+        expect(mockDeclarePlaceholderStyle).toHaveBeenLastCalledWith('add-edge-growth', [], 'invisible', {
+            motion: false,
+        })
+        expect(mockSyncFromGraphData).toHaveBeenLastCalledWith(useGraphStore().graphView)
+    })
+
+    test('语义不合法目标首次悬停也不调用预览管线', async () => {
+        await clickNode(handler, 'node-g1')
+        hoverNode(handler, 'node-g4')
+
+        expect(mockPreviewAddEdgeGrowth).not.toHaveBeenCalled()
+        expect(mockSyncFromGraphData).not.toHaveBeenCalled()
     })
 })
 
