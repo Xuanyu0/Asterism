@@ -83,6 +83,7 @@ export function createFeedbackSession(callbacks: FeedbackSessionOptions = {}): F
         offsetPx = resolved.offsetPx
         const floatUpPx = options?.floatUpPx ?? 0
         const floatUpMs = options?.floatUpMs ?? 0
+        const hasFloatUp = floatUpPx > 0 && floatUpMs > 0
 
         if (element === null || textElement === null) {
             const created = createElement()
@@ -103,12 +104,13 @@ export function createFeedbackSession(callbacks: FeedbackSessionOptions = {}): F
         textSlot.style.transition = 'none'
         textSlot.style.transform = 'translateY(0px)'
         placeAt(base)
-        void root.offsetWidth
+        // 只有上浮需要同帧重置并重播 transform 过渡时才强制提交布局；透明度淡出在后续计时器触发，无需每次同步布局
+        if (hasFloatUp) void root.offsetWidth
 
         root.style.transitionProperty = 'opacity'
         root.style.transitionDuration = `${resolved.fadeMs}ms`
         root.style.transitionTimingFunction = 'ease-out'
-        if (floatUpPx > 0 && floatUpMs > 0) {
+        if (hasFloatUp) {
             textSlot.style.transitionProperty = 'transform'
             textSlot.style.transitionDuration = `${floatUpMs}ms`
             textSlot.style.transitionTimingFunction = FLOAT_UP_EASING

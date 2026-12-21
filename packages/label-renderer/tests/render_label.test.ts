@@ -93,8 +93,8 @@ describe('renderLabel', () => {
         const withoutMacro = renderLabel(source)
         expect(withMacro.hasFormula).toBe(true)
         expect(withMacro.source).toBe(source)
-        expect(withMacro.html).toContain('double-struck')
-        expect(withoutMacro.html).not.toContain('double-struck')
+        expect(withMacro.html).toContain('mord mathbb')
+        expect(withoutMacro.html).not.toContain('mord mathbb')
 
         const hrefSource = '$\\href{https://example.com}{x}$'
         expect(renderLabel(hrefSource, { trust: true }).html).toContain('href="https://example.com"')

@@ -60,6 +60,7 @@
 - `label_overlay.ts` 只消费 `data.labelHtml`，以 fixed DOM + 渲染坐标叠加；依赖画布容器与视口等大且同原点（见 `frontend/src/AGENTS.md`）。
 - 映射必须始终输出 `labelHtml`（普通标签为空串）以覆盖旧值；其更新只经 `syncFromGraphData`，不要在别处直接写 `labelHtml`。
 - 浮层只由 `useRenderer` 挂载 / 销毁；视口、位置与样式事件合并到微任务刷新，元素增删与 HTML 更新走 `sync`。
+- 缩放期间只改位置与 `transform: scale(...)`，视口稳定后再提交 `font-size`；不要每帧改字号或强制同步布局。
 
 ## 对上级规则的覆盖
 

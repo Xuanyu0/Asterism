@@ -189,7 +189,7 @@ test('公式节点创建 fixed 根层与标签 DOM，写入 HTML、样式与锚�
     expect(label.style.width).toBe('max-content')
     expect(label.style.textAlign).toBe('center')
     expect(label.style.display).toBe('block')
-    expect(label.style.transform).toBe('translate3d(120px, 80px, 0) translate(-50%, -50%)')
+    expect(label.style.transform).toBe('translate3d(120px, 80px, 0) translate(-50%, -50%) scale(1)')
     expect(label.style.fontSize).toBe('20px')
     expect(label.style.lineHeight).toBe('1.5')
     expect(label.style.fontFamily).toBe('Test Sans')
@@ -216,7 +216,7 @@ test('边用 renderedMidpoint 锚定，字号读取计算样式并随缩放变�
     overlay.sync()
 
     const label = findLabels()[0]!
-    expect(label.style.transform).toBe('translate3d(200px, 150px, 0) translate(-50%, -50%)')
+    expect(label.style.transform).toBe('translate3d(200px, 150px, 0) translate(-50%, -50%) scale(1)')
     expect(label.style.fontSize).toBe('36px')
     overlay.destroy()
 })
@@ -254,19 +254,19 @@ test('同一元素 ID 复用 DOM，html 变化时只写一次', () => {
     overlay.destroy()
 })
 
-test('事件触发后刷新位置、缩放与样式', async () => {
+test('事件触发后刷新位置、缩放与样式，缩放停止后提交字号', async () => {
     const element = createFakeElement({ id: 'node-1', kind: 'node', html: '<span>x</span>', x: 10, y: 20 })
     const fake = createFakeCy([element])
     const overlay = createLabelOverlay(fake.cy)
     overlay.sync()
 
-    const events = fake.on.mock.calls[0]![0]
+    const events = fake.on.mock.calls.map(([event]) => event).join(' ')
     for (const name of ['pan', 'zoom', 'resize', 'position', 'style']) {
         expect(events.split(' ')).toContain(name)
     }
 
     const label = findLabels()[0]!
-    expect(label.style.transform).toBe('translate3d(10px, 20px, 0) translate(-50%, -50%)')
+    expect(label.style.transform).toBe('translate3d(10px, 20px, 0) translate(-50%, -50%) scale(1)')
     expect(label.style.fontSize).toBe('14px')
 
     element.nodePosition.x = 300
@@ -279,10 +279,14 @@ test('事件触发后刷新位置、缩放与样式', async () => {
     fake.emit()
     await Promise.resolve()
 
-    expect(label.style.transform).toBe('translate3d(300px, 400px, 0) translate(-50%, -50%)')
-    expect(label.style.fontSize).toBe('36px')
+    expect(label.style.transform).toBe('translate3d(300px, 400px, 0) translate(-50%, -50%) scale(2)')
+    expect(label.style.fontSize).toBe('18px')
     expect(label.style.color).toBe('rgb(9, 9, 9)')
     expect(label.style.opacity).toBe(String(0.9 * 0.5))
+
+    await new Promise((resolve) => setTimeout(resolve, 160))
+    expect(label.style.fontSize).toBe('36px')
+    expect(label.style.transform).toBe('translate3d(300px, 400px, 0) translate(-50%, -50%) scale(1)')
     overlay.destroy()
 })
 
@@ -319,7 +323,7 @@ test('不可见元素隐藏 DOM，复出后恢复并刷新位置', () => {
     element.nodePosition.y = 60
     overlay.sync()
     expect(label.style.display).toBe('block')
-    expect(label.style.transform).toBe('translate3d(50px, 60px, 0) translate(-50%, -50%)')
+    expect(label.style.transform).toBe('translate3d(50px, 60px, 0) translate(-50%, -50%) scale(1)')
     overlay.destroy()
 })
 
@@ -355,13 +359,13 @@ test('destroy 解绑事件、移除根 DOM 与全部子标签，之后 sync 无�
     const overlay = createLabelOverlay(fake.cy)
     overlay.sync()
 
-    const events = fake.on.mock.calls[0]![0]
-    const handler = fake.on.mock.calls[0]![1]
     expect(findOverlayRoot()).not.toBeNull()
 
     overlay.destroy()
 
-    expect(fake.off).toHaveBeenCalledWith(events, handler)
+    for (const [events, handler] of fake.on.mock.calls) {
+        expect(fake.off).toHaveBeenCalledWith(events, handler)
+    }
     expect(fake.handlers).toHaveLength(0)
     expect(findOverlayRoot()).toBeNull()
     expect(document.body.children).toHaveLength(0)
@@ -370,5 +374,5 @@ test('destroy 解绑事件、移除根 DOM 与全部子标签，之后 sync 无�
     overlay.sync()
     fake.emit()
     expect(findOverlayRoot()).toBeNull()
-    expect(fake.on).toHaveBeenCalledTimes(1)
+    expect(fake.on).toHaveBeenCalledTimes(2)
 })

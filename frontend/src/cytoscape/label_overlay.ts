@@ -4,6 +4,7 @@
  * @remarks
  * 只消费 mapper 写入的 data.labelHtml，不读不写 GraphData，也不直接使用原始标签文本。
  * 根元素惰性挂在 document.body 下，pointer-events 为 none；平移、缩放、尺寸与样式变化时随 Cytoscape 事件刷新。
+ * 缩放期间用 transform: scale 跟随视口，停止后再提交字号，避免每帧重排公式标签。
  * 依赖画布容器与视口等大且同原点（见 frontend/src/AGENTS.md）。
  */
 
@@ -25,10 +26,13 @@ interface LabelEntry {
     styleSignature: string | null
     transform: string | null
     hidden: boolean
+    baseFontSize: number
+    fontSizePx: number | null
+    committedZoom: number
 }
 
-interface LabelStyles {
-    fontSize: string
+interface LabelBaseStyles {
+    baseFontSize: number
     lineHeight: string
     fontFamily: string
     fontWeight: string
@@ -36,6 +40,8 @@ interface LabelStyles {
     opacity: string
     textShadow: string
 }
+
+type RefreshMode = 'viewport' | 'full'
 
 /**
  * 创建公式标签浮层。
@@ -48,28 +54,68 @@ export function createLabelOverlay(cy: Core): LabelOverlay {
     const entries = new Map<string, LabelEntry>()
     let destroyed = false
     let refreshScheduled = false
+    let pendingRefresh: RefreshMode | null = null
+    let zoomCommitTimer: ReturnType<typeof setTimeout> | null = null
+    let lastObservedZoom = cy.zoom()
 
-    cy.on(LABEL_OVERLAY_EVENTS, handleChange)
+    cy.on(VIEWPORT_EVENTS, handleViewportChange)
+    cy.on(STYLE_EVENTS, handleStyleChange)
 
-    function handleChange(): void {
-        scheduleRefresh()
+    function handleViewportChange(): void {
+        scheduleRefresh('viewport')
+        const zoom = cy.zoom()
+        if (zoom === lastObservedZoom) return
+
+        lastObservedZoom = zoom
+        scheduleZoomCommit()
     }
 
-    function scheduleRefresh(): void {
-        if (destroyed || refreshScheduled) return
+    function handleStyleChange(): void {
+        scheduleRefresh('full')
+    }
+
+    function scheduleRefresh(mode: RefreshMode): void {
+        if (destroyed) return
+        if (mode === 'full' || pendingRefresh === null) {
+            pendingRefresh = mode
+        }
+        if (refreshScheduled) return
+
         refreshScheduled = true
         queueMicrotask(() => {
             if (!refreshScheduled) return
             refreshScheduled = false
             if (destroyed) return
-            refreshEntries()
+
+            const current = pendingRefresh
+            pendingRefresh = null
+            if (current === 'full') {
+                refreshAllEntries()
+            } else if (current === 'viewport') {
+                refreshViewportEntries()
+            }
         })
+    }
+
+    function scheduleZoomCommit(): void {
+        if (zoomCommitTimer !== null) clearTimeout(zoomCommitTimer)
+        zoomCommitTimer = setTimeout(commitZoom, ZOOM_COMMIT_DELAY_MS)
+    }
+
+    function clearZoomCommitTimer(): void {
+        if (zoomCommitTimer === null) return
+        clearTimeout(zoomCommitTimer)
+        zoomCommitTimer = null
     }
 
     function sync(): void {
         if (destroyed) return
         refreshScheduled = false
+        pendingRefresh = null
+        clearZoomCommitTimer()
 
+        const zoom = cy.zoom()
+        lastObservedZoom = zoom
         const liveIds = new Set<string>()
 
         cy.elements().forEach((ele) => {
@@ -79,8 +125,9 @@ export function createLabelOverlay(cy: Core): LabelOverlay {
             const id = ele.id()
             liveIds.add(id)
             const entry = getOrCreateEntry(id)
+            entry.committedZoom = zoom
             applyHtml(entry, html)
-            refreshEntry(entry, ele)
+            refreshFullEntry(entry, ele)
         })
 
         for (const [id, entry] of entries) {
@@ -96,15 +143,34 @@ export function createLabelOverlay(cy: Core): LabelOverlay {
     }
 
     /** 视口、位置与样式事件合并到一次微任务，只刷新已有公式标签。 */
-    function refreshEntries(): void {
+    function refreshViewportEntries(): void {
         for (const [id, entry] of entries) {
+            if (entry.hidden) continue
             const ele = cy.getElementById(id)
             if (!ele || ele.length === 0) continue
-            refreshEntry(entry, ele as CyLabelElement)
+            refreshViewportEntry(entry, ele as CyLabelElement)
         }
     }
 
-    function refreshEntry(entry: LabelEntry, ele: CyLabelElement): void {
+    /** 样式变化时刷新透明度、颜色等非缩放样式，并保持当前变换比例。 */
+    function refreshAllEntries(): void {
+        for (const [id, entry] of entries) {
+            const ele = cy.getElementById(id)
+            if (!ele || ele.length === 0) continue
+            refreshFullEntry(entry, ele as CyLabelElement)
+        }
+    }
+
+    function refreshViewportEntry(entry: LabelEntry, ele: CyLabelElement): void {
+        const position = readElementPosition(ele)
+        if (position === null) {
+            hideEntry(entry)
+            return
+        }
+        applyTransform(entry, position, cy.zoom() / entry.committedZoom)
+    }
+
+    function refreshFullEntry(entry: LabelEntry, ele: CyLabelElement): void {
         if (!ele.visible()) {
             hideEntry(entry)
             return
@@ -115,8 +181,29 @@ export function createLabelOverlay(cy: Core): LabelOverlay {
             return
         }
         showEntry(entry)
-        applyTransform(entry, position)
-        applyStyles(entry, computeLabelStyles(ele, cy.zoom()))
+        applyBaseStyles(entry, computeBaseStyles(ele))
+        applyFontSize(entry)
+        applyTransform(entry, position, cy.zoom() / entry.committedZoom)
+    }
+
+    function commitZoom(): void {
+        zoomCommitTimer = null
+        if (destroyed) return
+
+        const zoom = cy.zoom()
+        lastObservedZoom = zoom
+        for (const [id, entry] of entries) {
+            if (entry.committedZoom === zoom) continue
+            const ele = cy.getElementById(id)
+            if (!ele || ele.length === 0) continue
+
+            entry.committedZoom = zoom
+            applyFontSize(entry)
+            if (entry.hidden) continue
+            const position = readElementPosition(ele as CyLabelElement)
+            if (position === null) continue
+            applyTransform(entry, position, 1)
+        }
     }
 
     function getOrCreateEntry(id: string): LabelEntry {
@@ -133,6 +220,9 @@ export function createLabelOverlay(cy: Core): LabelOverlay {
             styleSignature: null,
             transform: null,
             hidden: false,
+            baseFontSize: DEFAULT_FONT_SIZE_PX,
+            fontSizePx: null,
+            committedZoom: cy.zoom(),
         }
         entries.set(id, entry)
         return entry
@@ -157,7 +247,10 @@ export function createLabelOverlay(cy: Core): LabelOverlay {
         if (destroyed) return
         destroyed = true
         refreshScheduled = false
-        cy.off(LABEL_OVERLAY_EVENTS, handleChange)
+        pendingRefresh = null
+        clearZoomCommitTimer()
+        cy.off(VIEWPORT_EVENTS, handleViewportChange)
+        cy.off(STYLE_EVENTS, handleStyleChange)
 
         for (const entry of entries.values()) {
             entry.element.remove()
@@ -205,21 +298,24 @@ function showEntry(entry: LabelEntry): void {
     entry.element.style.display = 'block'
 }
 
-function applyTransform(entry: LabelEntry, position: { x: number; y: number }): void {
-    const transform = `translate3d(${position.x}px, ${position.y}px, 0) translate(-50%, -50%)`
+function applyTransform(entry: LabelEntry, position: { x: number; y: number }, scale: number): void {
+    const transform = `translate3d(${position.x}px, ${position.y}px, 0) translate(-50%, -50%) scale(${formatScale(scale)})`
     if (entry.transform === transform) return
     entry.transform = transform
     entry.element.style.transform = transform
 }
 
-function computeLabelStyles(ele: CyLabelElement, zoom: number): LabelStyles {
-    const baseFontSize = readNumberStyle(ele, 'font-size', DEFAULT_FONT_SIZE_PX)
+function formatScale(scale: number): string {
+    return String(Number(scale.toFixed(6)))
+}
+
+function computeBaseStyles(ele: CyLabelElement): LabelBaseStyles {
     const textOpacity = readNumberStyle(ele, 'text-opacity', 1)
     const outlineWidth = readNumberStyle(ele, 'text-outline-width', 0)
     const outlineColor = readStyleValue(ele, 'text-outline-color')
 
     return {
-        fontSize: `${baseFontSize * zoom}px`,
+        baseFontSize: readNumberStyle(ele, 'font-size', DEFAULT_FONT_SIZE_PX),
         lineHeight: readStyleValue(ele, 'line-height') ?? DEFAULT_LINE_HEIGHT,
         fontFamily: readStyleValue(ele, 'font-family') ?? '',
         fontWeight: readStyleValue(ele, 'font-weight') ?? '',
@@ -229,9 +325,9 @@ function computeLabelStyles(ele: CyLabelElement, zoom: number): LabelStyles {
     }
 }
 
-function applyStyles(entry: LabelEntry, styles: LabelStyles): void {
+function applyBaseStyles(entry: LabelEntry, styles: LabelBaseStyles): void {
     const signature = [
-        styles.fontSize,
+        String(styles.baseFontSize),
         styles.lineHeight,
         styles.fontFamily,
         styles.fontWeight,
@@ -242,13 +338,20 @@ function applyStyles(entry: LabelEntry, styles: LabelStyles): void {
     if (entry.styleSignature === signature) return
 
     entry.styleSignature = signature
-    entry.element.style.fontSize = styles.fontSize
+    entry.baseFontSize = styles.baseFontSize
     entry.element.style.lineHeight = styles.lineHeight
     entry.element.style.fontFamily = styles.fontFamily
     entry.element.style.fontWeight = styles.fontWeight
     entry.element.style.color = styles.color
     entry.element.style.opacity = styles.opacity
     entry.element.style.textShadow = styles.textShadow
+}
+
+function applyFontSize(entry: LabelEntry): void {
+    const fontSizePx = entry.baseFontSize * entry.committedZoom
+    if (entry.fontSizePx === fontSizePx) return
+    entry.fontSizePx = fontSizePx
+    entry.element.style.fontSize = `${fontSizePx}px`
 }
 
 function readStyleValue(ele: CyLabelElement, name: string): string | null {
@@ -275,10 +378,13 @@ function createLabelElement(): HTMLDivElement {
     element.style.textAlign = 'center'
     element.style.display = 'block'
     element.style.willChange = 'transform'
+    element.style.contain = 'layout style'
     return element
 }
 
-const LABEL_OVERLAY_EVENTS = 'pan zoom resize position style'
+const VIEWPORT_EVENTS = 'pan zoom resize position'
+const STYLE_EVENTS = 'style'
 const OVERLAY_Z_INDEX = '10'
 const DEFAULT_FONT_SIZE_PX = 16
 const DEFAULT_LINE_HEIGHT = '1.5'
+const ZOOM_COMMIT_DELAY_MS = 120

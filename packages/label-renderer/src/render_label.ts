@@ -51,6 +51,7 @@ function renderMath(tex: string, display: boolean, options?: RenderLabelOptions)
     try {
         return katex.renderToString(tex, {
             displayMode: display,
+            output: 'html',
             throwOnError: false,
             ...options,
         })
