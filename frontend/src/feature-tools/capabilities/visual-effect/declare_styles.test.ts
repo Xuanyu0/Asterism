@@ -21,6 +21,7 @@ import {
     GRAPH_SIZE_TRANSITION_MOTION,
     VISUAL_EFFECTS,
 } from './effect_definitions'
+import { CANVAS_NODE_TEXT_OPACITY } from '@/cytoscape/cy_style'
 
 import type { GraphData } from '@my-project/graph-engine'
 import type { PlaceholderVariant } from './effect_definitions'
@@ -190,7 +191,7 @@ describe('各族入口把变体翻译成属性值', () => {
         declareFocusStyle('hover', ['n1'], 'label-clear')
 
         const [, targets] = lastDeclaration()
-        expect([...targets]).toEqual([['n1', { 'text-opacity': 0.6 }]])
+        expect([...targets]).toEqual([['n1', { 'text-opacity': CANVAS_NODE_TEXT_OPACITY }]])
     })
 
     test('聚焦定位提示节点', () => {
