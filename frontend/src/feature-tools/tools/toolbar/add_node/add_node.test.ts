@@ -7,13 +7,14 @@
  */
 
 import { useGraphStore, resetGraphStoreForTests } from '@/graph/graph_store'
+import { useGraphOperation } from '@/graph/use-case/useGraphOperation'
 import { useLifecycle } from '@/graph/use-case/useLifecycle'
 import { commitGraphs } from '@/persistence'
 import * as medium from '@/persistence/medium/indexed_db'
 import { createGoldenTestGraphV2 } from '@/dev/test_case_factory'
 import { createAddNodeTool, useAddNodeTool } from './add_node'
 
-import type { NodeId } from '@my-project/graph-engine'
+import type { NodeId, ValidationResult } from '@my-project/graph-engine'
 import type { Point, EventRuntimeData } from '@/input/types'
 
 const { mockPreviewAddNode, mockSyncFromGraphData, mockDeclarePlaceholderStyle, mockDeclareWarningStyle } = vi.hoisted(
@@ -222,6 +223,154 @@ describe('createAddNodeTool 实时预览', () => {
 
         expect(mockPreviewAddNode).toHaveBeenCalledTimes(previewCallsBefore)
         expect(mockSyncFromGraphData).toHaveBeenCalledTimes(syncCallsBefore)
+    })
+
+    test('草稿存在时再次点击空白：保留标签文本并在新位置重放预览节点', async () => {
+        await clickBlank(handler, { x: 100, y: 200 })
+        handler.updateDraftNode({ label: 'kept?', summary: 'kept-summary' })
+        mockPreviewAddNode.mockImplementationOnce(() => ({
+            previewGraph: useGraphStore().graphView,
+            valid: true,
+            collides: false,
+            nodeId: 'preview-node-2' as NodeId,
+        }))
+        const previewCallsBefore = mockPreviewAddNode.mock.calls.length
+
+        await clickBlank(handler, { x: 900, y: 520 })
+
+        expect(mockPreviewAddNode).toHaveBeenCalledTimes(previewCallsBefore + 1)
+        expect(handler.draftNode).toMatchObject({
+            nodeId: 'preview-node-2',
+            x: 900,
+            y: 520,
+            label: 'kept?',
+            summary: 'kept-summary',
+        })
+        expect(mockSyncFromGraphData).toHaveBeenLastCalledWith(useGraphStore().graphView)
+        expect(mockDeclarePlaceholderStyle).toHaveBeenLastCalledWith(
+            'add-node',
+            ['preview-node-2'],
+            'translucent',
+            { motion: false },
+        )
+    })
+
+    test('草稿存在时点击碰撞位置：不覆盖原草稿并提示碰撞', async () => {
+        await clickBlank(handler, { x: 100, y: 200 })
+        handler.updateDraftNode({ label: 'kept?' })
+        mockPreviewAddNode.mockImplementation(() => ({
+            previewGraph: useGraphStore().graphView,
+            valid: true,
+            collides: true,
+            nodeId: 'preview-node-collision' as NodeId,
+        }))
+        const syncCallsBefore = mockSyncFromGraphData.mock.calls.length
+
+        await clickBlank(handler, { x: 50, y: 200 })
+
+        expect(handler.draftNode).toMatchObject({ x: 100, y: 200, label: 'kept?' })
+        expect(handler.notification?.message).toContain('碰撞')
+        expect(mockSyncFromGraphData).toHaveBeenCalledTimes(syncCallsBefore)
+    })
+})
+
+describe('createAddNodeTool 异步保存草稿身份', () => {
+    let handler: ReturnType<typeof createAddNodeTool>
+
+    beforeEach(() => {
+        handler = createAddNodeTool('real')
+        handler.activate()
+    })
+
+    test('保存成功只清发起时的草稿，期间取消并新建的草稿保留', async () => {
+        const operations = useGraphOperation()
+        let resolveCommit!: (value: ValidationResult) => void
+        const commitSpy = vi.spyOn(operations, 'commitToCurrentGraph').mockReturnValue(
+            new Promise<ValidationResult>((resolve) => {
+                resolveCommit = resolve
+            }),
+        )
+
+        try {
+            await clickBlank(handler, { x: 999, y: 999 })
+            const saving = handler.onConfirmFloatingWindowEdit!('first', '')
+            expect(commitSpy).toHaveBeenCalledTimes(1)
+
+            handler.onCancelFloatingWindowEdit()
+            await clickBlank(handler, { x: 1400, y: 1400 })
+            handler.updateDraftNode({ label: 'second' })
+
+            resolveCommit({ valid: true, issues: [] })
+            await saving
+
+            expect(handler.draftNode).toMatchObject({ x: 1400, y: 1400, label: 'second' })
+        } finally {
+            commitSpy.mockRestore()
+        }
+    })
+
+    test('保存在途时点击空白重新放置：标签保留且旧回执不清新位置草稿', async () => {
+        const operations = useGraphOperation()
+        let resolveCommit!: (value: ValidationResult) => void
+        const commitSpy = vi.spyOn(operations, 'commitToCurrentGraph').mockReturnValue(
+            new Promise<ValidationResult>((resolve) => {
+                resolveCommit = resolve
+            }),
+        )
+
+        try {
+            await clickBlank(handler, { x: 999, y: 999 })
+            handler.updateDraftNode({ label: 'first' })
+            const saving = handler.onConfirmFloatingWindowEdit!('first', '')
+
+            mockPreviewAddNode.mockImplementationOnce(() => ({
+                previewGraph: useGraphStore().graphView,
+                valid: true,
+                collides: false,
+                nodeId: 'preview-node-2' as NodeId,
+            }))
+            await clickBlank(handler, { x: 1400, y: 1400 })
+            expect(handler.draftNode).toMatchObject({
+                nodeId: 'preview-node-2',
+                x: 1400,
+                y: 1400,
+                label: 'first',
+            })
+
+            resolveCommit({ valid: true, issues: [] })
+            await saving
+
+            expect(handler.draftNode).toMatchObject({ x: 1400, y: 1400, label: 'first' })
+        } finally {
+            commitSpy.mockRestore()
+        }
+    })
+
+    test('保存期间停用并重新激活新建草稿，旧回执不清新草稿', async () => {
+        const operations = useGraphOperation()
+        let resolveCommit!: (value: ValidationResult) => void
+        const commitSpy = vi.spyOn(operations, 'commitToCurrentGraph').mockReturnValue(
+            new Promise<ValidationResult>((resolve) => {
+                resolveCommit = resolve
+            }),
+        )
+
+        try {
+            await clickBlank(handler, { x: 999, y: 999 })
+            const saving = handler.onConfirmFloatingWindowEdit!('first', '')
+
+            handler.deactivate()
+            handler.activate()
+            await clickBlank(handler, { x: 1400, y: 1400 })
+            handler.updateDraftNode({ label: 'second' })
+
+            resolveCommit({ valid: true, issues: [] })
+            await saving
+
+            expect(handler.draftNode).toMatchObject({ x: 1400, y: 1400, label: 'second' })
+        } finally {
+            commitSpy.mockRestore()
+        }
     })
 })
 

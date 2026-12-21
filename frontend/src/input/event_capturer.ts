@@ -16,6 +16,9 @@ import type { DispatchedInput, EventSkeleton, Hit, PointerKey, Point, EventRunti
 import { useInputState } from './input_state'
 import { hitsEqual } from './utils'
 
+/** 模态对话框根与遮罩的识别选择器（仅用于覆盖层目标判定）。 */
+const MODAL_DIALOG_SELECTOR = '[role="dialog"], [aria-modal="true"], .import-dialog-overlay, .export-dialog-overlay'
+
 /** 按声明顺序排列：位掩码差分与投递都按它遍历（左、中、右）。 */
 const BUTTON_ORDER: readonly PointerKey[] = ['left', 'middle', 'right']
 /** DOM `event.buttons` 的位值：1 是左、2 是右、4 是中，与 `button` 的 0 / 1 / 2 序号不同。 */
@@ -25,6 +28,23 @@ const BUTTON_MASK_ALL = BUTTON_BITS.left | BUTTON_BITS.middle | BUTTON_BITS.righ
 
 /** 判定单击的最大位移（渲染坐标 px）；“拖着节点绕一圈再松手”不算点击。 */
 const CLICK_MAX_MOVE = 8
+
+/** 落在这些控件上的指针与键盘事件归控件自身处理。 */
+const CONTROL_SELECTOR = 'input, textarea, select, button, [contenteditable]:not([contenteditable="false"])'
+
+/** 画布上层可交互控件与覆盖层：指针落在这些目标上时不驱动画布预览与放置。 */
+const POINTER_UI_SELECTOR = [
+    CONTROL_SELECTOR,
+    'a[href]',
+    '[role="button"]',
+    '[role="toolbar"]',
+    MODAL_DIALOG_SELECTOR,
+    '.permanent-toolbar',
+    '.floating-window',
+    '.notification-panel',
+    '.nav-card',
+    '.mode-toolbar',
+].join(', ')
 
 /** 外部依赖：本模块对外部世界的全部要求。 */
 export interface CapturerDependencies {
@@ -60,11 +80,13 @@ interface ButtonDiff {
     pressed: PointerKey[]
 }
 
-/** 一次指针采样的结果：渲染坐标、模型坐标与命中。模型坐标只在采样时换算一次。 */
+/** 一次指针采样的结果：渲染坐标、模型坐标、命中与是否落在覆盖层上。模型坐标只在采样时换算一次。 */
 interface PointerSample {
     renderedPosition: Point
     modelPosition: Point
     hit: Hit
+    /** 事件目标是否落在画布上层的 UI 覆盖层（工具栏 / 浮窗 / 通知 / 导航卡等）。 */
+    onOverlay: boolean
 }
 
 /**
@@ -96,6 +118,8 @@ export function attachEventCapturer(dependencies: CapturerDependencies): Capture
     let capturedPointerId: number | null = null
 
     function handlePointerDown(event: PointerEvent): void {
+        if (isOverlayTarget(event.target)) return
+
         const button = buttonOf(event)
         if (button === undefined) return
 
@@ -120,9 +144,11 @@ export function attachEventCapturer(dependencies: CapturerDependencies): Capture
 
         deliverReleases(diff.released, probe)
         // 和弦里的后续按下只表现为带合并掩码的 pointermove，这里必须补投，否则 press / release 不成对
-        if (!wasIdle) deliverPresses(diff.pressed, probe)
+        // 覆盖层上的按下同样不补投：不把放置 / 预览动作交给画布工具
+        if (!wasIdle && !probe.onOverlay) deliverPresses(diff.pressed, probe)
 
-        completeSkeletonAndDispatch({ device: 'pointer', form: 'move' }, probe)
+        // 覆盖层上只维持状态与手势收尾，不派发 move（add_node 等按 move 驱动预览）
+        if (!probe.onOverlay) completeSkeletonAndDispatch({ device: 'pointer', form: 'move' }, probe)
 
         // 出口排在分派之后：位置取本次事件已写入输入状态的值，且不追加一条查表
         dependencies.onPointerMove?.(inputState.pointerState().position)
@@ -146,12 +172,16 @@ export function attachEventCapturer(dependencies: CapturerDependencies): Capture
     }
 
     function handleDoubleClick(event: MouseEvent): void {
+        if (isOverlayTarget(event.target)) return
+
         // 原生双击的时间与位移阈值由系统给，这里只补命中与修饰键
         const probe = samplePointer(event)
         completeSkeletonAndDispatch({ device: 'pointer', key: 'left', form: 'double-click' }, probe)
     }
 
     function handleWheel(event: WheelEvent): void {
+        if (isOverlayTarget(event.target)) return
+
         event.preventDefault()
         const probe = samplePointer(event)
         completeSkeletonAndDispatch({ device: 'pointer', form: 'wheel' }, probe, normalizeWheelDelta(event))
@@ -245,7 +275,12 @@ export function attachEventCapturer(dependencies: CapturerDependencies): Capture
     function completeSkeletonAndDispatch(skeleton: EventSkeleton, sample: PointerSample, delta = 0): boolean {
         const pattern = inputState.completePattern(skeleton)
         const data: EventRuntimeData = {
-            pointer: { ...sample, wheelDelta: delta },
+            pointer: {
+                renderedPosition: sample.renderedPosition,
+                modelPosition: sample.modelPosition,
+                hit: sample.hit,
+                wheelDelta: delta,
+            },
             key: {
                 key: skeleton.device === 'key' ? skeleton.key : '',
                 modifiers: inputState.modifiersOf(skeleton),
@@ -267,7 +302,8 @@ export function attachEventCapturer(dependencies: CapturerDependencies): Capture
         // 视口坐标 → 渲染坐标：不做 CSS 变换校正，与 Cytoscape 的坐标尺度一致
         const renderedPosition = { x: event.clientX - bounds.left, y: event.clientY - bounds.top }
         const modelPosition = dependencies.toModelPosition(renderedPosition)
-        const inside = isInsideContainer(renderedPosition, bounds)
+        const onOverlay = isOverlayTarget(event.target)
+        const inside = !onOverlay && isInsideContainer(renderedPosition, bounds)
         pointerOutside = !inside
 
         const previous = inputState.pointerState()
@@ -282,7 +318,7 @@ export function attachEventCapturer(dependencies: CapturerDependencies): Capture
         inputState.setPointerState(renderedPosition, hit, inside)
         lastHit = hit
 
-        const sample: PointerSample = { renderedPosition, modelPosition, hit }
+        const sample: PointerSample = { renderedPosition, modelPosition, hit, onOverlay }
         emitHoverIfChanged(previous.hit, sample)
 
         return sample
@@ -291,7 +327,12 @@ export function attachEventCapturer(dependencies: CapturerDependencies): Capture
     /** 由输入状态的最后已知状态构造采样结果，模型坐标按当刻相机换算一次；无新采样的分派共用。 */
     function sampleFromState(): PointerSample {
         const { position, hit } = inputState.pointerState()
-        return { renderedPosition: position, modelPosition: dependencies.toModelPosition(position), hit }
+        return {
+            renderedPosition: position,
+            modelPosition: dependencies.toModelPosition(position),
+            hit,
+            onOverlay: false,
+        }
     }
 
     /** 命中归零并补投悬停：指示器已经不指向任何元素。 */
@@ -330,8 +371,9 @@ export function attachEventCapturer(dependencies: CapturerDependencies): Capture
         }
     }
 
-    /** 按下与松开是否算同一次单击：元素相同（命中相等）且位移小于阈值。 */
+    /** 按下与松开是否算同一次单击：元素相同（命中相等）且位移小于阈值；落在覆盖层上的松手不算。 */
     function isClick(pressed: PointerSample, released: PointerSample): boolean {
+        if (pressed.onOverlay || released.onOverlay) return false
         if (!hitsEqual(pressed.hit, released.hit)) return false
 
         const dx = released.renderedPosition.x - pressed.renderedPosition.x
@@ -369,6 +411,25 @@ export function attachEventCapturer(dependencies: CapturerDependencies): Capture
     /** 坐标是否落在容器边界内；边界只能在这里判，`resolveHit` 只认坐标，不知道容器多大。 */
     function isInsideContainer(position: Point, bounds: DOMRect): boolean {
         return position.x >= 0 && position.y >= 0 && position.x <= bounds.width && position.y <= bounds.height
+    }
+
+    /**
+     * 事件目标是否落在画布上层的 UI 覆盖层。
+     *
+     * @remarks
+     * 可交互控件与已知覆盖层（即使被放入容器子树）都算；其余容器子树是画布本身，
+     * 容器祖先（页面外壳）与文档根不算覆盖层。其余 Element 目标视为覆盖层 UI。
+     *
+     * @param target - 事件目标
+     * @returns 位于覆盖层上时为 true
+     */
+    function isOverlayTarget(target: EventTarget | null): boolean {
+        if (!(target instanceof Element)) return false
+        if (target.closest(POINTER_UI_SELECTOR) !== null) return true
+        if (container.contains(target)) return false
+        if (target === document.documentElement || target === document.body) return false
+        if (target.contains(container)) return false
+        return true
     }
 
     container.addEventListener('pointerdown', handlePointerDown)
@@ -473,5 +534,5 @@ function normalizeKey(raw: string): string {
 /** 控件（输入框、按钮等）内的按键归控件所有，不产事件；`contenteditable="false"` 不算可编辑。 */
 function isControlTarget(target: EventTarget | null): boolean {
     if (!(target instanceof HTMLElement)) return false
-    return target.closest('input, textarea, select, button, [contenteditable]:not([contenteditable="false"])') !== null
+    return target.closest(CONTROL_SELECTOR) !== null
 }

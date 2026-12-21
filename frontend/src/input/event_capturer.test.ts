@@ -637,4 +637,84 @@ describe('event_capturer', () => {
         harness.handle.detach()
         expect(release).toHaveBeenCalledTimes(1)
     })
+
+    test('覆盖层上移动不派发移动/悬停预览，命中归为未知', () => {
+        harness.setHit({ kind: 'node', id: 'n1' })
+        harness.container.dispatchEvent(pointerEvent('pointermove', { clientX: 10, clientY: 10 }))
+
+        const toolbar = document.createElement('div')
+        const button = document.createElement('button')
+        toolbar.append(button)
+        document.body.append(toolbar)
+        try {
+            button.dispatchEvent(pointerEvent('pointermove', { clientX: 20, clientY: 20 }))
+
+            expect(forms(harness.events)).toEqual(['hover', 'move', 'hover'])
+            expect(hitKinds(eventsOfForm('hover'))).toEqual(['node', 'unknown'])
+            expect(useInputState().pointerState()).toMatchObject({
+                hit: { kind: 'unknown' },
+                insideCanvas: false,
+            })
+            // 状态出口保留：平移等连续消费仍能拿到位置
+            expect(harness.moves.at(-1)).toEqual({ x: 20, y: 20 })
+        } finally {
+            toolbar.remove()
+        }
+    })
+
+    test('节点上按下后滑入覆盖层松开：不合成点击，手势仍正常收尾', () => {
+        harness.setHit({ kind: 'node', id: 'n1' })
+        harness.container.dispatchEvent(pointerEvent('pointerdown', { clientX: 10, clientY: 10, buttons: 1 }))
+
+        const toolbar = document.createElement('button')
+        document.body.append(toolbar)
+        try {
+            toolbar.dispatchEvent(pointerEvent('pointermove', { clientX: 12, clientY: 10, buttons: 1 }))
+            toolbar.dispatchEvent(pointerEvent('pointerup', { clientX: 12, clientY: 10, button: 0, buttons: 0 }))
+
+            expect(eventsOfForm('click')).toHaveLength(0)
+            expect(keys(eventsOfForm('release'))).toEqual(['left'])
+
+            // 手势收尾后掩码与命中都已复位，后续画布点击正常
+            harness.container.dispatchEvent(
+                pointerEvent('pointerdown', { clientX: 10, clientY: 10, button: 0, buttons: 1 }),
+            )
+            expect(keys(eventsOfForm('press'))).toEqual(['left', 'left'])
+        } finally {
+            toolbar.remove()
+        }
+    })
+
+    test('空白处按下滑入覆盖层松开：不合成点击', () => {
+        harness.container.dispatchEvent(pointerEvent('pointerdown', { clientX: 10, clientY: 10, buttons: 1 }))
+
+        const navCard = document.createElement('div')
+        document.body.append(navCard)
+        try {
+            navCard.dispatchEvent(pointerEvent('pointermove', { clientX: 12, clientY: 10, buttons: 1 }))
+            navCard.dispatchEvent(pointerEvent('pointerup', { clientX: 12, clientY: 10, button: 0, buttons: 0 }))
+
+            expect(eventsOfForm('click')).toHaveLength(0)
+            expect(keys(eventsOfForm('release'))).toEqual(['left'])
+        } finally {
+            navCard.remove()
+        }
+    })
+
+    test('容器内可交互控件上的指针同样按覆盖层处理', () => {
+        harness.setHit({ kind: 'node', id: 'n1' })
+        const button = document.createElement('button')
+        harness.container.append(button)
+        try {
+            button.dispatchEvent(pointerEvent('pointermove', { clientX: 20, clientY: 20 }))
+
+            expect(eventsOfForm('move')).toHaveLength(0)
+            expect(useInputState().pointerState()).toMatchObject({
+                hit: { kind: 'unknown' },
+                insideCanvas: false,
+            })
+        } finally {
+            button.remove()
+        }
+    })
 })
