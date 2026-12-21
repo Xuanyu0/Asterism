@@ -20,8 +20,9 @@ import { registerGraph } from '@/graph/utils/graph_registry'
 import { commitGraphs, loadGraph, saveLastActiveRootId, loadLastActiveRootId } from '@/persistence'
 import * as graphMedium from '@/persistence/medium/indexed_db'
 import * as viewMedium from '@/persistence/medium/local_storage'
-import { createGoldenTestGraphV2 } from '@/dev/test_case_factory'
+import { createGoldenTestGraphV2, createNode } from '@/dev/test_case_factory'
 import { useLifecycle } from './useLifecycle'
+import { useGraphOperation } from './useGraphOperation'
 
 import type { GraphData, GraphId, NodeId } from '@my-project/graph-engine'
 
@@ -67,6 +68,116 @@ describe('useLifecycle', () => {
 
         expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('CORRUPTED_GRAPH'))
         expect(store.graphRegistry.has('graph-golden' as GraphId)).toBe(true)
+    })
+
+    test('R04 registerAllGraphs 替换注册表引用：当前视图跟随磁盘新图更新', async () => {
+        const oldGraph: GraphData = {
+            id: 'graph-r04' as GraphId,
+            kind: 'root',
+            title: '旧标题',
+            nodes: [],
+            edges: [],
+            cognitiveState: { foldedDependencies: [] },
+        }
+        await commitGraphs({ upserts: [oldGraph], deletes: [] })
+        const store = useGraphStore()
+        const lifecycle = useLifecycle()
+
+        await lifecycle.registerAllGraphs()
+        expect(await store.loadGraphToView('graph-r04' as GraphId)).toBe(true)
+        const previousRegistry = store.graphRegistry
+        const previousView = store.graphView
+
+        const newGraph: GraphData = {
+            ...oldGraph,
+            title: '导入标题',
+            nodes: [createNode({ id: 'node-new' as NodeId, graphId: oldGraph.id, label: 'new' })],
+        }
+        // 模拟外部写入磁盘（导入成功后 registerAllGraphs 从持久化重读）
+        await commitGraphs({ upserts: [newGraph], deletes: [] })
+
+        await lifecycle.registerAllGraphs()
+
+        expect(store.graphRegistry).not.toBe(previousRegistry)
+        expect(previousRegistry.get('graph-r04' as GraphId)?.title).toBe('旧标题')
+        expect(store.graphView).not.toBe(previousView)
+        expect(store.graphView?.title).toBe('导入标题')
+        expect(store.graphView?.nodes.map((node) => node.id)).toEqual(['node-new'])
+        expect(store.graphPath).toEqual(['graph-r04'])
+    })
+
+    test('R04 registerAllGraphs 替换注册表后按父链重建当前 graphPath', async () => {
+        const rootA: GraphData = {
+            id: 'graph-root-a' as GraphId,
+            kind: 'root',
+            title: 'A',
+            nodes: [],
+            edges: [],
+            cognitiveState: { foldedDependencies: [] },
+        }
+        const rootB: GraphData = { ...rootA, id: 'graph-root-b' as GraphId, title: 'B' }
+        const sub: GraphData = {
+            id: 'graph-sub' as GraphId,
+            kind: 'subgraph',
+            title: '子图',
+            parentGraphId: 'graph-root-a' as GraphId,
+            ownerNodeId: 'node-owner' as NodeId,
+            nodes: [],
+            edges: [],
+            cognitiveState: { foldedDependencies: [] },
+        }
+        await commitGraphs({ upserts: [rootA, rootB, sub], deletes: [] })
+        const store = useGraphStore()
+        const lifecycle = useLifecycle()
+
+        await lifecycle.registerAllGraphs()
+        expect(await store.loadGraphToView('graph-sub' as GraphId)).toBe(true)
+        expect(store.graphPath).toEqual(['graph-root-a', 'graph-sub'])
+
+        const movedSub: GraphData = { ...sub, parentGraphId: 'graph-root-b' as GraphId }
+        await commitGraphs({ upserts: [movedSub], deletes: [] })
+        await lifecycle.registerAllGraphs()
+
+        expect(store.graphPath).toEqual(['graph-root-b', 'graph-sub'])
+        expect(store.graphView?.id).toBe('graph-sub')
+    })
+
+    test('graphRegistryRevision：仅 registerAllGraphs 递增，普通提交与切图不递增', async () => {
+        const graph: GraphData = {
+            id: 'graph-revision' as GraphId,
+            kind: 'root',
+            title: '修订图',
+            nodes: [],
+            edges: [],
+            cognitiveState: { foldedDependencies: [] },
+        }
+        await commitGraphs({ upserts: [graph], deletes: [] })
+        const store = useGraphStore()
+        const lifecycle = useLifecycle()
+        expect(store.graphRegistryRevision).toBe(0)
+
+        await lifecycle.registerAllGraphs()
+        expect(store.graphRegistryRevision).toBe(1)
+
+        expect(await store.loadGraphToView('graph-revision' as GraphId)).toBe(true)
+        expect(store.graphRegistryRevision).toBe(1)
+
+        const validation = await useGraphOperation().commitToCurrentGraph([
+            {
+                type: 'add_node',
+                node: createNode({
+                    id: 'node-revision' as NodeId,
+                    graphId: graph.id,
+                    label: '普通提交节点',
+                    position: { x: 0, y: 0 },
+                }),
+            },
+        ])
+        expect(validation.valid).toBe(true)
+        expect(store.graphRegistryRevision).toBe(1)
+
+        await lifecycle.registerAllGraphs()
+        expect(store.graphRegistryRevision).toBe(2)
     })
 
     test('restoreLastActiveRootId：健康根图 → 返回根图 ID 且不清理', async () => {

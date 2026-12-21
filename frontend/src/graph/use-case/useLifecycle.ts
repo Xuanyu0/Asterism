@@ -8,11 +8,12 @@
  */
 
 import type { GraphId } from '@my-project/graph-engine'
+import type { GraphStoreAPI } from '@/graph/graph_store'
 
 import { generateGraphId, validateRegistry } from '@my-project/graph-engine'
 
 import { useGraphStore } from '@/graph/graph_store'
-import { registerGraph } from '@/graph/utils/graph_registry'
+import { createRegistry, lookupGraph, registerGraph } from '@/graph/utils/graph_registry'
 import { loadGraph, listGraphIds, loadLastActiveRootId, clearLastActiveRootId } from '@/persistence'
 import {
     DATA_INTEGRITY_PREFIX,
@@ -34,6 +35,8 @@ export interface LifecycleAPI {
      * @remarks
      * 启动时遍历全部持久化图逐图加载注册（不按图谱树过滤），
      * 使注册表覆盖全部图，保证跨图查询（makeLookup）与任意图导航都能命中。
+     * 注册结果写入全新注册表并一次性替换 store.graphRegistry 引用，使 graphView / 面包屑 / 投影响应；
+     * 替换完成后递增 graphRegistryRevision，供装配层识别外部注册表替换。
      * 只做注册，恢复上次视图由 {@link restoreLastActiveRootId} 负责。
      */
     registerAllGraphs(): Promise<void>
@@ -97,15 +100,21 @@ export function useLifecycle(): LifecycleAPI {
 
 function createLifecycle(): LifecycleAPI {
     async function registerAllGraphs(): Promise<void> {
-        const registry = useGraphStore().graphRegistry
+        const store = useGraphStore()
 
         const listed = await listGraphIds()
         if (!listed.ok) {
-            // 介质枚举失败：不把"读不到"当作"没有图"（否则用户会以为数据丢失）
+            // 介质枚举失败：不把“读不到”当作“没有图”（否则用户会以为数据丢失）
             reportStorageUnavailable('registerAllGraphs')
             return
         }
 
+        // 旁侧构建全新注册表：保留既有内存图，再由磁盘读数覆盖/补充，最后一次性替换引用
+        // （原地 Map.set 不会触发 shallowReactive）
+        const registry = createRegistry()
+        for (const graph of store.graphRegistry.values()) {
+            registerGraph(registry, graph)
+        }
         for (const graphId of listed.value) {
             const result = await loadGraph(graphId)
             if (!result.ok) {
@@ -116,6 +125,10 @@ function createLifecycle(): LifecycleAPI {
             }
             registerGraph(registry, result.value)
         }
+
+        store.graphRegistry = registry
+        rebuildCurrentGraphPath(store)
+        store.graphRegistryRevision += 1
     }
 
     function validateRegistryOnStartup(): void {
@@ -187,6 +200,40 @@ function createLifecycle(): LifecycleAPI {
         validateRegistryOnStartup,
         restoreLastActiveRootId,
         ensureWorkspaceRoot,
+    }
+}
+
+// ── 私有辅助（当前路径重建） ──
+
+/**
+ * 按当前注册表重建当前视图的 graphPath（替换注册表引用后调用）。
+ *
+ * @remarks
+ * 从当前图沿 parentGraphId 回溯到根；visited 防御环数据，父链断裂处停止。
+ * 路径未变化时不写入，避免无谓触发。
+ */
+function rebuildCurrentGraphPath(store: GraphStoreAPI): void {
+    const current = store.graphView
+    if (!current) return
+
+    const path: GraphId[] = [current.id]
+    const visited = new Set<GraphId>([current.id])
+    let cursor = current
+    while (cursor.parentGraphId) {
+        const parentId = cursor.parentGraphId
+        if (visited.has(parentId)) break
+
+        const parent = lookupGraph(store.graphRegistry, parentId)
+        if (!parent) break
+
+        visited.add(parentId)
+        path.unshift(parentId)
+        cursor = parent
+    }
+
+    const unchanged = path.length === store.graphPath.length && path.every((id, index) => id === store.graphPath[index])
+    if (!unchanged) {
+        store.graphPath = path
     }
 }
 

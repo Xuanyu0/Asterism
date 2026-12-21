@@ -161,21 +161,25 @@ onMounted(async () => {
 })
 
 /**
- * 切图后停用当前工具，清空其选中集。
+ * 切图或注册表外部替换后停用当前工具，清空其选中集。
+ *
+ * @remarks
+ * 同 ID 导入不改变 graphView.id，故同时监听 graphRegistryRevision；
+ * 普通提交不递增该修订号，不会误触发。
  *
  * @todo
  * 考虑后续寻找更好的架构承接点
  */
 watch(
-    () => graphStore.graphView?.id ?? null,
-    (newGraphId) => {
+    [() => graphStore.graphView?.id ?? null, () => graphStore.graphRegistryRevision],
+    ([newGraphId]) => {
         if (newGraphId === null) {
             return
         }
 
-        // 旧工具持有上一张图的节点 ID，切图后其选中集不再指向当前图
         mediator.deactivate()
     },
+    { flush: 'sync' },
 )
 
 // --- 视口请求 ---
