@@ -27,6 +27,7 @@
     "cytoscape-canvas": "^3.0.1",
     "cytoscape-popper": "^4.0.1",
     "idb": "^8.0.3",
+    "katex": "^0.19.1",
     "tailwindcss": "^4.3.0",
     "vue": "^3.5.32",
     "vue-router": "^5.0.4"
