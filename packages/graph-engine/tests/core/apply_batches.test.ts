@@ -736,3 +736,54 @@ describe('U-1：add_graph 补写图级时间戳', () => {
         expect(child.updatedAt).toBe(CUSTOM_NOW)
     })
 })
+
+// ═══════════ G01：add_graph 同 ID 判重 ═══════════
+
+describe('G01 add_graph 排除已存在图 ID', () => {
+    test('同 ID 非空图被拒：原图保留且不生成 delete_graph 逆元', () => {
+        const parent = makeParentGraph()
+        const registry = makeRegistry(parent)
+        const duplicateEmpty = assembleGraph({ id: G, nodes: [], edges: [] })
+
+        const result = applyBatches(
+            registry,
+            [
+                {
+                    kind: 'graphLevel',
+                    operations: [{ type: 'add_graph', graph: duplicateEmpty }],
+                },
+            ],
+            { executedAt: TEST_NOW },
+        )
+
+        expect(result.validation.valid).toBe(false)
+        expect(result.validation.issues[0]?.code).toBe('ADD_GRAPH_ALREADY_EXISTS')
+        expect(result.validation.issues[0]?.message).not.toContain(G)
+        expect(result.registry).toBe(registry)
+        expect(result.registry.get(G)).toBe(parent)
+        expect(result.registry.get(G)!.nodes).toHaveLength(2)
+        expect(result.reversalBatches).toHaveLength(0)
+    })
+
+    test('正常新 ID 仍成功注册并生成 delete_graph 逆元', () => {
+        const parent = makeParentGraph()
+        const child = makeEmptyChildGraph()
+        const registry = makeRegistry(parent)
+
+        const result = applyBatches(
+            registry,
+            [
+                {
+                    kind: 'graphLevel',
+                    operations: [{ type: 'add_graph', graph: child }],
+                },
+            ],
+            { executedAt: TEST_NOW },
+        )
+
+        expect(result.validation.valid).toBe(true)
+        expect(result.registry.get(CHILD)).toBe(child)
+        const reversal = result.reversalBatches.flatMap((item) => item.operations)
+        expect(reversal).toContainEqual({ type: 'delete_graph', graph: child })
+    })
+})

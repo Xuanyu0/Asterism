@@ -4,6 +4,7 @@
  * @remarks
  * 与 apply_batches（多图管理层）对称，为图级操作提供前提校验：
  * - add_graph：op.graph 必须为空图（nodes / edges 空），内容统一走图内操作填充；
+ *   目标 GraphId 不得已在注册表中；
  * - delete_graph：注册表中目标图必须为空图（与 add_graph 只建空图对称，真正互逆）；
  * - update_graph：注册表中目标图必须存在（整图替换的前提，目标不存在则无可替换对象）。
  * 图名语义（空名 / root 图重名）已撤出必经入口，见 core/rules/semantic/graph_level_semantics.ts。
@@ -21,7 +22,8 @@ import { toValidationResult } from '../../utils/validation_result'
  * 校验单个图级操作的局部规则。
  *
  * @remarks
- * add_graph：op.graph 必须为空图（nodes / edges 为空）——图内容统一走图内操作构建。
+ * add_graph：op.graph 必须为空图（nodes / edges 为空）——图内容统一走图内操作构建；
+ * 且目标 GraphId 不得已在注册表中，避免静默覆盖原图。
  * delete_graph：注册表中目标图（op.graph.id）必须为空图——只能删除空图，与 add_graph
  * 只建空图对称（图级操作只碰图的存亡，内容由图内操作负责）。
  * update_graph：注册表目标图必须存在——整图替换作用于已注册图。
@@ -35,6 +37,17 @@ export function validateGraphOperation(registry: GraphRegistry, op: AtomicGraphO
     const issues: ValidationIssue[] = []
 
     if (op.type === 'add_graph') {
+        // 同 ID 已存在：拒绝并保留原图，不生成覆盖或撤销删图的逆元
+        if (registry.has(op.graph.id)) {
+            issues.push({
+                severity: 'error',
+                code: 'ADD_GRAPH_ALREADY_EXISTS',
+                message: '不能创建已存在的图。',
+                targetType: 'graph',
+                targetId: op.graph.id,
+            })
+        }
+
         // add_graph 只构造空图：nodes / edges 必须为空，内容统一走图内操作填充
         if (op.graph.nodes.length > 0 || op.graph.edges.length > 0) {
             issues.push({

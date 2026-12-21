@@ -74,6 +74,17 @@ describe('validateGraphOperation add_graph 局部规则（只能构造空图）'
         expect(result.valid).toBe(false)
         expect(result.issues[0]?.code).toBe('ADD_GRAPH_NOT_EMPTY')
     })
+
+    test('add_graph 同 ID 已存在校验失败，文案不暴露 ID', () => {
+        const existing = makeNonEmptyGraph()
+        const registry = makeRegistry(existing)
+        const duplicateEmpty = assembleGraph({ id: G, nodes: [], edges: [] })
+        const result = validateGraphOperation(registry, makeAddGraphOp(duplicateEmpty))
+
+        expect(result.valid).toBe(false)
+        expect(result.issues[0]?.code).toBe('ADD_GRAPH_ALREADY_EXISTS')
+        expect(result.issues[0]?.message).not.toContain(G)
+    })
 })
 
 // ═══════════ delete_graph：只能删除空图 ═══════════
