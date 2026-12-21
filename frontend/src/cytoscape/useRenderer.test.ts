@@ -162,6 +162,8 @@ const harness = vi.hoisted(() => {
         destroy: vi.fn(),
     }
 
+    const cytoscapeMock = vi.fn(() => fakeCy)
+
     function reset(): void {
         vi.clearAllMocks()
         animationCalls.length = 0
@@ -173,6 +175,7 @@ const harness = vi.hoisted(() => {
 
     return {
         fakeCy,
+        cytoscapeMock,
         animationCalls,
         reset,
         element: findElement,
@@ -180,10 +183,7 @@ const harness = vi.hoisted(() => {
 })
 
 vi.mock('cytoscape', () => ({
-    default: Object.assign(
-        vi.fn(() => harness.fakeCy),
-        { use: vi.fn() },
-    ),
+    default: Object.assign(harness.cytoscapeMock, { use: vi.fn() }),
 }))
 
 const MOTION = { durationMs: 120, easing: 'ease-out' } as const
@@ -522,6 +522,59 @@ describe('视口换算与变化订阅', () => {
 
         expect(() => off()).not.toThrow()
         expect(renderer.toRenderedPosition({ x: 1, y: 2 })).toEqual({ x: 1, y: 2 })
+    })
+})
+
+describe('挂载与容器重绑', () => {
+    test('destroy 后传入新容器 ref 重挂载：返回同一单例并以新容器创建实例', () => {
+        const nextContainer = document.createElement('div')
+        renderer.destroy()
+        harness.cytoscapeMock.mockClear()
+        harness.fakeCy.cyCanvas.mockClear()
+
+        const rebound = useRenderer(ref(nextContainer))
+
+        expect(rebound).toBe(renderer)
+        rebound.mount()
+        expect(harness.cytoscapeMock).toHaveBeenLastCalledWith(expect.objectContaining({ container: nextContainer }))
+        expect(harness.fakeCy.cyCanvas).toHaveBeenCalledTimes(1)
+    })
+
+    test('直接二次 mount：销毁旧实例并重新创建画布', () => {
+        renderer.mount()
+
+        expect(harness.cytoscapeMock).toHaveBeenCalledTimes(2)
+        expect(harness.fakeCy.destroy).toHaveBeenCalledTimes(1)
+        expect(harness.fakeCy.cyCanvas).toHaveBeenCalledTimes(2)
+    })
+
+    test('mount 可显式指定容器并重绑后续挂载', () => {
+        const explicit = document.createElement('div')
+        renderer.destroy()
+        harness.cytoscapeMock.mockClear()
+
+        renderer.mount(explicit)
+        expect(harness.cytoscapeMock).toHaveBeenLastCalledWith(expect.objectContaining({ container: explicit }))
+
+        harness.cytoscapeMock.mockClear()
+        renderer.destroy()
+        renderer.mount()
+        expect(harness.cytoscapeMock).toHaveBeenLastCalledWith(expect.objectContaining({ container: explicit }))
+    })
+
+    test('挂载时 ref 为空静默返回；ref 就位后再 mount 可正常创建画布', () => {
+        const lateContainer = ref<HTMLElement | null>(null)
+        renderer.destroy()
+        harness.cytoscapeMock.mockClear()
+
+        const rebound = useRenderer(lateContainer)
+        rebound.mount()
+        expect(harness.cytoscapeMock).not.toHaveBeenCalled()
+
+        const element = document.createElement('div')
+        lateContainer.value = element
+        rebound.mount()
+        expect(harness.cytoscapeMock).toHaveBeenCalledWith(expect.objectContaining({ container: element }))
     })
 })
 

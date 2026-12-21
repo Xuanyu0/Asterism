@@ -134,12 +134,23 @@ function closeErrorPanel(): void {
     graphStore.storageError = null
 }
 
+/** 启动序列代次；每次 onMounted / onBeforeUnmount 递增，旧代次不再挂载。 */
+let mountGeneration = 0
+
 onMounted(async () => {
+    const generation = ++mountGeneration
+    const isCurrentMount = (): boolean => generation === mountGeneration
+
     // 时序编排：先全量注册，再启动全量校验（失败则阻断写入），然后恢复上次视图根图（无则兜底创建）并切换视图
     await useLifecycle().registerAllGraphs()
+    if (!isCurrentMount()) return
+
     useLifecycle().validateRegistryOnStartup()
     const rootId = await useLifecycle().ensureWorkspaceRoot()
+    if (!isCurrentMount()) return
+
     await graphStore.loadGraphToView(rootId)
+    if (!isCurrentMount()) return
 
     // default 工具已由 mediator 初始激活（createMediator 创建即 default 工具），无需手动激活
 
@@ -249,6 +260,8 @@ watch(
 )
 
 onBeforeUnmount(() => {
+    mountGeneration += 1
+
     clearFocusLocate()
     inputWiring.dispose()
     releaseGraphViewProjection()

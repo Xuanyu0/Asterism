@@ -37,10 +37,10 @@ export interface ToolMediatorAPI {
     /** 取消当前激活的工具，回到默认工具并关闭浮空窗。 */
     deactivate(): void
 
-    /** 注册一个工具注册项；只校验绑定表齐全，冲突校验由 {@link assertBindingConflicts} 统一完成。 */
+    /** 注册一个工具注册项；同一注册项重复调用幂等，不同注册项占用同一 id 抛错。 */
     register(id: ToolId, entry: ToolEntry): void
 
-    /** 逐条注册工具配置表；重复 id 会在对应那一条抛错。 */
+    /** 逐条注册工具配置表；同一注册项重复注册忽略，不同注册项占用同一 id 在对应那一条抛错。 */
     registerAll(toolConfigs: Iterable<[ToolId, ToolEntry]>): void
 
     /**
@@ -100,6 +100,9 @@ export function createMediator(): ToolMediatorAPI {
     // ── 状态 ──
 
     const toolRegistry: Map<ToolId, Tool> = new Map()
+
+    /** 已注册项的身份表：同一注册项重复调用（重挂载 / HMR）幂等跳过。 */
+    const registeredEntries: Map<ToolId, ToolEntry> = new Map()
 
     /** 全局绑定表；null 表示尚未注入，注入一次即定稿。 */
     let globalBindings: readonly Binding[] | null = null
@@ -162,6 +165,9 @@ export function createMediator(): ToolMediatorAPI {
 
     function register(id: ToolId, entry: ToolEntry): void {
         if (toolRegistry.has(id)) {
+            // 同一注册项重复注册（组件重挂载 / HMR）幂等；不同注册项视为误用
+            if (registeredEntries.get(id) === entry) return
+
             throw new Error(`[useToolMediator] 工具 "${id}" 已注册，同一 id 只能注册一次`)
         }
 
@@ -178,6 +184,7 @@ export function createMediator(): ToolMediatorAPI {
         }
 
         toolRegistry.set(id, { handler, bindings })
+        registeredEntries.set(id, entry)
     }
 
     function registerAll(toolConfigs: Iterable<[ToolId, ToolEntry]>): void {
