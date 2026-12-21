@@ -25,6 +25,7 @@ import { loadRenderHintDismissed, saveRenderHintDismissed } from '@/persistence'
 
 import { useRenderer } from '@/cytoscape/useRenderer.ts'
 import { useCanvasFocus } from '@/composables/useCanvasFocus'
+import { useFloatingWindow } from '@/composables/useFloatingWindow'
 
 import { declareFocusStyle } from '@/feature-tools/capabilities/visual-effect/declare_styles'
 import { attachGraphViewProjection, releaseGraphViewProjection } from '@/feature-tools/graph_view_projection'
@@ -133,12 +134,23 @@ function closeErrorPanel(): void {
     graphStore.storageError = null
 }
 
+/** 启动序列代次；每次 onMounted / onBeforeUnmount 递增，旧代次不再挂载。 */
+let mountGeneration = 0
+
 onMounted(async () => {
+    const generation = ++mountGeneration
+    const isCurrentMount = (): boolean => generation === mountGeneration
+
     // 时序编排：先全量注册，再启动全量校验（失败则阻断写入），然后恢复上次视图根图（无则兜底创建）并切换视图
     await useLifecycle().registerAllGraphs()
+    if (!isCurrentMount()) return
+
     useLifecycle().validateRegistryOnStartup()
     const rootId = await useLifecycle().ensureWorkspaceRoot()
+    if (!isCurrentMount()) return
+
     await graphStore.loadGraphToView(rootId)
+    if (!isCurrentMount()) return
 
     // default 工具已由 mediator 初始激活（createMediator 创建即 default 工具），无需手动激活
 
@@ -161,21 +173,28 @@ onMounted(async () => {
 })
 
 /**
- * 切图后停用当前工具，清空其选中集。
+ * 切图或注册表外部替换后停用当前工具并关闭浮空窗，放弃旧图未提交的编辑、草稿与预览。
+ *
+ * @remarks
+ * 同 ID 导入不改变 graphView.id，故同时监听 graphRegistryRevision；
+ * 普通提交不递增该修订号，不会误触发。图被清空时只关闭浮空窗。
  *
  * @todo
  * 考虑后续寻找更好的架构承接点
  */
 watch(
-    () => graphStore.graphView?.id ?? null,
-    (newGraphId) => {
+    [() => graphStore.graphView?.id ?? null, () => graphStore.graphRegistryRevision],
+    ([newGraphId]) => {
         if (newGraphId === null) {
+            // 图被清空：关闭浮空窗，放弃旧图未提交的编辑
+            useFloatingWindow().close()
             return
         }
 
-        // 旧工具持有上一张图的节点 ID，切图后其选中集不再指向当前图
+        // 旧工具持有上一张图的节点 ID / 旧修订数据；停用同时会关闭浮空窗
         mediator.deactivate()
     },
+    { flush: 'sync' },
 )
 
 // --- 视口请求 ---
@@ -241,6 +260,8 @@ watch(
 )
 
 onBeforeUnmount(() => {
+    mountGeneration += 1
+
     clearFocusLocate()
     inputWiring.dispose()
     releaseGraphViewProjection()

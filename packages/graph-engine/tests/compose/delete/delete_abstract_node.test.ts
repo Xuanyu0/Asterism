@@ -112,7 +112,7 @@ function makeThreeLevelRegistry(): GraphRegistry {
 describe('deleteAbstractNode', () => {
     test('三层嵌套 + 沟通节点 + 原子混层：批序与职责归属', () => {
         const registry = makeThreeLevelRegistry()
-        const result = deleteAbstractNode({ nodeId: 'A' as NodeId, registry })
+        const result = deleteAbstractNode({ graphId: G0, nodeId: 'A' as NodeId, registry })
 
         expect(result.issues.filter((i) => i.severity === 'error')).toHaveLength(0)
         // 5 批：G2 清空 → G2 注销 → G1 清空 → G1 注销 → G0 清空
@@ -165,7 +165,7 @@ describe('deleteAbstractNode', () => {
 
     test('集成：applyBatches 完整执行后无死图残留', () => {
         const registry = makeThreeLevelRegistry()
-        const result = deleteAbstractNode({ nodeId: 'A' as NodeId, registry })
+        const result = deleteAbstractNode({ graphId: G0, nodeId: 'A' as NodeId, registry })
 
         const applied = applyBatches(registry, result.batches, {
             executedAt: TEST_NOW,
@@ -208,7 +208,7 @@ describe('deleteAbstractNode', () => {
             [G1, g1],
         ])
 
-        const result = deleteAbstractNode({ nodeId: 'A' as NodeId, registry })
+        const result = deleteAbstractNode({ graphId: G0, nodeId: 'A' as NodeId, registry })
 
         expect(result.issues.filter((i) => i.severity === 'error')).toHaveLength(0)
         expect(result.batches).toHaveLength(3)
@@ -255,7 +255,7 @@ describe('deleteAbstractNode', () => {
             [G1, g1],
         ])
 
-        const result = deleteAbstractNode({ nodeId: 'A' as NodeId, registry })
+        const result = deleteAbstractNode({ graphId: G0, nodeId: 'A' as NodeId, registry })
 
         expect(result.issues.filter((i) => i.severity === 'error')).toHaveLength(0)
         // 无 G1 清空批：仅 G1 注销 + G0 清空
@@ -279,7 +279,7 @@ describe('deleteAbstractNode', () => {
         })
         const registry = new Map<GraphId, GraphData>([[G0, g0]])
 
-        const result = deleteAbstractNode({ nodeId: 'A' as NodeId, registry })
+        const result = deleteAbstractNode({ graphId: G0, nodeId: 'A' as NodeId, registry })
 
         expect(result.batches).toHaveLength(0)
         expect(result.issues[0]?.severity).toBe('error')
@@ -303,7 +303,7 @@ describe('deleteAbstractNode', () => {
         })
         const registry = new Map<GraphId, GraphData>([[G0, g0]])
 
-        const result = deleteAbstractNode({ nodeId: 'ref' as NodeId, registry })
+        const result = deleteAbstractNode({ graphId: G0, nodeId: 'ref' as NodeId, registry })
 
         expect(result.batches).toHaveLength(0)
         expect(result.issues[0]?.code).toBe('DELETE_ABSTRACT_TARGET_NOT_ABSTRACT')
@@ -317,7 +317,101 @@ describe('deleteAbstractNode', () => {
         })
         const registry = new Map<GraphId, GraphData>([[G0, g0]])
 
-        const result = deleteAbstractNode({ nodeId: 'ZZZ' as NodeId, registry })
+        const result = deleteAbstractNode({ graphId: G0, nodeId: 'ZZZ' as NodeId, registry })
+
+        expect(result.batches).toHaveLength(0)
+        expect(result.issues[0]?.severity).toBe('error')
+        expect(result.issues[0]?.code).toBe('DELETE_ABSTRACT_TARGET_NOT_FOUND')
+    })
+
+    test('两棵根树含同名抽象节点：按 graphId 定位，不误删另一棵树', () => {
+        const G = 'tree-g' as GraphId
+        const H = 'tree-h' as GraphId
+        const J = 'tree-j' as GraphId
+        const K = 'tree-k' as GraphId
+
+        const h = assembleGraph({
+            id: H,
+            kind: 'subgraph',
+            parentGraphId: G,
+            ownerNodeId: 'shared' as NodeId,
+            nodes: [createNode({ id: 'h1' as NodeId, graphId: H })],
+            edges: [],
+        })
+        const k = assembleGraph({
+            id: K,
+            kind: 'subgraph',
+            parentGraphId: J,
+            ownerNodeId: 'shared' as NodeId,
+            nodes: [createNode({ id: 'k1' as NodeId, graphId: K })],
+            edges: [],
+        })
+        const g = assembleGraph({
+            id: G,
+            nodes: [createNode({ id: 'shared' as NodeId, graphId: G, childGraphId: H })],
+            edges: [],
+        })
+        const j = assembleGraph({
+            id: J,
+            nodes: [createNode({ id: 'shared' as NodeId, graphId: J, childGraphId: K })],
+            edges: [],
+        })
+        const registry = new Map<GraphId, GraphData>([
+            [G, g],
+            [H, h],
+            [J, j],
+            [K, k],
+        ])
+
+        const result = deleteAbstractNode({ graphId: J, nodeId: 'shared' as NodeId, registry })
+
+        expect(result.issues.filter((i) => i.severity === 'error')).toHaveLength(0)
+        const applied = applyBatches(registry, result.batches, { executedAt: TEST_NOW })
+        expect(applied.validation.valid).toBe(true)
+        expect(applied.registry.get(G)!.nodes.map((n) => n.id)).toEqual(['shared'])
+        expect(applied.registry.get(H)!.nodes.map((n) => n.id)).toEqual(['h1'])
+        expect(applied.registry.get(J)!.nodes).toHaveLength(0)
+        expect(applied.registry.has(K)).toBe(false)
+    })
+
+    test('指定图不存在 → DELETE_ABSTRACT_GRAPH_NOT_FOUND', () => {
+        const g0 = assembleGraph({
+            id: G0,
+            nodes: [
+                createNode({ id: 'A' as NodeId, graphId: G0, childGraphId: G1 }),
+                createNode({ id: 'F' as NodeId, graphId: G0 }),
+            ],
+            edges: [],
+        })
+        const registry = new Map<GraphId, GraphData>([[G0, g0]])
+
+        const result = deleteAbstractNode({ graphId: G1, nodeId: 'A' as NodeId, registry })
+
+        expect(result.batches).toHaveLength(0)
+        expect(result.issues[0]?.severity).toBe('error')
+        expect(result.issues[0]?.code).toBe('DELETE_ABSTRACT_GRAPH_NOT_FOUND')
+    })
+
+    test('节点不归属指定图 → DELETE_ABSTRACT_TARGET_NOT_FOUND', () => {
+        const g0 = assembleGraph({
+            id: G0,
+            nodes: [createNode({ id: 'A' as NodeId, graphId: G0, childGraphId: G1 })],
+            edges: [],
+        })
+        const g1 = assembleGraph({
+            id: G1,
+            kind: 'subgraph',
+            parentGraphId: G0,
+            ownerNodeId: 'A' as NodeId,
+            nodes: [createNode({ id: 'child' as NodeId, graphId: G1 })],
+            edges: [],
+        })
+        const registry = new Map<GraphId, GraphData>([
+            [G0, g0],
+            [G1, g1],
+        ])
+
+        const result = deleteAbstractNode({ graphId: G1, nodeId: 'A' as NodeId, registry })
 
         expect(result.batches).toHaveLength(0)
         expect(result.issues[0]?.severity).toBe('error')

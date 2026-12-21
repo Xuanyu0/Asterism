@@ -5,7 +5,7 @@
  *
  * @remarks
  * 1. 经导航用例层（useNavigation）消费图数据，所有图谱切换经用例层 goToGraph。
- * 2. 切换图谱前先取消激活工具（浮空窗由外部点击规则负责关闭）。
+ * 2. 切换图谱前先取消激活工具（浮空窗随工具停用关闭）。
  * 3. Dock 的溢出检测在 Dock 内部自管理，编排器不关心截断状态。
  */
 
@@ -18,6 +18,7 @@ import { useCanvasFocus } from '@/composables/useCanvasFocus'
 import { useToolMediator } from '@/feature-tools/mediator'
 import { useDragPosition } from '@/composables/useDragPosition'
 import { useAutoFade } from '@/composables/useAutoFade'
+import { isEventInModal } from '@/input/utils'
 import { loadNavCardPosition, saveNavCardPosition } from '@/persistence'
 
 import type { PanelKind } from '@/components/navigation-card/types'
@@ -132,6 +133,9 @@ function onDocumentPointerdown(event: PointerEvent): void {
 }
 
 function onDocumentKeydown(event: KeyboardEvent): void {
+    // 模态弹窗打开期间让出快捷键：Ctrl+K 与 Esc 不越过弹窗
+    if (isEventInModal(event)) return
+
     // Ctrl/Cmd + K：打开搜索；已打开则关掉再打开，重新聚焦输入框
     if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
         event.preventDefault()

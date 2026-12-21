@@ -5,8 +5,9 @@
  * 1. 移动绑定实时预览（previewAddNode）：光标下显示占位节点，碰撞时叠加警示边框。
  * 2. 占位声明带 events: 'no'，否则指针下方的命中会被占位节点污染，空白单击再也收不到。
  * 3. 空白单击将预览节点定格在模型位置并创建 DraftNode；confirm 前画布保留预览节点，提交后无缝替换为真实节点。
- * 4. onConfirmFloatingWindowEdit 先经 semantic_gate.gateNodeAddition（空标签 / 碰撞）校验，通过才写入；命中则保留 draft。
+ * 4. onConfirmFloatingWindowEdit 先经 semantic_gate.gateNodeAddition（碰撞）校验，通过才写入；命中则保留 draft。
  * 5. 跟手用的模型坐标直接读观测里的 `modelPosition`，不回读输入状态、不调渲染层换算。
+ * 6. 草稿存在时再次点击空白：保留草稿文本，并在新位置重放预览节点与草稿坐标；异步保存完成后只清理发起时那份草稿。
  */
 
 import { ref, computed } from 'vue'
@@ -95,8 +96,11 @@ export function createAddNodeTool(kind: 'real' | 'virtual'): AddNodeToolAPI {
     const isActive = ref(false)
     const draftNode = ref<DraftNode | null>(null)
 
-    /** 校验失败通知消息。null 表示无通知。提交前 gate（碰撞 / 空标签）命中时设置，成功提交或取消时清除。 */
+    /** 校验失败通知消息。null 表示无通知。提交前 gate（碰撞）命中时设置，成功提交或取消时清除。 */
     const collisionMessage = ref<string | null>(null)
+
+    /** 当前草稿的代次：每次新建或清空草稿都推进，异步保存回执据此只清发起时那份草稿。 */
+    let draftGeneration = 0
 
     const cursorClass = computed<string | null>(() => {
         return isActive.value ? 'cursor-crosshair' : null
@@ -128,7 +132,7 @@ export function createAddNodeTool(kind: 'real' | 'virtual'): AddNodeToolAPI {
             syncFromGraphData(graphStore.graphView)
         }
 
-        draftNode.value = null
+        clearDraft()
         collisionMessage.value = null
         isActive.value = false
     }
@@ -147,6 +151,32 @@ export function createAddNodeTool(kind: 'real' | 'virtual'): AddNodeToolAPI {
     // ── 交互语义 ──
 
     function freezeDraft(pos: NodePosition): void {
+        const previousDraft = draftNode.value
+
+        // 已有草稿时重新放置：保留已输入文本，在新点击位置重建预览与草稿坐标
+        if (previousDraft !== null) {
+            const graph = graphStore.graphView
+            if (!graph) return
+
+            const { previewGraph, collides, nodeId } = previewAddNode(graph, pos, kind)
+            if (collides) {
+                collisionMessage.value = '该位置与已有节点碰撞，无法放置。'
+                return
+            }
+
+            collisionMessage.value = null
+            syncFromGraphData(previewGraph)
+            declareAddNodeVisuals(nodeId, collides)
+            draftGeneration += 1
+            draftNode.value = {
+                ...previousDraft,
+                nodeId: nodeId ?? '',
+                x: pos.x,
+                y: pos.y,
+            }
+            return
+        }
+
         // 点击落定：定格预览节点在点击位置。若该位置碰撞，直接报错拒绝，不进入浮空窗编辑。
         const { collides, nodeId } = applyAddNodePreview(pos)
 
@@ -157,6 +187,7 @@ export function createAddNodeTool(kind: 'real' | 'virtual'): AddNodeToolAPI {
 
         collisionMessage.value = null
 
+        draftGeneration += 1
         draftNode.value = {
             nodeId: nodeId ?? '',
             kind: kind as KnowledgeNodeKind,
@@ -168,10 +199,12 @@ export function createAddNodeTool(kind: 'real' | 'virtual'): AddNodeToolAPI {
     }
 
     async function onConfirmFloatingWindowEdit(label: string, summary: string): Promise<void> {
-        if (!draftNode.value || !graphStore.graphView) {
+        const draft = draftNode.value
+        if (!draft || !graphStore.graphView) {
             return
         }
 
+        const confirmGeneration = draftGeneration
         const trimmedLabel = label.trim()
 
         const node: KnowledgeNodeData = {
@@ -183,12 +216,12 @@ export function createAddNodeTool(kind: 'real' | 'virtual'): AddNodeToolAPI {
             summary: summary.trim(),
             degree: 0,
             position: {
-                x: draftNode.value.x,
-                y: draftNode.value.y,
+                x: draft.x,
+                y: draft.y,
             },
         }
 
-        // 提交前语义 gate（空标签 / 碰撞）：命中则不提交并保留 draft，让用户就地修改
+        // 提交前语义 gate（碰撞）：命中则不提交并保留 draft，让用户就地修改
         const gate = gateNodeAddition({
             graph: graphStore.graphView,
             node,
@@ -211,19 +244,27 @@ export function createAddNodeTool(kind: 'real' | 'virtual'): AddNodeToolAPI {
             { source: id },
         )
 
-        if (validation.valid) {
-            draftNode.value = null
+        // 成功回执只清理发起时那份草稿：期间取消、停用或新建的草稿不受影响
+        if (validation.valid && draftGeneration === confirmGeneration) {
+            clearDraft()
         }
     }
 
     function onCancelFloatingWindowEdit(): void {
-        draftNode.value = null
+        clearDraft()
 
         // 取消：清理预览节点并切回真实图（画布不再保留占位节点）
         revokeVisuals()
         if (graphStore.graphView) {
             syncFromGraphData(graphStore.graphView)
         }
+    }
+
+    /** 清空当前草稿并推进代次，使在途保存的旧回执失效。 */
+    function clearDraft(): void {
+        if (draftNode.value === null) return
+        draftGeneration += 1
+        draftNode.value = null
     }
 
     function updateDraftNode(patch: Partial<DraftNode>): void {

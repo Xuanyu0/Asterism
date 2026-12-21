@@ -4,14 +4,17 @@
  * 内化操作测试。覆盖原子/抽象/引用/混合四种节点类型。
  */
 
-import type { GraphId, NodeId } from '../../../src/types/graph_data'
+import type { EdgeId, GraphData, GraphId, GraphRegistry, NodeId } from '../../../src/types/graph_data'
 import type { OperationBatch } from '../../../src/types/compose_types'
+import type { AtomicOperationInGraph } from '../../../src/types/atomic_operations'
 import { internalize } from '../../../src/compose/cognitive/internalize'
+import { applyBatches } from '../../../src/core/apply_batches'
 import {
     createInternalizeInputGraph,
     createInternalizeAbstractInputGraph,
     createCommonLayerGraph,
     createNode,
+    createEdge,
     assembleGraph,
 } from '../../test_case_factory'
 
@@ -135,5 +138,114 @@ describe('internalize', () => {
                 expect(positions[i]).not.toEqual(positions[j])
             }
         }
+    })
+
+    test('相邻节点共享边去重：默认 recordLog 不抛异常，与 recordLog:false 结果一致并可撤销', () => {
+        const graphId = 'int-adj' as GraphId
+        const commonId = 'graph-common' as GraphId
+        const graph = assembleGraph({
+            id: graphId,
+            nodes: [
+                createNode({ id: 'k1' as NodeId, graphId, label: 'k1' }),
+                createNode({ id: 'k2' as NodeId, graphId, label: 'k2' }),
+            ],
+            edges: [
+                createEdge({
+                    id: 'e12' as EdgeId,
+                    graphId,
+                    source: 'k1' as NodeId,
+                    target: 'k2' as NodeId,
+                    kind: 'real',
+                    direction: 'undirected',
+                }),
+            ],
+        })
+        const common = createCommonLayerGraph(commonId)
+        const composed = internalize({
+            nodeIds: ['k1', 'k2'] as NodeId[],
+            parentGraph: graph,
+            commonLayer: common,
+            lookupGraph: () => undefined,
+            nodeRadiusOverrides: R,
+        })
+        expect(composed.issues.filter((i) => i.severity === 'error')).toHaveLength(0)
+
+        const parentBatch = findBatch(composed.batches, graphId)!
+        const deleteEdgeOps = parentBatch.operations.filter((op) => op.type === 'delete_edge')
+        expect(deleteEdgeOps).toEqual([{ type: 'delete_edge', edgeId: 'e12' }])
+
+        const baseRegistry: GraphRegistry = new Map([
+            [graph.id, graph],
+            [common.id, common],
+        ])
+        const T0 = '2026-01-01T00:00:00.000Z'
+        const T1 = '2026-01-01T00:00:01.000Z'
+
+        const logged = applyBatches(baseRegistry, composed.batches, { executedAt: T0 })
+        expect(logged.validation.valid).toBe(true)
+
+        const noLog = applyBatches(baseRegistry, composed.batches, {
+            executedAt: T0,
+            recordLog: false,
+        })
+        expect(noLog.validation.valid).toBe(true)
+        expect(noLog.reversalBatches).toHaveLength(0)
+        expect(logged.registry.get(graphId)).toEqual(noLog.registry.get(graphId))
+        expect(logged.registry.get(commonId)).toEqual(noLog.registry.get(commonId))
+
+        const undoBatches: OperationBatch[] = logged.reversalBatches.map((item) => ({
+            kind: 'inGraph',
+            graph: logged.registry.get(item.graphId)!,
+            operations: item.operations as AtomicOperationInGraph[],
+        }))
+        const undone = applyBatches(logged.registry, undoBatches, { executedAt: T1 })
+        expect(undone.validation.valid).toBe(true)
+        const restoredParent = undone.registry.get(graphId)!
+        expect(restoredParent.nodes.map((n) => n.id).sort()).toEqual(['k1', 'k2'])
+        expect(restoredParent.edges.map((e) => e.id)).toEqual(['e12'])
+        expect(undone.registry.get(commonId)!.nodes).toHaveLength(0)
+    })
+
+    test('混合选择（知识 + 相邻引用）默认 recordLog 可执行且与 recordLog:false 一致', () => {
+        const graph = createInternalizeInputGraph()
+        const commonId = 'graph-common' as GraphId
+        const common = createCommonLayerGraph(commonId)
+        const rootGraph = assembleGraph({
+            id: 'graph-parent' as GraphId,
+            nodes: [createNode({ id: 'parent-node' as NodeId, graphId: 'graph-parent' as GraphId })],
+            edges: [],
+        })
+        const composed = internalize({
+            nodeIds: ['int-K1', 'int-K2', 'int-Ref'] as NodeId[],
+            parentGraph: graph,
+            commonLayer: common,
+            lookupGraph: () => undefined,
+            nodeRadiusOverrides: R,
+        })
+        expect(composed.issues.filter((i) => i.severity === 'error')).toHaveLength(0)
+
+        const baseRegistry: GraphRegistry = new Map<GraphId, GraphData>([
+            ['graph-parent' as GraphId, rootGraph],
+            [graph.id, graph],
+            [common.id, common],
+        ])
+        const T0 = '2026-01-01T00:00:00.000Z'
+
+        const logged = applyBatches(baseRegistry, composed.batches, { executedAt: T0 })
+        expect(logged.validation.valid).toBe(true)
+        const noLog = applyBatches(baseRegistry, composed.batches, {
+            executedAt: T0,
+            recordLog: false,
+        })
+        expect(noLog.validation.valid).toBe(true)
+        expect(logged.registry.get(graph.id)).toEqual(noLog.registry.get(graph.id))
+        expect(logged.registry.get(common.id)).toEqual(noLog.registry.get(common.id))
+        expect(logged.registry.get(graph.id)!.nodes).toHaveLength(0)
+        expect(
+            logged.registry
+                .get(common.id)!
+                .nodes.map((n) => n.id)
+                .sort(),
+        ).toEqual(['int-K1', 'int-K2'])
     })
 })

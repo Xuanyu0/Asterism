@@ -9,7 +9,7 @@
  * 递归遇环会栈溢出（崩溃可见而非静默）；前端渲染期 deriveAbstractionLevel 对同场景先抛错拦截。
  */
 
-import type { GraphData, GraphRegistry, KnowledgeNodeData, NodeData, NodeId } from '../../types/graph_data'
+import type { GraphData, GraphId, GraphRegistry, KnowledgeNodeData, NodeId } from '../../types/graph_data'
 
 import type { AtomicOperationInGraph } from '../../types/atomic_operations'
 
@@ -26,6 +26,9 @@ import { deriveNodeForm } from '../../core/derive'
  * registry 直接用多图注册表（新接口）；现有 compose 函数的 GraphLookup 参数暂不统一。
  */
 export interface DeleteAbstractNodeParams {
+    /** 待删除的抽象节点所在图 ID。 */
+    graphId: GraphId
+
     /** 待删除的抽象节点 ID。 */
     nodeId: NodeId
 
@@ -49,34 +52,34 @@ export interface DeleteAbstractNodeParams {
  * 边 / 引用节点 / 折叠状态由 executeDeleteNode 级联清理，本函数不构造 delete_edge。
  * 共享子图（两个抽象节点指向同一子图的畸形数据）不做防御。
  *
- * @param params - 目标节点 ID 与多图注册表
- * @returns 批序列 + 问题列表；预检失败（节点不存在 / 非抽象）时 batches 为空
+ * @param params - 目标图 ID、目标节点 ID 与多图注册表
+ * @returns 批序列 + 问题列表；预检失败（图或节点不存在 / 节点不归属 / 非抽象）时 batches 为空
  */
 export function deleteAbstractNode(params: DeleteAbstractNodeParams): {
     batches: OperationBatch[]
     issues: ComposeIssue[]
 } {
-    const { nodeId, registry } = params
+    const { graphId, nodeId, registry } = params
     const issues: ComposeIssue[] = []
 
-    // ── 预检：定位目标节点及其所在图 ──
+    // ── 预检：按 (graphId, nodeId) 定位目标并校验归属 ──
 
-    let targetGraph: GraphData | undefined
-    let targetNode: NodeData | undefined
-    for (const graph of registry.values()) {
-        const node = graph.nodes.find((n) => n.id === nodeId)
-        if (node) {
-            targetGraph = graph
-            targetNode = node
-            break
-        }
+    const targetGraph = registry.get(graphId)
+    if (!targetGraph) {
+        issues.push({
+            severity: 'error',
+            code: 'DELETE_ABSTRACT_GRAPH_NOT_FOUND',
+            message: '目标图不存在。',
+        })
+        return { batches: [], issues }
     }
 
-    if (!targetNode || !targetGraph) {
+    const targetNode = targetGraph.nodes.find((n) => n.id === nodeId && n.graphId === graphId)
+    if (!targetNode) {
         issues.push({
             severity: 'error',
             code: 'DELETE_ABSTRACT_TARGET_NOT_FOUND',
-            message: `节点 ${nodeId} 不在注册表任何图中。`,
+            message: `节点 ${nodeId} 不在指定图中。`,
         })
         return { batches: [], issues }
     }

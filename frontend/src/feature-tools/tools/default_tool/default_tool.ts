@@ -161,24 +161,40 @@ export function createDefaultTool(): DefaultToolAPI {
      * 将浮空窗编辑结果写入 GraphData。
      *
      * @remarks
-     * 从浮空窗单例的展示数据读出要编辑的原实体。
+     * 从浮空窗单例的展示数据读出要编辑的目标，提交前校验目标属于当前图；
+     * 来源图与当前图不一致、或目标节点/边已不在当前图时，关闭浮空窗并放弃编辑，不提交。
+     * 写入只基于当前图中的目标更新 label（知识节点另写 summary），不携带旧快照的
+     * graphId / position 等字段。
      * 1. 校验通过后关闭浮空窗、提示 Saved 并返回 true。
-     * 2. 校验失败时浮空窗保留，返回 false 且不提示。
+     * 2. 提交校验失败时保留浮空窗，返回 false 且不提示。
      * 3. 无浮空窗数据或无当前图时返回 false 且不提示。
      */
     async function onConfirmFloatingWindowEdit(label: string, summary: string): Promise<boolean> {
         const data = floatingWindow.floatingData.value
-        if (!data || !graphStore.graphView) {
+        const currentGraph = graphStore.graphView
+        if (!data || !currentGraph) {
+            return false
+        }
+
+        // 浮空窗数据来自旧图：切图后旧编辑作废，关闭浮空窗且不提交
+        if (data.graphId !== currentGraph.id) {
+            floatingWindow.close()
             return false
         }
 
         // 提交是异步的：记下目标 id，收尾只在窗口仍展示它时关闭，避免误关期间新打开的元素
         const targetId = data.id
 
-        // floatingData 经 shallowRef 持有，value 保持 raw，引擎 reversal 的 structuredClone 可直接处理
         if (isEdgeData(data)) {
-            // 更新时剔除原有的 updatedAt，时间由 commitBatchToGraphs 注入
-            const { updatedAt: _updatedAt, ...edgeData } = data
+            const currentEdge = currentGraph.edges.find((edge) => edge.id === targetId)
+            if (!currentEdge) {
+                // 目标边已不在当前图：旧编辑作废，关闭浮空窗且不提交
+                floatingWindow.close()
+                return false
+            }
+
+            // 基于当前图目标边更新 label；剔除 updatedAt，时间由 commitBatchToGraphs 注入
+            const { updatedAt: _updatedAt, ...edgeData } = currentEdge
             const edge: EdgeData = { ...edgeData, label }
 
             const validation = await operations.commitToCurrentGraph([{ type: 'update_edge', edge }], { source: id })
@@ -192,11 +208,18 @@ export function createDefaultTool(): DefaultToolAPI {
             return true
         }
 
-        // 同边分支：剔除原有 updatedAt，时间由 commitBatchToGraphs 注入
-        const { updatedAt: _updatedAt, ...nodeData } = data
+        const currentNode = currentGraph.nodes.find((node) => node.id === targetId)
+        if (!currentNode) {
+            // 目标节点已不在当前图：旧编辑作废，关闭浮空窗且不提交
+            floatingWindow.close()
+            return false
+        }
+
+        // 节点分支：剔除当前节点的 updatedAt，时间由 commitBatchToGraphs 注入
+        const { updatedAt: _updatedAt, ...nodeData } = currentNode
         const node: NodeData = { ...nodeData, label }
 
-        if (data.role === 'knowledge') {
+        if (currentNode.role === 'knowledge') {
             ;(node as KnowledgeNodeData).summary = summary
         }
 

@@ -2,8 +2,9 @@
  * 持有当前视图图 / 路径 / 操作日志，协调多图注册表与持久化层（模块级单例）。
  *
  * @remarks
- * 响应式策略：graphViewId（内部）/ graphPath / lastValidationResult / baseValidationResult / graphRegistry 为 shallowReactive
- * 顶层属性（引用替换触发更新）；graphView 为派生 accessor（按 graphViewId 从 graphRegistry 查询）；
+ * 响应式策略：graphViewId（内部）/ graphPath / lastValidationResult / baseValidationResult / graphRegistry /
+ * graphRegistryRevision 为 shallowReactive 顶层属性（引用或值替换触发更新）；
+ * graphView 为派生 accessor（按 graphViewId 从 graphRegistry 查询）；
  * operationLog / redoStack 为普通字段（raw 无代理），引擎 structuredClone 可直接克隆，
  * 无需 toRaw / markRaw 解包。
  */
@@ -49,7 +50,7 @@ export interface StorageError {
  * @remarks
  * 状态按职责分组：
  * - 视图态（响应式）：graphPath / lastValidationResult / baseValidationResult / storageError（graphView 为派生 accessor）
- * - 多图注册表（响应式，引用替换）：graphRegistry
+ * - 多图注册表（响应式，引用替换）：graphRegistry / graphRegistryRevision
  * - 撤销日志（普通字段）：operationLog / redoStack
  */
 export interface GraphStoreAPI {
@@ -73,6 +74,15 @@ export interface GraphStoreAPI {
 
     // 多图注册表（响应式，引用替换触发更新；Map 本身保持 raw）
     graphRegistry: GraphRegistry
+
+    /**
+     * 外部全量注册表替换的修订号；仅 registerAllGraphs 完成引用替换后递增。
+     *
+     * @remarks
+     * 普通提交与切图不递增，供装配层区分“同 ID 外部替换”与普通编辑，
+     * 避免普通提交误触发工具停用。
+     */
+    graphRegistryRevision: number
 
     // 撤销日志（普通字段，raw 无代理）
     operationLog: OperationLogTree
@@ -158,6 +168,9 @@ function createGraphStore(): InternalGraphStoreAPI {
         // 多图注册表：承接 applyBatches 返回的新注册表做引用替换
         // （shallowReactive 不深代理，Map 与 GraphData 保持 raw，引擎克隆路径不受影响）
         graphRegistry: createRegistry(),
+
+        // 外部全量注册表替换的修订号：仅 registerAllGraphs 替换引用后递增
+        graphRegistryRevision: 0,
 
         // ── 语义上非响应式状态（raw 无代理，引擎 structuredClone 可直接克隆）──
         operationLog: { entries: [], cursor: -1 } as OperationLogTree,

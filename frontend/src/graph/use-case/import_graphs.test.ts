@@ -327,6 +327,45 @@ describe('useGraphImport', () => {
         // 落盘可见
         expect(await loadGraph('graph-golden' as GraphId)).toMatchObject({ ok: true })
     })
+
+    test('R03 成功导入清空操作日志与 redo 栈：后续 undo 不用旧整图快照覆盖新数据', async () => {
+        const store = useGraphStore()
+        const oldGraph = makeRootGraph('graph-r03', '旧标题')
+        await commitGraphs({ upserts: [oldGraph], deletes: [] })
+        await useLifecycle().registerAllGraphs()
+        expect(await store.loadGraphToView('graph-r03' as GraphId)).toBe(true)
+
+        // 两条图级更名日志：第二条 undo 后形成可重做栈，cursor 仍指向第一条旧快照逆元
+        await store.commitBatchToGraphs([
+            {
+                kind: 'graphLevel',
+                operations: [{ type: 'update_graph', graph: makeRootGraph('graph-r03', '中间标题') }],
+            },
+        ])
+        await store.commitBatchToGraphs([
+            {
+                kind: 'graphLevel',
+                operations: [{ type: 'update_graph', graph: makeRootGraph('graph-r03', '重命名后标题') }],
+            },
+        ])
+        expect(await store.undo()).toBe(true)
+        expect(store.operationLog.cursor).toBe(0)
+        expect(store.redoStack).toEqual([1])
+
+        const file = makeFile(JSON.stringify({ format: 1, graphs: [makeRootGraph('graph-r03', '导入标题')] }))
+        expect(await useGraphImport().importGraphTree(file)).toEqual({ ok: true })
+
+        expect(store.operationLog).toEqual({ entries: [], cursor: -1 })
+        expect(store.redoStack).toEqual([])
+        expect(store.graphView?.title).toBe('导入标题')
+
+        // 旧历史若未清理：cursor 0 的 undo 会用重命名前旧快照整图替换导入结果
+        expect(await store.undo()).toBe(false)
+        expect(await store.redo()).toBe(false)
+        expect(store.graphView?.title).toBe('导入标题')
+        const persisted = await loadGraph('graph-r03' as GraphId)
+        expect(persisted.ok && persisted.value.title).toBe('导入标题')
+    })
 })
 
 describe('useGraphImport.inspectImportFile', () => {

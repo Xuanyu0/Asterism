@@ -465,4 +465,25 @@ describe('useNavigation', () => {
             expect(afterRedo.value.title).toBe('金牌改名图')
         }
     })
+
+    test('R04 导入同 ID 新图后无需重载：graphView 与面包屑更新为新标题', async () => {
+        const store = await loadGoldenGraph()
+        const oldView = store.graphView
+        expect(navigation.breadcrumb.value[0]?.title).toBe('金牌测试图')
+
+        const importedGraph = { ...oldView!, title: '导入后标题' }
+        const { useGraphImport } = await import('./import_graphs')
+        const file = makeFile(JSON.stringify({ format: 1, graphs: [importedGraph] }))
+
+        expect(await useGraphImport().importGraphTree(file)).toEqual({ ok: true })
+
+        expect(store.graphView).not.toBe(oldView)
+        expect(store.graphView?.title).toBe('导入后标题')
+        expect(navigation.breadcrumb.value).toEqual([{ graphId: 'graph-golden', title: '导入后标题', isCurrent: true }])
+    })
 })
+
+/** 用真实 File 承载信封文本（Blob.text 由 tests/setup.ts 补齐）。 */
+function makeFile(content: string): File {
+    return new File([content], 'envelope.json', { type: 'application/json' })
+}

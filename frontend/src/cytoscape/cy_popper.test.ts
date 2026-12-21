@@ -27,6 +27,22 @@ vi.mock('@floating-ui/dom', async (importOriginal) => {
     }
 })
 
+beforeEach(() => {
+    mockComputePosition.mockReset()
+})
+
+afterEach(() => {
+    vi.unstubAllGlobals()
+})
+
+function deferred<T>(): { promise: Promise<T>; resolve: (value: T) => void } {
+    let resolve!: (value: T) => void
+    const promise = new Promise<T>((res) => {
+        resolve = res
+    })
+    return { promise, resolve }
+}
+
 describe('registerPopperExtension', () => {
     test('可重复调用不抛错（cytoscape 重复注册扩展为覆盖写）', () => {
         expect(() => {
@@ -118,6 +134,63 @@ describe('popperFactory', () => {
         const options = mockComputePosition.mock.calls.at(-1)![2]
         expect(options.placement).toBe('bottom-start')
     })
+
+    test('旧一次异步计算晚到时，不覆盖较新的定位结果', async () => {
+        const content = document.createElement('div')
+        const ref = {
+            getBoundingClientRect: () => ({
+                left: 0,
+                top: 0,
+                width: 10,
+                height: 10,
+                right: 10,
+                bottom: 10,
+            }),
+        }
+        const first = deferred<{ x: number; y: number }>()
+        const second = deferred<{ x: number; y: number }>()
+        mockComputePosition.mockImplementationOnce(() => first.promise).mockImplementationOnce(() => second.promise)
+
+        const handle = popperFactory(ref as unknown as Pick<Element, 'getBoundingClientRect'>, content)
+        handle.update()
+
+        second.resolve({ x: 200, y: 300 })
+        await Promise.resolve()
+        await Promise.resolve()
+        expect(content.style.left).toBe('200px')
+        expect(content.style.top).toBe('300px')
+
+        first.resolve({ x: 10, y: 20 })
+        await Promise.resolve()
+        await Promise.resolve()
+        expect(content.style.left).toBe('200px')
+        expect(content.style.top).toBe('300px')
+    })
+
+    test('destroy 丢弃未完成的异步写入', async () => {
+        const content = document.createElement('div')
+        const ref = {
+            getBoundingClientRect: () => ({
+                left: 0,
+                top: 0,
+                width: 10,
+                height: 10,
+                right: 10,
+                bottom: 10,
+            }),
+        }
+        const pending = deferred<{ x: number; y: number }>()
+        mockComputePosition.mockImplementationOnce(() => pending.promise)
+
+        const handle = popperFactory(ref as unknown as Pick<Element, 'getBoundingClientRect'>, content)
+        handle.destroy()
+        pending.resolve({ x: 50, y: 60 })
+        await Promise.resolve()
+        await Promise.resolve()
+
+        expect(content.style.left).toBe('')
+        expect(content.style.top).toBe('')
+    })
 })
 
 describe('attachElementPopper', () => {
@@ -183,6 +256,90 @@ describe('attachElementPopper', () => {
         const popperOpts = mockPopper.mock.calls[0]![0]
         expect(popperOpts.content).toBe(contentEl)
         expect(popperOpts.renderedPosition).toBeUndefined()
+    })
+
+    test('内容尺寸与边端点位置变化经 rAF 合并更新，销毁时断开观察与监听', () => {
+        const mockUpdate = vi.fn()
+        const mockPopperDestroy = vi.fn()
+        const mockPopper = vi.fn(() => ({
+            update: mockUpdate,
+            destroy: mockPopperDestroy,
+        }))
+        const mockEleOn = vi.fn()
+        const mockEleOff = vi.fn()
+        const mockSourceOn = vi.fn()
+        const mockSourceOff = vi.fn()
+        const mockTargetOn = vi.fn()
+        const mockTargetOff = vi.fn()
+        const source = { on: mockSourceOn, off: mockSourceOff }
+        const target = { on: mockTargetOn, off: mockTargetOff }
+        const ele = {
+            length: 1,
+            popper: mockPopper,
+            on: mockEleOn,
+            off: mockEleOff,
+            isEdge: () => true,
+            source: () => source,
+            target: () => target,
+        }
+        const cy = {
+            getElementById: vi.fn(() => ele),
+            on: vi.fn(),
+            off: vi.fn(),
+        }
+
+        const observerInstances: Array<{
+            callback: ResizeObserverCallback
+            observe: ReturnType<typeof vi.fn>
+            disconnect: ReturnType<typeof vi.fn>
+        }> = []
+        class FakeResizeObserver {
+            callback: ResizeObserverCallback
+            observe = vi.fn()
+            disconnect = vi.fn()
+            unobserve = vi.fn()
+            constructor(callback: ResizeObserverCallback) {
+                this.callback = callback
+                observerInstances.push(this)
+            }
+        }
+        vi.stubGlobal('ResizeObserver', FakeResizeObserver)
+
+        let rafCallback: FrameRequestCallback | null = null
+        const requestAnimationFrame = vi.fn((callback: FrameRequestCallback) => {
+            rafCallback = callback
+            return 1
+        })
+        const cancelAnimationFrame = vi.fn()
+        vi.stubGlobal('requestAnimationFrame', requestAnimationFrame)
+        vi.stubGlobal('cancelAnimationFrame', cancelAnimationFrame)
+
+        const contentEl = document.createElement('div')
+        const handle = attachElementPopper(cy as unknown as Core, 'edge-g1', contentEl)
+
+        expect(observerInstances).toHaveLength(1)
+        expect(observerInstances[0]!.observe).toHaveBeenCalledWith(contentEl)
+        expect(mockSourceOn).toHaveBeenCalledWith('position', expect.any(Function))
+        expect(mockTargetOn).toHaveBeenCalledWith('position', expect.any(Function))
+
+        const sourceHandler = mockSourceOn.mock.calls[0]![1] as () => void
+        const observerCallback = observerInstances[0]!.callback
+        observerCallback([], observerInstances[0] as unknown as ResizeObserver)
+        sourceHandler()
+        expect(requestAnimationFrame).toHaveBeenCalledTimes(1)
+
+        rafCallback!(16)
+        expect(mockUpdate).toHaveBeenCalledTimes(1)
+
+        sourceHandler()
+        expect(requestAnimationFrame).toHaveBeenCalledTimes(2)
+
+        handle.destroy()
+        expect(cancelAnimationFrame).toHaveBeenCalledTimes(1)
+        expect(observerInstances[0]!.disconnect).toHaveBeenCalledTimes(1)
+        expect(mockSourceOff).toHaveBeenCalledWith('position', undefined, sourceHandler)
+        expect(mockTargetOff).toHaveBeenCalledWith('position', undefined, expect.any(Function))
+        expect(mockPopperDestroy).toHaveBeenCalledTimes(1)
     })
 
     test('目标元素不存在时返回 no-op 句柄，不抛错、不绑定事件', () => {

@@ -7,6 +7,8 @@
  *    预检与导入结果（覆盖警告 / 刷新列表 / 失败反馈）全部由父组件处理。
  * 2. 选文件后立即上报 selectFile：父组件据此预检，覆盖警告经 overwriteWarning
  *    prop 回传，仅在非 null 时渲染（无冲突时不显示任何警告）。
+ * 3. 预检状态经 inspectionPending / inspectionError 回传：预检完成前或预检失败时
+ *    禁用“确认导入”；预检失败显示原因并允许重选。
  */
 
 import { computed, nextTick, ref, watch } from 'vue'
@@ -16,6 +18,8 @@ import { ArrowDownTrayIcon, DocumentTextIcon, ExclamationTriangleIcon } from '@h
 const props = defineProps<{
     visible: boolean
     overwriteWarning: string | null
+    inspectionPending: boolean
+    inspectionError: string | null
 }>()
 
 const emits = defineEmits<{
@@ -31,6 +35,11 @@ const fileInputElement = ref<HTMLInputElement | null>(null)
 
 // 已选文件：弹窗内唯一的可提交状态，每次打开重置为新的一次导入
 const selectedFile = ref<File | null>(null)
+
+/** 最新一次选择的文件预检已完成且未失败时才可确认导入。 */
+const canConfirmImport = computed<boolean>(() => {
+    return selectedFile.value !== null && !props.inspectionPending && props.inspectionError === null
+})
 
 /** 已选文件名；未选文件为 null。 */
 const selectedFileName = computed<string | null>(() => selectedFile.value?.name ?? null)
@@ -68,9 +77,9 @@ function onFileChange(event: Event): void {
     }
 }
 
-/** 上报导入请求；未选文件时无信号可发（确认按钮同时处于禁用态）。 */
+/** 上报导入请求；未选文件、预检中或预检失败时不发信号（确认按钮同时处于禁用态）。 */
 function confirmImport(): void {
-    if (selectedFile.value === null) return
+    if (!canConfirmImport.value || selectedFile.value === null) return
     emits('importFile', selectedFile.value)
 }
 </script>
@@ -127,6 +136,18 @@ function confirmImport(): void {
                         <span v-if="selectedFileSizeText" class="import-file-size">{{ selectedFileSizeText }}</span>
                     </div>
 
+                    <!-- 预检状态：最新一次选文件的预检完成前禁用确认 -->
+                    <div v-if="inspectionPending" class="import-inspection-status" role="status">正在检查文件…</div>
+
+                    <!-- 预检失败：显示原因并保持确认禁用，允许重新选择文件 -->
+                    <div v-else-if="inspectionError !== null" class="import-inspection-error" role="alert">
+                        <ExclamationTriangleIcon class="import-warning-icon size-3.5" />
+                        <div class="import-warning-body">
+                            <p class="import-warning-title">{{ inspectionError }}</p>
+                            <p class="import-warning-text">请重新选择文件。</p>
+                        </div>
+                    </div>
+
                     <!-- 覆盖警告：仅在父组件预检发现覆盖冲突时渲染；无冲突不显示任何警告 -->
                     <div v-if="overwriteWarning !== null" class="import-warning">
                         <ExclamationTriangleIcon class="import-warning-icon size-3.5" />
@@ -141,7 +162,7 @@ function confirmImport(): void {
                         <button
                             type="button"
                             class="import-confirm-btn"
-                            v-bind:disabled="selectedFile === null"
+                            v-bind:disabled="!canConfirmImport"
                             v-on:click="confirmImport"
                         >
                             确认导入
@@ -330,9 +351,18 @@ function confirmImport(): void {
     display: none;
 }
 
-/* ── 覆盖警告：与面板删除按钮同族，红色标记破坏性操作 ── */
+/* ── 预检状态 ── */
 
-.import-warning {
+.import-inspection-status {
+    padding: 0 8px;
+    color: #64748b;
+    font-size: 11px;
+}
+
+/* ── 覆盖警告 / 预检失败：与面板删除按钮同族，红色标记破坏性操作 ── */
+
+.import-warning,
+.import-inspection-error {
     display: flex;
     flex-direction: row;
     align-items: flex-start;

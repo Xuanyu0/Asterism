@@ -218,6 +218,170 @@ describe('createReversalInGraph update_node', () => {
         }
         assertReversalRoundTrip(graph, op)
     })
+
+    test('改源：撤销恢复源与同图引用的旧标签', () => {
+        const sourceNode = createNode({ id: 'src' as NodeId, graphId: G, label: 'old' })
+        const refNode = createNode({
+            id: 'r' as NodeId,
+            graphId: G,
+            role: 'reference',
+            referenceKind: 'communication',
+            sourceGraphId: G,
+            sourceNodeId: 'src' as NodeId,
+            label: 'old',
+        })
+        const graph = assembleGraph({ id: G, nodes: [sourceNode, refNode], edges: [] })
+        const op = {
+            type: 'update_node' as const,
+            node: { ...sourceNode, label: 'NEW' },
+        }
+        const reversals = createReversalInGraph(graph, op)
+        let reverted = executeOperation(graph, op, TEST_NOW)
+        for (const rev of reversals) {
+            reverted = executeOperation(reverted, rev, TEST_NOW)
+        }
+        expect(reverted.nodes.find((node) => node.id === 'src')!.label).toBe('old')
+        expect(reverted.nodes.find((node) => node.id === 'r')!.label).toBe('old')
+    })
+
+    test('改引用：撤销恢复源与引用的更新前标签，不写回更旧值', () => {
+        const sourceNode = createNode({ id: 'src' as NodeId, graphId: G, label: 'NEW' })
+        const refNode = createNode({
+            id: 'r' as NodeId,
+            graphId: G,
+            role: 'reference',
+            referenceKind: 'communication',
+            sourceGraphId: G,
+            sourceNodeId: 'src' as NodeId,
+            label: 'NEW',
+        })
+        const graph = assembleGraph({ id: G, nodes: [sourceNode, refNode], edges: [] })
+        const op = {
+            type: 'update_node' as const,
+            node: { ...refNode, label: 'THIRD' },
+        }
+        const reversals = createReversalInGraph(graph, op)
+        let reverted = executeOperation(graph, op, TEST_NOW)
+        expect(reverted.nodes.find((node) => node.id === 'src')!.label).toBe('THIRD')
+        for (const rev of reversals) {
+            reverted = executeOperation(reverted, rev, TEST_NOW)
+        }
+        expect(reverted.nodes.find((node) => node.id === 'src')!.label).toBe('NEW')
+        expect(reverted.nodes.find((node) => node.id === 'r')!.label).toBe('NEW')
+    })
+
+    test('改源撤销：逐字段恢复源与引用各自旧 updatedAt 与标签', () => {
+        const T_SRC = '2026-01-01T00:00:01.000Z'
+        const T_REF = '2026-01-01T00:00:02.000Z'
+        const T_NEW = '2026-01-01T00:00:03.000Z'
+        const T_UNDO = '2026-01-01T00:00:04.000Z'
+        const sourceNode = {
+            ...createNode({ id: 'src' as NodeId, graphId: G, label: 'a' }),
+            updatedAt: T_SRC,
+        }
+        const refNode = {
+            ...createNode({
+                id: 'r' as NodeId,
+                graphId: G,
+                role: 'reference',
+                referenceKind: 'communication',
+                sourceGraphId: G,
+                sourceNodeId: 'src' as NodeId,
+                label: 'a',
+            }),
+            updatedAt: T_REF,
+        }
+        const graph = assembleGraph({ id: G, nodes: [sourceNode, refNode], edges: [] })
+        const op = {
+            type: 'update_node' as const,
+            node: { ...sourceNode, label: 'NEW', updatedAt: T_NEW },
+        }
+        const reversals = createReversalInGraph(graph, op)
+        const after = executeOperation(graph, op, T_NEW)
+        expect(after.nodes.find((node) => node.id === 'src')!.updatedAt).toBe(T_NEW)
+        expect(after.nodes.find((node) => node.id === 'r')!.updatedAt).toBe(T_NEW)
+
+        let reverted = after
+        for (const rev of reversals) {
+            reverted = executeOperation(reverted, rev, T_UNDO)
+        }
+        const sourceAfter = reverted.nodes.find((node) => node.id === 'src')!
+        const refAfter = reverted.nodes.find((node) => node.id === 'r')!
+        expect(sourceAfter.label).toBe('a')
+        expect(sourceAfter.updatedAt).toBe(T_SRC)
+        expect(refAfter.label).toBe('a')
+        expect(refAfter.updatedAt).toBe(T_REF)
+    })
+
+    test('改引用撤销：逐字段恢复源与引用各自旧 updatedAt 与标签', () => {
+        const T_SRC = '2026-01-01T00:00:01.000Z'
+        const T_REF = '2026-01-01T00:00:02.000Z'
+        const T_NEW = '2026-01-01T00:00:03.000Z'
+        const T_UNDO = '2026-01-01T00:00:04.000Z'
+        const sourceNode = {
+            ...createNode({ id: 'src' as NodeId, graphId: G, label: 'a' }),
+            updatedAt: T_SRC,
+        }
+        const refNode = {
+            ...createNode({
+                id: 'r' as NodeId,
+                graphId: G,
+                role: 'reference',
+                referenceKind: 'communication',
+                sourceGraphId: G,
+                sourceNodeId: 'src' as NodeId,
+                label: 'a',
+            }),
+            updatedAt: T_REF,
+        }
+        const graph = assembleGraph({ id: G, nodes: [sourceNode, refNode], edges: [] })
+        const op = {
+            type: 'update_node' as const,
+            node: { ...refNode, label: 'THIRD', updatedAt: T_NEW },
+        }
+        const reversals = createReversalInGraph(graph, op)
+        const after = executeOperation(graph, op, T_NEW)
+        expect(after.nodes.find((node) => node.id === 'src')!.label).toBe('THIRD')
+        expect(after.nodes.find((node) => node.id === 'src')!.updatedAt).toBe(T_NEW)
+        expect(after.nodes.find((node) => node.id === 'r')!.updatedAt).toBe(T_NEW)
+
+        let reverted = after
+        for (const rev of reversals) {
+            reverted = executeOperation(reverted, rev, T_UNDO)
+        }
+        const sourceAfter = reverted.nodes.find((node) => node.id === 'src')!
+        const refAfter = reverted.nodes.find((node) => node.id === 'r')!
+        expect(sourceAfter.label).toBe('a')
+        expect(sourceAfter.updatedAt).toBe(T_SRC)
+        expect(refAfter.label).toBe('a')
+        expect(refAfter.updatedAt).toBe(T_REF)
+    })
+
+    test('跨图引用更新：逆元只捕获本图节点，不回写源图', () => {
+        const refNode = createNode({
+            id: 'r' as NodeId,
+            graphId: G,
+            role: 'reference',
+            referenceKind: 'communication',
+            sourceGraphId: 'other' as GraphId,
+            sourceNodeId: 'src' as NodeId,
+            label: 'old',
+        })
+        const graph = assembleGraph({
+            id: G,
+            kind: 'subgraph',
+            parentGraphId: 'other' as GraphId,
+            nodes: [refNode],
+            edges: [],
+        })
+        const op = {
+            type: 'update_node' as const,
+            node: { ...refNode, label: 'changed' },
+        }
+        const reversals = createReversalInGraph(graph, op)
+
+        expect(reversals).toEqual([{ type: 'update_node', node: refNode }])
+    })
 })
 
 describe('createReversalInGraph update_edge', () => {

@@ -43,6 +43,8 @@ export interface ViewportPrimitives {
 export interface Viewport {
     /** 级别由原语直接给出，能力不缓存 */
     getZoom(): number
+    /** 当前缩放目标（经范围钳制）；无进行中的缩放时等于当前级别 */
+    getTargetZoom(): number
     /** 是否有进行中的平移会话 */
     isPanning(): boolean
     /** 开始平移，记录起点 */
@@ -51,8 +53,12 @@ export interface Viewport {
     followPan(position: Point): void
     /** 结束平移，清空起点 */
     endPan(): void
-    /** 按滚动量与锚点更新缩放目标；缓动由能力内部的帧循环推进 */
-    zoomByDelta(delta: number, anchor: Point): void
+    /**
+     * 按滚动量与锚点更新缩放目标；缓动由能力内部的帧循环推进。
+     *
+     * @returns 钳制后的目标缩放级别；缓动未完成时也返回最终目标而非当前显示级别
+     */
+    zoomByDelta(delta: number, anchor: Point): number
 }
 
 /** 相机能力的模块级实例；null 表示尚未创建。 */
@@ -117,6 +123,19 @@ export function createViewport(primitives: ViewportPrimitives): Viewport {
         return primitives.getZoom()
     }
 
+    function getTargetZoom(): number {
+        const limits = primitives.getZoomLimits()
+        const real = primitives.getZoom()
+        if (limits === null) return real
+
+        // 视口被外部改动（复位、搜索定位、初始挂载）时目标跟随真实级别，不读陈旧虚拟级别
+        const target =
+            virtualZoom === null || lastAppliedZoom === null || Math.abs(real - lastAppliedZoom) > ZOOM_EPSILON
+                ? real
+                : virtualZoom
+        return clampZoom(target, limits)
+    }
+
     function isPanning(): boolean {
         return lastPan !== null
     }
@@ -136,11 +155,11 @@ export function createViewport(primitives: ViewportPrimitives): Viewport {
         lastPan = null
     }
 
-    function zoomByDelta(delta: number, anchor: Point): void {
-        if (delta === 0) return
+    function zoomByDelta(delta: number, anchor: Point): number {
+        if (delta === 0) return getTargetZoom()
 
         const limits = primitives.getZoomLimits()
-        if (limits === null) return
+        if (limits === null) return primitives.getZoom()
 
         const real = primitives.getZoom()
         // 读回值与上次写入值不一致，说明视口被外部改动（复位、搜索定位、初始挂载）：虚拟级别以真实级别为准
@@ -155,16 +174,17 @@ export function createViewport(primitives: ViewportPrimitives): Viewport {
         // 已在端点且继续朝外滚：不累加溢出量，反向第一格才能落回越界前的值
         if (current <= limits.min && next < current) {
             virtualZoom = current
-            return
+            return clampZoom(current, limits)
         }
         if (current >= limits.max && next > current) {
             virtualZoom = current
-            return
+            return clampZoom(current, limits)
         }
 
         virtualZoom = next
         pendingAnchor = anchor
         scheduleFrame()
+        return clampZoom(next, limits)
     }
 
     /** 排入下一帧；已有帧在途时忽略。 */
@@ -212,7 +232,7 @@ export function createViewport(primitives: ViewportPrimitives): Viewport {
             return false
         }
 
-        const target = Math.min(limits.max, Math.max(limits.min, virtualZoom))
+        const target = clampZoom(virtualZoom, limits)
         const gap = target - real
 
         // 足够接近：吸附到目标并结束
@@ -235,5 +255,10 @@ export function createViewport(primitives: ViewportPrimitives): Viewport {
         return true
     }
 
-    return { getZoom, isPanning, beginPan, followPan, endPan, zoomByDelta }
+    return { getZoom, getTargetZoom, isPanning, beginPan, followPan, endPan, zoomByDelta }
+}
+
+/** 把缩放级别钳制到允许范围。 */
+function clampZoom(level: number, limits: { min: number; max: number }): number {
+    return Math.min(limits.max, Math.max(limits.min, level))
 }

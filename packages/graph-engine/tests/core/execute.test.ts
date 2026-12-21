@@ -171,9 +171,18 @@ describe('execute update_node', () => {
             sourceNodeId: 'n0' as NodeId,
             label: 'old',
         })
+        const siblingRefNode = createNode({
+            id: 'ref-1' as NodeId,
+            graphId: G,
+            role: 'reference',
+            referenceKind: 'communication',
+            sourceGraphId: G,
+            sourceNodeId: 'n0' as NodeId,
+            label: 'old',
+        })
         const graph = assembleGraph({
             id: G,
-            nodes: [createNode({ id: 'n0' as NodeId, graphId: G, label: 'src' }), refNode],
+            nodes: [createNode({ id: 'n0' as NodeId, graphId: G, label: 'src' }), refNode, siblingRefNode],
             edges: [],
         })
         const next = executeOperation(
@@ -185,6 +194,68 @@ describe('execute update_node', () => {
             TEST_NOW,
         )
         expect(next.nodes.find((node) => node.id === 'n0')!.label).toBe('updated')
+        expect(next.nodes.find((node) => node.id === 'ref-0')!.label).toBe('updated')
+        expect(next.nodes.find((node) => node.id === 'ref-1')!.label).toBe('updated')
+    })
+
+    test('改源 label 同步到同图引用节点', () => {
+        const sourceNode = createNode({ id: 'src' as NodeId, graphId: G, label: 'old' })
+        const refNode = createNode({
+            id: 'r' as NodeId,
+            graphId: G,
+            role: 'reference',
+            referenceKind: 'communication',
+            sourceGraphId: G,
+            sourceNodeId: 'src' as NodeId,
+            label: 'old',
+        })
+        const graph = assembleGraph({
+            id: G,
+            nodes: [sourceNode, refNode],
+            edges: [],
+        })
+        const next = executeOperation(
+            graph,
+            {
+                type: 'update_node',
+                node: { ...sourceNode, label: 'NEW' },
+            },
+            TEST_NOW,
+        )
+        expect(next.nodes.find((node) => node.id === 'src')!.label).toBe('NEW')
+        expect(next.nodes.find((node) => node.id === 'r')!.label).toBe('NEW')
+    })
+
+    test('同步目标标签已相同：不刷新其 updatedAt', () => {
+        const T_REF = '2026-01-01T00:00:01.000Z'
+        const sourceNode = createNode({ id: 'src' as NodeId, graphId: G, label: 'old' })
+        const refNode = {
+            ...createNode({
+                id: 'r' as NodeId,
+                graphId: G,
+                role: 'reference',
+                referenceKind: 'communication',
+                sourceGraphId: G,
+                sourceNodeId: 'src' as NodeId,
+                label: 'NEW',
+            }),
+            updatedAt: T_REF,
+        }
+        const graph = assembleGraph({ id: G, nodes: [sourceNode, refNode], edges: [] })
+        const next = executeOperation(
+            graph,
+            {
+                type: 'update_node',
+                node: { ...sourceNode, label: 'NEW' },
+            },
+            TEST_NOW,
+        )
+        const nextSource = next.nodes.find((node) => node.id === 'src')!
+        const nextRef = next.nodes.find((node) => node.id === 'r')!
+        expect(nextSource.label).toBe('NEW')
+        expect(nextSource.updatedAt).toBe(TEST_NOW)
+        expect(nextRef.label).toBe('NEW')
+        expect(nextRef.updatedAt).toBe(T_REF)
     })
 })
 

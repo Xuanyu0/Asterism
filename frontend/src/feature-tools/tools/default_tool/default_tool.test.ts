@@ -7,13 +7,14 @@
 
 import { useGraphStore, resetGraphStoreForTests } from '@/graph/graph_store'
 import { useLifecycle } from '@/graph/use-case/useLifecycle'
+import { useGraphOperation } from '@/graph/use-case/useGraphOperation'
 import { useFloatingWindow } from '@/composables/useFloatingWindow'
 import { commitGraphs } from '@/persistence'
 import * as medium from '@/persistence/medium/indexed_db'
-import { createGoldenTestGraphV2 } from '@/dev/test_case_factory'
+import { assembleGraph, createGoldenTestGraphV2, createNode } from '@/dev/test_case_factory'
 import { createDefaultTool } from './default_tool'
 
-import type { NodeId } from '@my-project/graph-engine'
+import type { GraphId, NodeId } from '@my-project/graph-engine'
 
 const { mockPresentCanvasFeedback } = vi.hoisted(() => ({
     mockPresentCanvasFeedback: vi.fn(),
@@ -96,18 +97,53 @@ describe('createDefaultTool 浮空窗反馈', () => {
         expect(useGraphStore().graphView!.edges.find((e) => e.id === 'edge-g12')!.label).toBe('新边标签')
     })
 
-    test('校验失败：返回 false、保留浮空窗且不提示', async () => {
-        const missingNode = {
-            ...useGraphStore().graphView!.nodes[0]!,
-            id: 'node-missing' as NodeId,
-        }
-        useFloatingWindow().open(missingNode)
+    test('提交校验失败：返回 false、保留浮空窗且不提示', async () => {
+        const store = useGraphStore()
+        store.baseValidationResult = { valid: false, issues: [] }
+        openNode('node-g1')
 
         const result = await tool.onConfirmFloatingWindowEdit('新标签', '')
 
         expect(result).toBe(false)
         expect(mockPresentCanvasFeedback).not.toHaveBeenCalled()
         expect(useFloatingWindow().floatingData.value).not.toBeNull()
+        expect(store.graphView!.nodes.find((n) => n.id === 'node-g1')!.label).not.toBe('新标签')
+    })
+
+    test('同图内目标节点已消失：确认关闭浮空窗且不提交', async () => {
+        openNode('node-g6')
+        const store = useGraphStore()
+        const deleteResult = await useGraphOperation().commitToCurrentGraph([
+            { type: 'delete_node', nodeId: 'node-g6' as NodeId },
+        ])
+        expect(deleteResult.valid).toBe(true)
+        expect(store.graphView!.nodes.some((n) => n.id === 'node-g6')).toBe(false)
+        const logCountBefore = store.operationLog.entries.length
+        mockPresentCanvasFeedback.mockClear()
+
+        const result = await tool.onConfirmFloatingWindowEdit('新标签', '')
+
+        expect(result).toBe(false)
+        expect(mockPresentCanvasFeedback).not.toHaveBeenCalled()
+        expect(useFloatingWindow().floatingData.value).toBeNull()
+        expect(store.graphView!.nodes.some((n) => n.id === 'node-g6')).toBe(false)
+        expect(store.operationLog.entries.length).toBe(logCountBefore)
+    })
+
+    test('同图内目标边已消失：确认关闭浮空窗且不提交', async () => {
+        openEdge('edge-g12')
+        await useGraphOperation().commitToCurrentGraph([{ type: 'delete_edge', edgeId: 'edge-g12' }])
+        const store = useGraphStore()
+        const logCountBefore = store.operationLog.entries.length
+        mockPresentCanvasFeedback.mockClear()
+
+        const result = await tool.onConfirmFloatingWindowEdit('新边标签', '')
+
+        expect(result).toBe(false)
+        expect(mockPresentCanvasFeedback).not.toHaveBeenCalled()
+        expect(useFloatingWindow().floatingData.value).toBeNull()
+        expect(store.graphView!.edges.some((e) => e.id === 'edge-g12')).toBe(false)
+        expect(store.operationLog.entries.length).toBe(logCountBefore)
     })
 
     test('无浮空窗数据：返回 false 且不提示', async () => {
@@ -115,6 +151,63 @@ describe('createDefaultTool 浮空窗反馈', () => {
 
         expect(result).toBe(false)
         expect(mockPresentCanvasFeedback).not.toHaveBeenCalled()
+    })
+
+    test('切图后旧浮空窗未提交编辑作废：不写入新图且关闭浮空窗', async () => {
+        openNode('node-g1')
+
+        const otherGraphId = 'graph-t07-other' as GraphId
+        const otherGraph = assembleGraph({
+            id: otherGraphId,
+            kind: 'root',
+            title: '另一张图',
+            nodes: [
+                createNode({
+                    id: 'node-g1' as NodeId,
+                    graphId: otherGraphId,
+                    label: '另一图节点',
+                    position: { x: 900, y: 600 },
+                }),
+            ],
+            edges: [],
+        })
+        await commitGraphs({ upserts: [otherGraph], deletes: [] })
+        await useLifecycle().registerAllGraphs()
+        await useGraphStore().loadGraphToView(otherGraphId)
+        mockPresentCanvasFeedback.mockClear()
+
+        const result = await tool.onConfirmFloatingWindowEdit('旧图里的新标签', '旧摘要')
+
+        expect(result).toBe(false)
+        expect(mockPresentCanvasFeedback).not.toHaveBeenCalled()
+        expect(useFloatingWindow().floatingData.value).toBeNull()
+        const node = useGraphStore().graphView!.nodes.find((n) => n.id === 'node-g1')!
+        expect(node.label).toBe('另一图节点')
+        expect(node.graphId).toBe(otherGraphId)
+        expect(node.position).toEqual({ x: 900, y: 600 })
+    })
+
+    test('同图编辑只基于当前节点更新 label/summary，不覆盖位置等当前字段', async () => {
+        openNode('node-g3')
+        const moveResult = await useGraphOperation().commitToCurrentGraph([
+            { type: 'move_node', nodeId: 'node-g3' as NodeId, position: { x: 999, y: 888 } },
+        ])
+        expect(moveResult.valid).toBe(true)
+        mockPresentCanvasFeedback.mockClear()
+
+        const result = await tool.onConfirmFloatingWindowEdit('新标签', '新摘要')
+
+        expect(result).toBe(true)
+        const store = useGraphStore()
+        const node = store.graphView!.nodes.find((n) => n.id === 'node-g3')!
+        expect(node).toMatchObject({
+            id: 'node-g3',
+            graphId: store.graphView!.id,
+            label: '新标签',
+            summary: '新摘要',
+            childGraphId: 'sub-golden',
+            position: { x: 999, y: 888 },
+        })
     })
 
     test('取消编辑：关闭浮空窗并提示 Canceled', () => {

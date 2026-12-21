@@ -10,10 +10,10 @@ import { useGraphStore, resetGraphStoreForTests } from '@/graph/graph_store'
 import { useLifecycle } from '@/graph/use-case/useLifecycle'
 import { commitGraphs } from '@/persistence'
 import * as medium from '@/persistence/medium/indexed_db'
-import { createGoldenTestGraphV2 } from '@/dev/test_case_factory'
+import { assembleGraph, createGoldenTestGraphV2, createNode } from '@/dev/test_case_factory'
 import { createDeleteTool } from './delete'
 
-import type { GraphId } from '@my-project/graph-engine'
+import type { GraphData, GraphId, NodeId } from '@my-project/graph-engine'
 import type { Hit, Point, EventRuntimeData } from '@/input/types'
 
 const { mockDeclareSelectedStyle } = vi.hoisted(() => ({
@@ -168,5 +168,52 @@ describe('createDeleteTool 行为', () => {
         expect(handler.notification).toBeNull()
         handler.clearHoverHighlight()
         expect(handler.notification).toBeNull()
+    })
+
+    test('两棵根树含同名抽象节点：只删除当前视图树，不误删另一棵树', async () => {
+        const store = useGraphStore()
+        const G = 'tree-g' as GraphId
+        const H = 'tree-h' as GraphId
+        const J = 'tree-j' as GraphId
+        const K = 'tree-k' as GraphId
+
+        const h = assembleGraph({
+            id: H,
+            kind: 'subgraph',
+            parentGraphId: G,
+            ownerNodeId: 'shared' as NodeId,
+            nodes: [createNode({ id: 'h1' as NodeId, graphId: H, label: 'h1' })],
+            edges: [],
+        })
+        const k = assembleGraph({
+            id: K,
+            kind: 'subgraph',
+            parentGraphId: J,
+            ownerNodeId: 'shared' as NodeId,
+            nodes: [createNode({ id: 'k1' as NodeId, graphId: K, label: 'k1' })],
+            edges: [],
+        })
+        const g = assembleGraph({
+            id: G,
+            nodes: [createNode({ id: 'shared' as NodeId, graphId: G, label: 'G-shared', childGraphId: H })],
+            edges: [],
+        })
+        const j = assembleGraph({
+            id: J,
+            nodes: [createNode({ id: 'shared' as NodeId, graphId: J, label: 'J-shared', childGraphId: K })],
+            edges: [],
+        })
+
+        await commitGraphs({ upserts: [g, h, j, k] as GraphData[], deletes: [] })
+        await useLifecycle().registerAllGraphs()
+        await store.loadGraphToView(J)
+
+        const tool = createDeleteTool()
+        await clickNode(tool, 'shared')
+
+        expect(store.graphRegistry.get(G)!.nodes.map((n) => n.id)).toEqual(['shared'])
+        expect(store.graphRegistry.get(H)!.nodes.map((n) => n.id)).toEqual(['h1'])
+        expect(store.graphRegistry.get(J)!.nodes).toHaveLength(0)
+        expect(store.graphRegistry.has(K)).toBe(false)
     })
 })

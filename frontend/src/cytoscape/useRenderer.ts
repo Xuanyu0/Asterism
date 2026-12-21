@@ -3,11 +3,12 @@
  *
  * @remarks
  * 调用契约：
- * 首次调用必须传 containerRef 创建单例；后续调用不传参，返回同一实例。
+ * 首次调用必须传 containerRef 创建单例；后续调用不传参返回同一实例，传入新 ref 则重绑容器。
  */
 
 import cytoscape from 'cytoscape'
 import cytoscapeCanvas from 'cytoscape-canvas'
+import { isRef } from 'vue'
 import type { Core } from 'cytoscape'
 import type { Ref } from 'vue'
 
@@ -32,6 +33,12 @@ registerPopperExtension()
 // 模块级 renderer 单例引用
 let singleton: RendererAPI | null = null
 
+/** 渲染层可接受的容器来源：元素本身，或 Vue 模板 ref。 */
+type RendererContainer = HTMLElement | Ref<HTMLElement | null> | null
+
+/** 最近一次绑定的容器来源；每次 useRenderer(ref) 或 mount(container) 重绑。 */
+let boundContainer: RendererContainer | undefined
+
 /** 某 owner 最近一次的完整样式声明，以及它在声明序列中的次序。 */
 interface StyleDeclaration {
     order: number
@@ -54,14 +61,17 @@ export interface StyleDeclarationMotion {
  */
 interface RendererAPI {
     /**
-     * 创建 Cytoscape 实例并挂载到 DOM 容器，绑定格点层。
+     * 创建 Cytoscape 实例并挂载到容器，绑定格点层。
      * 初始 elements 为空，真实图元素由 {@link syncFromGraphData} 注入。
      *
      * @remarks
-     * 只能在 `containerRef.value` 存在后调用；容器缺失时静默返回。
+     * 每次挂载先重绑容器：传入元素或 ref 时以它为准，否则读取最近一次 useRenderer 绑定的 ref。
+     * 已有实例先销毁再重建，避免同容器叠加画布；容器缺失时静默返回。
      * 相机不接受 Cytoscape 的原生平移与缩放：二者在初始化即关闭；平移中键由调用方的相机能力驱动，缩放经 {@link zoomTo}。
+     *
+     * @param container - 可选；本次挂载使用的容器，缺省沿用最近绑定的 ref
      */
-    mount(): void
+    mount(container?: RendererContainer): void
 
     /**
      * 销毁当前 Cytoscape 实例并释放全部资源：格点层、样式声明表与声明补间句柄。
@@ -236,20 +246,24 @@ interface RendererAPI {
  *
  * @remarks
  * 调用契约：
- * 1. 首次调用必须传入 containerRef，后续调用可不传。
+ * 1. 首次调用必须传入 containerRef，后续调用可不传；每次传入新 ref 都会重绑当前容器，供组件重挂载。
  * 2. mount() 必须在 onMounted 内显式调用，不在创建时自动挂载。
  * 3. 样式只有声明表一套机制：调用方声明“当前该有哪些属性值”，
  *    syncFromGraphData 末尾按声明顺序重放。
  *
  * @param containerRef - 可选。首次调用时必须传入 Vue 模板中 cy 容器的 ref。
- *                       后续调用（无参）返回已创建的单例。
+ *                       后续调用（无参）返回已创建的单例；传入新 ref 时重绑容器。
  */
 export function useRenderer(containerRef?: Ref<HTMLElement | null>): RendererAPI {
+    if (containerRef) {
+        boundContainer = containerRef
+    }
+
     if (singleton) {
         return singleton
     }
 
-    if (!containerRef) {
+    if (!boundContainer) {
         throw new Error(
             '[useRenderer] First call must provide containerRef. ' +
                 'Call useRenderer(cyContainer) from Graph.vue setup before tools access it.',
@@ -273,14 +287,23 @@ export function useRenderer(containerRef?: Ref<HTMLElement | null>): RendererAPI
     /** 声明补间句柄：元素 ID → 属性名 → 动画；按属性单独停止，互不影响。 */
     const activeDeclarationAnimations = new Map<string, Map<string, cytoscape.AnimationManipulation>>()
 
-    function mount(): void {
-        const container = containerRef?.value
-        if (!container) {
+    function mount(container?: RendererContainer): void {
+        if (container !== undefined) {
+            boundContainer = container
+        }
+
+        const hostElement = resolveRendererContainer(container !== undefined ? container : boundContainer)
+        if (!hostElement) {
             return
         }
 
+        // 重挂载 / 连续 mount：先销毁旧实例，避免同容器叠加画布
+        if (cy) {
+            destroy()
+        }
+
         cy = cytoscape({
-            container,
+            container: hostElement,
             elements: [],
             style: createCytoscapeStyle(),
             layout: {
@@ -763,6 +786,14 @@ export function useRenderer(containerRef?: Ref<HTMLElement | null>): RendererAPI
 
     singleton = api
     return api
+}
+
+/** 解析容器来源为实际 DOM 元素；ref 取当前值，缺失时返回 null。 */
+function resolveRendererContainer(container: RendererContainer | undefined): HTMLElement | null {
+    if (!container) {
+        return null
+    }
+    return isRef(container) ? container.value : container
 }
 
 /** `ele.animation()` 未挂在集合类型上，只声明本文件用到的形状。 */

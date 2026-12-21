@@ -8,6 +8,7 @@
 
 import { useGraphStore, resetGraphStoreForTests } from '@/graph/graph_store'
 import { useLifecycle } from '@/graph/use-case/useLifecycle'
+import { useFloatingWindow } from '@/composables/useFloatingWindow'
 import { commitGraphs } from '@/persistence'
 import * as medium from '@/persistence/medium/indexed_db'
 import { createGoldenTestGraphV2 } from '@/dev/test_case_factory'
@@ -151,6 +152,16 @@ describe('useToolMediator 激活/取消', () => {
         expect(mediator.activeToolId.value).toBe('default')
         expect(mediator.activeHandler.value.id).toBe('default')
     })
+
+    test('deactivate 关闭浮空窗并放弃未提交编辑', () => {
+        const node = useGraphStore().graphView!.nodes[0]!
+        const floatingWindow = useFloatingWindow()
+        floatingWindow.open(node)
+
+        mediator.deactivate()
+
+        expect(floatingWindow.floatingData.value).toBeNull()
+    })
 })
 
 describe('useToolMediator 提示呈现器建销', () => {
@@ -271,6 +282,24 @@ describe('useToolMediator 注册与 activeBindings', () => {
         mediator.register('add-real-node', makeEntry(makeHandler('add-real-node')))
 
         expect(() => mediator.register('add-real-node', makeEntry(makeHandler('add-real-node')))).toThrow(/已注册/)
+    })
+
+    test('同一注册项重复 register / registerAll 幂等：重挂载不抛错', () => {
+        const mediator = createMediator()
+        const entry = makeEntry(makeHandler('add-real-node'))
+        const configs: Array<[ToolId, ToolEntry]> = [
+            ['add-real-node', entry],
+            ['fold', makeEntry(makeHandler('fold'))],
+        ]
+
+        expect(() => {
+            mediator.registerAll(configs)
+            mediator.registerAll(configs)
+            mediator.register('add-real-node', entry)
+        }).not.toThrow()
+
+        mediator.activate('fold')
+        expect(mediator.activeToolId.value).toBe('fold')
     })
 
     test('registerAll 逐条注册；重复 id 在对应那一条抛错', () => {

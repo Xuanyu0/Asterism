@@ -17,9 +17,9 @@ import type { GraphData, NodeId, NodePosition } from '@my-project/graph-engine'
  * 模拟将 nodeId 节点移动到 desiredPosition，返回预览图与碰撞判定。
  *
  * @remarks
- * move 工具拖动预览的基础：整图切到预览图后，边宽由 mapper 按新位置自动重算
- * （与节点尺寸同源不失步），无需独立边宽逻辑。collides 为 true 时调用方应渲染
- * previewGraph 并声明碰撞警示。moveNode 的 operations 恒生成
+ * move 工具拖动预览的基础：预览图节点位置已更新，边宽由 mapper 按新位置重算；
+ * 调用方须在投影前同步声明预览图尺寸，否则会被已提交图的尺寸声明覆盖。
+ * collides 为 true 时调用方应渲染 previewGraph 并声明碰撞警示。moveNode 的 operations 恒生成
  * （碰撞不阻止操作生成），applyBatch 恒 valid，故本函数不需要 valid 字段。
  *
  * @param graph - 操作前的 GraphData 快照。入参不被修改（structuredClone 克隆隔离）

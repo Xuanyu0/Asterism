@@ -167,8 +167,8 @@ export const toolbarConfig: ReadonlyMap<ToolId, ToolbarEntry> = new Map<ToolId, 
                 onPointer('left', 'press', { ui: { hint: { glyph: '?' } }, run: (data) => useMoveNodeTool().pickAtPointer(data) }),
             ]],
             ['picked', [
-                // 任意按下：尝试放置，失败时保留拾取
-                onPointer('left', 'press', { run: () => useMoveNodeTool().placeAttempt() }),
+                // 任意按下：按本次按压坐标尝试放置，失败时保留拾取
+                onPointer('left', 'press', { run: (data) => useMoveNodeTool().placeAttempt(data) }),
                 // 移动：跟随指针刷新预览
                 onMove({ run: (data) => useMoveNodeTool().followPicked(data) }),
             ]],
