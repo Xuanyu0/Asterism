@@ -7,6 +7,8 @@ import '@/dev/bootstrap'
 // 副作用导入：挂载 window.panLatency
 import '@/dev/pan_latency'
 
+import 'katex/dist/katex.min.css'
+
 import './assets/main.css'
 import './assets/ui-components.css'
 

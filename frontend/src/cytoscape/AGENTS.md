@@ -54,6 +54,13 @@
 - 调用方必须持有句柄，在关闭 / 切换目标 / 卸载时调 `destroy`，否则监听泄漏。
 - 锚定几何：节点取包围盒中心，边取中点（即包围盒中心）。
 
+## 公式标签浮层
+
+- `utils/mapper-utils/cy_element_mapper.ts` 经 `@my-project/label-renderer` 把含公式的标签映射为 `data.labelHtml`，同时把原生 `label` 置空；普通标签仍走 Cytoscape 原生 label。
+- `label_overlay.ts` 只消费 `data.labelHtml`，以 fixed DOM + 渲染坐标叠加；依赖画布容器与视口等大且同原点（见 `frontend/src/AGENTS.md`）。
+- 映射必须始终输出 `labelHtml`（普通标签为空串）以覆盖旧值；其更新只经 `syncFromGraphData`，不要在别处直接写 `labelHtml`。
+- 浮层只由 `useRenderer` 挂载 / 销毁；视口、位置与样式事件合并到微任务刷新，元素增删与 HTML 更新走 `sync`。
+
 ## 对上级规则的覆盖
 
 「函数语义明确就拆分」显式覆盖 项目级 `AGENTS.md`「单次调用函数是否内联」的默认规则：本目录以职责清晰优先，即使多参单次调用，只要语义明确同样拆分，不因参数多而内联。

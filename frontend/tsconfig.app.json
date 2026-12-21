@@ -12,7 +12,8 @@
     // Path mapping for cleaner imports.
     "paths": {
       "@/*": ["./src/*"],
-      "@my-project/graph-engine": ["../packages/graph-engine/src/index.ts"]
+      "@my-project/graph-engine": ["../packages/graph-engine/src/index.ts"],
+      "@my-project/label-renderer": ["../packages/label-renderer/src/index.ts"]
     },
 
     // `vue-tsc --build` produces a .tsbuildinfo file for incremental type-checking.

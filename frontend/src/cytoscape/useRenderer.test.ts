@@ -33,7 +33,16 @@ const harness = vi.hoisted(() => {
         removeStyle: ReturnType<typeof vi.fn>
         position: ReturnType<typeof vi.fn>
         animation: ReturnType<typeof vi.fn>
+        id: ReturnType<typeof vi.fn>
+        data: ReturnType<typeof vi.fn>
+        visible: ReturnType<typeof vi.fn>
+        isNode: ReturnType<typeof vi.fn>
+        renderedPosition: ReturnType<typeof vi.fn>
+        renderedMidpoint: ReturnType<typeof vi.fn>
+        effectiveOpacity: ReturnType<typeof vi.fn>
     }
+
+    type FakeElementData = Record<string, unknown> & { id: string }
 
     const BASE: StyleValues = {
         width: 10,
@@ -43,6 +52,15 @@ const harness = vi.hoisted(() => {
         'line-style': 'solid',
         events: 'yes',
         'background-position': '0 0',
+    }
+
+    const READ_STYLES: StyleValues = {
+        'font-size': '14px',
+        'line-height': '1.5',
+        'font-family': 'sans-serif',
+        'font-weight': '400',
+        color: '#1e2939',
+        'text-opacity': '0.75',
     }
 
     const PROPERTIES: Record<string, { type: Record<string, unknown> }> = {
@@ -58,6 +76,7 @@ const harness = vi.hoisted(() => {
 
     const DEFAULT_IDS = ['node-1', 'node-2']
     const elements = new Map<string, FakeElement>()
+    const elementData = new Map<string, FakeElementData>()
     const animationCalls: AnimationCall[] = []
     const emptyElement = { length: 0 } as FakeElement
 
@@ -65,8 +84,13 @@ const harness = vi.hoisted(() => {
         return elements.get(id) ?? emptyElement
     }
 
-    function createElement(id: string): FakeElement {
+    function readData(id: string, key: string): unknown {
+        return elementData.get(id)?.[key]
+    }
+
+    function createElement(id: string, data: FakeElementData = { id }): FakeElement {
         const bypass = new Map<string, number | string>()
+        elementData.set(id, data)
 
         // 动画首帧写到中间值；起点在动画创建时捕获，与真实库一致
         function writeMid(call: AnimationCall): void {
@@ -78,7 +102,10 @@ const harness = vi.hoisted(() => {
         const element: FakeElement = {
             length: 1,
             bypass,
-            style: vi.fn((name: string, value: number | string) => {
+            style: vi.fn((name: string, value?: number | string) => {
+                if (value === undefined) {
+                    return READ_STYLES[name]
+                }
                 bypass.set(name, value)
             }),
             removeStyle: vi.fn((names: string) => {
@@ -88,6 +115,13 @@ const harness = vi.hoisted(() => {
             }),
             position: vi.fn(),
             animation: vi.fn(),
+            id: vi.fn(() => id),
+            data: vi.fn((key?: string) => (key === undefined ? elementData.get(id) : elementData.get(id)?.[key])),
+            visible: vi.fn(() => true),
+            isNode: vi.fn(() => !('source' in (elementData.get(id) ?? {}))),
+            renderedPosition: vi.fn(() => ({ x: 0, y: 0 })),
+            renderedMidpoint: vi.fn(() => ({ x: 0, y: 0 })),
+            effectiveOpacity: vi.fn(() => 1),
         }
 
         element.animation.mockImplementation((options: Record<string, unknown>) => {
@@ -123,26 +157,36 @@ const harness = vi.hoisted(() => {
     }
 
     const fakeCy = {
+        elements: vi.fn(() => ({
+            forEach: (callback: (element: FakeElement) => void) => {
+                for (const element of elements.values()) {
+                    callback(element)
+                }
+            },
+        })),
         getElementById: vi.fn(findElement),
         json: vi.fn(
-            (config: { elements: { nodes: { data: { id: string } }[]; edges: { data: { id: string } }[] } }) => {
+            (config: { elements: { nodes: { data: FakeElementData }[]; edges: { data: FakeElementData }[] } }) => {
                 // 真实库对同 ID 元素原地更新：保留实例与动画，只新增 / 移除元素
-                const nextIds = new Set<string>()
+                const nextData = new Map<string, FakeElementData>()
                 for (const node of config.elements.nodes) {
-                    nextIds.add(node.data.id)
+                    nextData.set(node.data.id, node.data)
                 }
                 for (const edge of config.elements.edges) {
-                    nextIds.add(edge.data.id)
+                    nextData.set(edge.data.id, edge.data)
                 }
 
                 for (const id of [...elements.keys()]) {
-                    if (!nextIds.has(id)) {
+                    if (!nextData.has(id)) {
                         elements.delete(id)
+                        elementData.delete(id)
                     }
                 }
-                for (const id of nextIds) {
-                    if (!elements.has(id)) {
-                        createElement(id)
+                for (const [id, data] of nextData) {
+                    if (elements.has(id)) {
+                        elementData.set(id, { ...elementData.get(id), ...data })
+                    } else {
+                        createElement(id, data)
                     }
                 }
             },
@@ -166,6 +210,7 @@ const harness = vi.hoisted(() => {
         vi.clearAllMocks()
         animationCalls.length = 0
         elements.clear()
+        elementData.clear()
         for (const id of DEFAULT_IDS) {
             createElement(id)
         }
@@ -176,6 +221,7 @@ const harness = vi.hoisted(() => {
         animationCalls,
         reset,
         element: findElement,
+        readData,
     }
 })
 
@@ -542,5 +588,51 @@ describe('静默边界', () => {
         }).not.toThrow()
         expect(harness.animationCalls).toHaveLength(0)
         expect(harness.fakeCy.getElementById).toHaveBeenCalledWith('missing')
+    })
+})
+
+describe('公式标签浮层生命周期', () => {
+    test('mount 订阅浮层事件，destroy 解绑同一 handler', () => {
+        const onCall = harness.fakeCy.on.mock.calls.find(
+            ([events]) => typeof events === 'string' && events.includes('pan') && events.includes('position'),
+        )
+        expect(onCall).toBeDefined()
+        const events = onCall![0] as string
+        const handler = onCall![1] as () => void
+
+        renderer.destroy()
+
+        expect(harness.fakeCy.off).toHaveBeenCalledWith(events, handler)
+    })
+
+    test('syncFromGraphData 同步公式标签到 DOM，destroy 清理', () => {
+        const graph = buildGraph(['node-1'])
+        graph.nodes[0]!.label = '公式 $E=mc^2$'
+
+        renderer.syncFromGraphData(graph)
+
+        const root = document.body.querySelector<HTMLDivElement>('div')
+        expect(root).not.toBeNull()
+        expect(root!.textContent).toContain('公式')
+        expect(root!.children).toHaveLength(1)
+
+        renderer.destroy()
+
+        expect(document.body.children).toHaveLength(0)
+    })
+
+    test('公式标签切回普通标签后覆盖旧 labelHtml 并移除浮层', () => {
+        const graph = buildGraph(['node-1'])
+        graph.nodes[0]!.label = '公式 $E=mc^2$'
+        renderer.syncFromGraphData(graph)
+        expect(harness.readData('node-1', 'labelHtml')).toContain('katex')
+        expect(document.body.children).toHaveLength(1)
+
+        graph.nodes[0]!.label = '普通标签'
+        renderer.syncFromGraphData(graph)
+
+        expect(harness.readData('node-1', 'label')).toBe('普通标签')
+        expect(harness.readData('node-1', 'labelHtml')).toBe('')
+        expect(document.body.children).toHaveLength(0)
     })
 })

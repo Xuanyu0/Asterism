@@ -1,0 +1,284 @@
+/**
+ * 公式标签浮层：把带公式的节点与边标签按渲染坐标绘制成 DOM。
+ *
+ * @remarks
+ * 只消费 mapper 写入的 data.labelHtml，不读不写 GraphData，也不直接使用原始标签文本。
+ * 根元素惰性挂在 document.body 下，pointer-events 为 none；平移、缩放、尺寸与样式变化时随 Cytoscape 事件刷新。
+ * 依赖画布容器与视口等大且同原点（见 frontend/src/AGENTS.md）。
+ */
+
+import type { Core, EdgeSingular, NodeSingular } from 'cytoscape'
+
+type CyLabelElement = NodeSingular | EdgeSingular
+
+/** 公式标签浮层句柄。 */
+export interface LabelOverlay {
+    /** 按当前 Cytoscape 元素同步标签 DOM：仅 data.labelHtml 非空的元素拥有标签。 */
+    sync(): void
+    /** 解绑事件并移除根 DOM 与全部子标签；重复调用安全。 */
+    destroy(): void
+}
+
+interface LabelEntry {
+    element: HTMLDivElement
+    html: string | null
+    styleSignature: string | null
+    transform: string | null
+    hidden: boolean
+}
+
+interface LabelStyles {
+    fontSize: string
+    lineHeight: string
+    fontFamily: string
+    fontWeight: string
+    color: string
+    opacity: string
+    textShadow: string
+}
+
+/**
+ * 创建公式标签浮层。
+ *
+ * @param cy - 已创建的 Cytoscape 实例
+ * @returns 同步与销毁句柄
+ */
+export function createLabelOverlay(cy: Core): LabelOverlay {
+    let root: HTMLDivElement | null = null
+    const entries = new Map<string, LabelEntry>()
+    let destroyed = false
+    let refreshScheduled = false
+
+    cy.on(LABEL_OVERLAY_EVENTS, handleChange)
+
+    function handleChange(): void {
+        scheduleRefresh()
+    }
+
+    function scheduleRefresh(): void {
+        if (destroyed || refreshScheduled) return
+        refreshScheduled = true
+        queueMicrotask(() => {
+            if (!refreshScheduled) return
+            refreshScheduled = false
+            if (destroyed) return
+            refreshEntries()
+        })
+    }
+
+    function sync(): void {
+        if (destroyed) return
+        refreshScheduled = false
+
+        const liveIds = new Set<string>()
+
+        cy.elements().forEach((ele) => {
+            const html = readLabelHtml(ele)
+            if (html === null) return
+
+            const id = ele.id()
+            liveIds.add(id)
+            const entry = getOrCreateEntry(id)
+            applyHtml(entry, html)
+            refreshEntry(entry, ele)
+        })
+
+        for (const [id, entry] of entries) {
+            if (liveIds.has(id)) continue
+            entry.element.remove()
+            entries.delete(id)
+        }
+
+        if (entries.size === 0 && root) {
+            root.remove()
+            root = null
+        }
+    }
+
+    /** 视口、位置与样式事件合并到一次微任务，只刷新已有公式标签。 */
+    function refreshEntries(): void {
+        for (const [id, entry] of entries) {
+            const ele = cy.getElementById(id)
+            if (!ele || ele.length === 0) continue
+            refreshEntry(entry, ele as CyLabelElement)
+        }
+    }
+
+    function refreshEntry(entry: LabelEntry, ele: CyLabelElement): void {
+        if (!ele.visible()) {
+            hideEntry(entry)
+            return
+        }
+        const position = readElementPosition(ele)
+        if (position === null) {
+            hideEntry(entry)
+            return
+        }
+        showEntry(entry)
+        applyTransform(entry, position)
+        applyStyles(entry, computeLabelStyles(ele, cy.zoom()))
+    }
+
+    function getOrCreateEntry(id: string): LabelEntry {
+        const existing = entries.get(id)
+        if (existing) return existing
+
+        const overlayRoot = ensureRoot()
+        const element = createLabelElement()
+        overlayRoot.appendChild(element)
+
+        const entry: LabelEntry = {
+            element,
+            html: null,
+            styleSignature: null,
+            transform: null,
+            hidden: false,
+        }
+        entries.set(id, entry)
+        return entry
+    }
+
+    function ensureRoot(): HTMLDivElement {
+        if (root) return root
+
+        const overlayRoot = document.createElement('div')
+        overlayRoot.style.position = 'fixed'
+        overlayRoot.style.left = '0'
+        overlayRoot.style.top = '0'
+        overlayRoot.style.pointerEvents = 'none'
+        overlayRoot.style.zIndex = OVERLAY_Z_INDEX
+        document.body.appendChild(overlayRoot)
+
+        root = overlayRoot
+        return overlayRoot
+    }
+
+    function destroy(): void {
+        if (destroyed) return
+        destroyed = true
+        refreshScheduled = false
+        cy.off(LABEL_OVERLAY_EVENTS, handleChange)
+
+        for (const entry of entries.values()) {
+            entry.element.remove()
+        }
+        entries.clear()
+        root?.remove()
+        root = null
+    }
+
+    return { sync, destroy }
+}
+
+function readLabelHtml(ele: CyLabelElement): string | null {
+    const value: unknown = ele.data('labelHtml')
+    return typeof value === 'string' && value.length > 0 ? value : null
+}
+
+function readElementPosition(ele: CyLabelElement): { x: number; y: number } | null {
+    const position: { x: number; y: number } | undefined = ele.isNode()
+        ? ele.renderedPosition()
+        : (ele as EdgeSingular).renderedMidpoint()
+    if (position === undefined || !Number.isFinite(position.x) || !Number.isFinite(position.y)) {
+        return null
+    }
+    return position
+}
+
+function applyHtml(entry: LabelEntry, html: string): void {
+    if (entry.html === html) return
+    entry.html = html
+    entry.element.innerHTML = html
+}
+
+function hideEntry(entry: LabelEntry): void {
+    if (entry.hidden) return
+    entry.hidden = true
+    // 隐藏期间位置可能继续变化，复出时重新写入 transform
+    entry.transform = null
+    entry.element.style.display = 'none'
+}
+
+function showEntry(entry: LabelEntry): void {
+    if (!entry.hidden) return
+    entry.hidden = false
+    entry.element.style.display = 'block'
+}
+
+function applyTransform(entry: LabelEntry, position: { x: number; y: number }): void {
+    const transform = `translate3d(${position.x}px, ${position.y}px, 0) translate(-50%, -50%)`
+    if (entry.transform === transform) return
+    entry.transform = transform
+    entry.element.style.transform = transform
+}
+
+function computeLabelStyles(ele: CyLabelElement, zoom: number): LabelStyles {
+    const baseFontSize = readNumberStyle(ele, 'font-size', DEFAULT_FONT_SIZE_PX)
+    const textOpacity = readNumberStyle(ele, 'text-opacity', 1)
+    const outlineWidth = readNumberStyle(ele, 'text-outline-width', 0)
+    const outlineColor = readStyleValue(ele, 'text-outline-color')
+
+    return {
+        fontSize: `${baseFontSize * zoom}px`,
+        lineHeight: readStyleValue(ele, 'line-height') ?? DEFAULT_LINE_HEIGHT,
+        fontFamily: readStyleValue(ele, 'font-family') ?? '',
+        fontWeight: readStyleValue(ele, 'font-weight') ?? '',
+        color: readStyleValue(ele, 'color') ?? '',
+        opacity: String(textOpacity * ele.effectiveOpacity()),
+        textShadow: outlineWidth > 0 && outlineColor ? `0 0 ${outlineWidth}px ${outlineColor}` : '',
+    }
+}
+
+function applyStyles(entry: LabelEntry, styles: LabelStyles): void {
+    const signature = [
+        styles.fontSize,
+        styles.lineHeight,
+        styles.fontFamily,
+        styles.fontWeight,
+        styles.color,
+        styles.opacity,
+        styles.textShadow,
+    ].join('\n')
+    if (entry.styleSignature === signature) return
+
+    entry.styleSignature = signature
+    entry.element.style.fontSize = styles.fontSize
+    entry.element.style.lineHeight = styles.lineHeight
+    entry.element.style.fontFamily = styles.fontFamily
+    entry.element.style.fontWeight = styles.fontWeight
+    entry.element.style.color = styles.color
+    entry.element.style.opacity = styles.opacity
+    entry.element.style.textShadow = styles.textShadow
+}
+
+function readStyleValue(ele: CyLabelElement, name: string): string | null {
+    const value = ele.style(name)
+    if (value === null || value === undefined || value === '') return null
+    return String(value)
+}
+
+function readNumberStyle(ele: CyLabelElement, name: string, fallback: number): number {
+    const value = readStyleValue(ele, name)
+    if (value === null) return fallback
+    const parsed = Number.parseFloat(value)
+    return Number.isFinite(parsed) ? parsed : fallback
+}
+
+function createLabelElement(): HTMLDivElement {
+    const element = document.createElement('div')
+    element.style.position = 'absolute'
+    element.style.left = '0'
+    element.style.top = '0'
+    element.style.pointerEvents = 'none'
+    element.style.whiteSpace = 'pre-wrap'
+    element.style.width = 'max-content'
+    element.style.textAlign = 'center'
+    element.style.display = 'block'
+    element.style.willChange = 'transform'
+    return element
+}
+
+const LABEL_OVERLAY_EVENTS = 'pan zoom resize position style'
+const OVERLAY_Z_INDEX = '10'
+const DEFAULT_FONT_SIZE_PX = 16
+const DEFAULT_LINE_HEIGHT = '1.5'
