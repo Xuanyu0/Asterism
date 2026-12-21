@@ -19,7 +19,13 @@ import { useRenderer } from '@/cytoscape/useRenderer'
 
 import type { Hit, Point, EventRuntimeData } from '@/input/types'
 
-const { nodePositionsMap, mockDeclarePickedStyle, mockDeclareWarningStyle } = vi.hoisted(() => {
+const {
+    nodePositionsMap,
+    mockDeclarePickedStyle,
+    mockDeclareWarningStyle,
+    mockDeclareGraphSizeTransition,
+    mockClearGraphSizeTransition,
+} = vi.hoisted(() => {
     const nodePositionsMap = new Map<string, { x: number; y: number }>()
 
     nodePositionsMap.set('node-g1', { x: 50, y: 200 })
@@ -29,7 +35,13 @@ const { nodePositionsMap, mockDeclarePickedStyle, mockDeclareWarningStyle } = vi
     nodePositionsMap.set('node-g5', { x: 50, y: 500 })
     nodePositionsMap.set('node-g6', { x: 350, y: 500 })
 
-    return { nodePositionsMap, mockDeclarePickedStyle: vi.fn(), mockDeclareWarningStyle: vi.fn() }
+    return {
+        nodePositionsMap,
+        mockDeclarePickedStyle: vi.fn(),
+        mockDeclareWarningStyle: vi.fn(),
+        mockDeclareGraphSizeTransition: vi.fn(),
+        mockClearGraphSizeTransition: vi.fn(),
+    }
 })
 
 // Cytoscape 需要 Canvas API，jsdom 不支持。唯一需要 mock 的边界。
@@ -60,6 +72,8 @@ vi.mock('@/cytoscape/useRenderer', () => {
 vi.mock('@/feature-tools/capabilities/visual-effect/declare_styles', () => ({
     declarePickedStyle: mockDeclarePickedStyle,
     declareWarningStyle: mockDeclareWarningStyle,
+    declareGraphSizeTransition: mockDeclareGraphSizeTransition,
+    clearGraphSizeTransition: mockClearGraphSizeTransition,
 }))
 
 /** 最近一次观测的位置；未给位置的单击沿用它，模拟"就在此刻的位置按下"。 */
@@ -330,6 +344,29 @@ describe('idle → picked 状态转换', () => {
 
         expect(renderer.syncFromGraphData).not.toHaveBeenCalled()
     })
+
+    test('拖动预览先以 move-size 声明预览图尺寸（无动效），再 sync 投影', async () => {
+        const renderer = useRenderer()
+        await clickNode(handler, 'node-g1')
+        runGlide()
+
+        mockDeclareGraphSizeTransition.mockClear()
+        vi.mocked(renderer.syncFromGraphData).mockClear()
+
+        move(handler, { x: 600, y: 350 })
+
+        const sizeCall = mockDeclareGraphSizeTransition.mock.calls.at(-1)!
+        expect(sizeCall[0]).toBe('move-size')
+        expect(sizeCall[1].nodes.find((node: { id: string }) => node.id === 'node-g1').position).toEqual({
+            x: 600,
+            y: 350,
+        })
+        expect(sizeCall[2]).toEqual({ motion: false })
+
+        const sizeOrder = mockDeclareGraphSizeTransition.mock.invocationCallOrder.at(-1)!
+        const syncOrder = vi.mocked(renderer.syncFromGraphData).mock.invocationCallOrder.at(-1)!
+        expect(sizeOrder).toBeLessThan(syncOrder)
+    })
 })
 
 describe('picked → idle 无碰撞放置', () => {
@@ -369,6 +406,7 @@ describe('picked → idle 无碰撞放置', () => {
         expect(handler.cursorClass).toBe('cursor-grab')
         expect(handler.notification).toBeNull()
     })
+
     test('拾取后无中间 pointermove 直接按压：提交到按压坐标', async () => {
         const store = useGraphStore()
         const fresh = createMoveNodeTool()
@@ -395,6 +433,13 @@ describe('picked → idle 无碰撞放置', () => {
         expect(nodeAfter.position).toEqual({ x: 1800, y: 900 })
     })
 
+    test('提交成功后撤销 move-size 预览尺寸声明', async () => {
+        mockClearGraphSizeTransition.mockClear()
+
+        await clickAny(handler, { x: 2000, y: 2000 })
+
+        expect(mockClearGraphSizeTransition).toHaveBeenCalledWith('move-size')
+    })
 })
 
 describe('cancelPick（弹回）', () => {
@@ -441,12 +486,31 @@ describe('cancelPick（弹回）', () => {
         expect(handler.notification).toBeNull()
     })
 
+    test('cancelPick 回弹帧持续声明预览尺寸，结束后撤销 move-size 露出已提交尺寸', () => {
+        mockDeclareGraphSizeTransition.mockClear()
+        mockClearGraphSizeTransition.mockClear()
+
+        handler.notification!.onCancel()
+        runGlide(2000)
+
+        const lastSizeGraph = mockDeclareGraphSizeTransition.mock.calls.at(-1)![1]
+        expect(lastSizeGraph.nodes.find((node: { id: string }) => node.id === 'node-g1').position).toEqual({
+            x: 50,
+            y: 200,
+        })
+        expect(mockClearGraphSizeTransition).toHaveBeenCalledWith('move-size')
+        expect(mockClearGraphSizeTransition.mock.invocationCallOrder.at(-1)!).toBeGreaterThan(
+            mockDeclareGraphSizeTransition.mock.invocationCallOrder.at(-1)!,
+        )
+    })
+
     test('deactivate 在 picked 状态时收敛到真实图', () => {
         const renderer = useRenderer()
         handler.deactivate()
 
         expect(mockDeclarePickedStyle).toHaveBeenLastCalledWith('move', [], 'node')
         expect(mockDeclareWarningStyle).toHaveBeenLastCalledWith('move-collision', [], 'node', { motion: false })
+        expect(mockClearGraphSizeTransition).toHaveBeenCalledWith('move-size')
 
         const calls = vi.mocked(renderer.syncFromGraphData).mock.calls
         const lastGraph = calls.at(-1)![0]

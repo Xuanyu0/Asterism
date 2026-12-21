@@ -13,6 +13,7 @@ import {
     declarePickedStyle,
     declareWarningStyle,
     declareGraphSizeTransition,
+    clearGraphSizeTransition,
 } from './declare_styles'
 import {
     CANVAS_CANDIDATE_OUTLINE_OPACITY,
@@ -361,6 +362,28 @@ describe('尺寸过渡', () => {
         expect(owner).toBe('graph-size')
         expect(targets).toEqual(sizeStyles)
         expect(motion).toEqual(GRAPH_SIZE_TRANSITION_MOTION)
+    })
+
+    test('motion 为 false 时立即写入尺寸', () => {
+        const sizeStyles = new Map([['n1', { width: 40, height: 40, 'font-size': 12 }]])
+        mockBuildGraphDataSizeStyles.mockReturnValue(sizeStyles)
+
+        const graphData = { id: 'graph-1' } as GraphData
+        declareGraphSizeTransition('move-size', graphData, { motion: false })
+
+        const [owner, targets, motion] = lastDeclaration()
+        expect(owner).toBe('move-size')
+        expect(targets).toEqual(sizeStyles)
+        expect(motion).toBeUndefined()
+    })
+
+    test('撤销尺寸声明交给渲染层空映射', () => {
+        clearGraphSizeTransition('move-size')
+
+        const [owner, targets, motion] = lastDeclaration()
+        expect(owner).toBe('move-size')
+        expect(targets.size).toBe(0)
+        expect(motion).toBeUndefined()
     })
 })
 

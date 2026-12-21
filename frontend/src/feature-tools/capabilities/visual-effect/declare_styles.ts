@@ -102,16 +102,27 @@ export function declareWarningStyle(
 }
 
 /**
- * 声明图数据尺寸过渡：按目标图求出每元素尺寸，100ms ease-out 过渡过去。
+ * 声明图数据尺寸过渡：按目标图求出每元素尺寸，默认带过渡动效。
  *
  * @remarks
  * 调用方在 `syncFromGraphData` 前声明；同一 owner 再次声明即整体替换目标。
  *
  * @param owner - 声明者标识
  * @param graphData - 目标图数据
+ * @param options - `motion: false` 时立刻写入尺寸
  */
-export function declareGraphSizeTransition(owner: string, graphData: GraphData): void {
-    useRenderer().declareStyles(owner, buildGraphDataSizeStyles(graphData), GRAPH_SIZE_TRANSITION_MOTION)
+export function declareGraphSizeTransition(owner: string, graphData: GraphData, options?: EffectStyleOptions): void {
+    const motion = options?.motion === false ? undefined : GRAPH_SIZE_TRANSITION_MOTION
+    useRenderer().declareStyles(owner, buildGraphDataSizeStyles(graphData), motion)
+}
+
+/**
+ * 撤销某 owner 的尺寸声明，露出仍在生效的其他尺寸声明。
+ *
+ * @param owner - 声明者标识
+ */
+export function clearGraphSizeTransition(owner: string): void {
+    useRenderer().declareStyles(owner, new Map<string, Readonly<Record<string, number | string>>>())
 }
 
 function declareFamilyStyle(

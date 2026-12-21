@@ -7,9 +7,10 @@
  * 3. 跟手用的模型坐标直接读观测里的 `modelPosition`，不回读输入状态、不调渲染层换算。
  * 4. 放置碰撞时红色边框并弹 notification，保持已拾取；中间位置不写 GraphData，走 preview_move_node 整图 sync 预览。
  * 5. 拾取当刻直接读事件携带的模型坐标，不依赖此前的移动事件；放置同样以按压坐标为准。
+ * 6. 预览期间以独立 owner 声明图数据尺寸，退出预览时撤销，露出已提交图的尺寸声明。
  */
 
-import { ref, computed } from 'vue'
+import { ref, computed, nextTick } from 'vue'
 
 import { useGraphStore } from '@/graph/graph_store'
 import { useGraphOperation } from '@/graph/use-case/useGraphOperation'
@@ -18,7 +19,12 @@ import { hasErrors } from '@/graph/utils/issue_guard'
 import { moveNode } from '@my-project/graph-engine'
 import { useRenderer } from '@/cytoscape/useRenderer'
 import { playNodeMotion, NODE_GLIDE_DURATION_MS } from '@/feature-tools/capabilities/visual-effect/motion_playback'
-import { declarePickedStyle, declareWarningStyle } from '@/feature-tools/capabilities/visual-effect/declare_styles'
+import {
+    clearGraphSizeTransition,
+    declareGraphSizeTransition,
+    declarePickedStyle,
+    declareWarningStyle,
+} from '@/feature-tools/capabilities/visual-effect/declare_styles'
 import { previewMoveNode, previewMoveNodeStep } from '@/feature-tools/preview/preview_move_node'
 
 import type { EventRuntimeData } from '@/input/types'
@@ -37,6 +43,9 @@ export interface MoveNodeToolAPI extends ToolHandler {
     /** 尝试把已拾取节点落在本次按压坐标：碰撞则提示并保持拾取，通过则写入图数据。 */
     placeAttempt(data: EventRuntimeData): Promise<void>
 }
+
+/** 预览尺寸声明的 owner；撤销后露出已提交图的尺寸声明。 */
+const SIZE_OWNER = 'move-size'
 
 /** 放置碰撞时的通知文案。 */
 const COLLISION_NOTIFICATION = '节点在目标位置与已有节点碰撞，无法放置。'
@@ -104,6 +113,7 @@ export function createMoveNodeTool(): MoveNodeToolAPI {
 
         // 工具已停用：丢弃未完成的回弹补间，直接收敛到真实图
         stopNodeMotion()
+        clearGraphSizeTransition(SIZE_OWNER)
         revokeVisuals()
         if (graphStore.graphView) {
             syncFromGraphData(graphStore.graphView)
@@ -149,7 +159,7 @@ export function createMoveNodeTool(): MoveNodeToolAPI {
 
         // 预览、碰撞校验与提交统一用按压坐标
         const preview = previewMoveNode(graphStore.graphView, pickedNodeId, desiredPosition)
-        syncFromGraphData(preview.previewGraph)
+        showPreviewGraph(preview.previewGraph)
         declareMoveVisuals(pickedNodeId, preview.collides)
 
         // 调引擎 moveNode 生成提交操作
@@ -178,6 +188,12 @@ export function createMoveNodeTool(): MoveNodeToolAPI {
             pickedNodeId = null
             isPicked.value = false
             collisionMessage.value = null
+
+            // 等 projection watch 用新图刷新 graph-size 声明后再撤销预览尺寸，避免回退到旧图尺寸
+            await nextTick()
+            if (pickedNodeId === null) {
+                clearGraphSizeTransition(SIZE_OWNER)
+            }
         }
     }
 
@@ -199,8 +215,20 @@ export function createMoveNodeTool(): MoveNodeToolAPI {
 
         const { previewGraph, collides } = previewMoveNode(graphStore.graphView, pickedNodeId, pos)
 
-        syncFromGraphData(previewGraph)
+        showPreviewGraph(previewGraph)
         declareMoveVisuals(pickedNodeId, collides)
+    }
+
+    /** 先声明预览图尺寸再同步投影，保证边宽随预览位置实时更新。 */
+    function showPreviewGraph(previewGraph: GraphData): void {
+        declareGraphSizeTransition(SIZE_OWNER, previewGraph, { motion: false })
+        syncFromGraphData(previewGraph)
+    }
+
+    /** 撤销预览尺寸声明并把画布切回已提交的真实图。 */
+    function restoreCommittedGraph(graph: GraphData): void {
+        clearGraphSizeTransition(SIZE_OWNER)
+        syncFromGraphData(graph)
     }
 
     // ── 取消拾取 ──
@@ -221,10 +249,13 @@ export function createMoveNodeTool(): MoveNodeToolAPI {
         isPicked.value = false
         collisionMessage.value = null
 
-        if (!graph) return
+        if (!graph) {
+            clearGraphSizeTransition(SIZE_OWNER)
+            return
+        }
 
         if (!from) {
-            syncFromGraphData(graph)
+            restoreCommittedGraph(graph)
             return
         }
 
@@ -295,7 +326,7 @@ export function createMoveNodeTool(): MoveNodeToolAPI {
             onFrame: (position) => {
                 const { previewGraph, collides } = previewMoveNodeStep(workingGraph, nodeId, position)
                 workingGraph = previewGraph
-                syncFromGraphData(previewGraph)
+                showPreviewGraph(previewGraph)
                 declareMoveVisuals(nodeId, collides)
             },
             onDone: () => {
@@ -319,7 +350,7 @@ export function createMoveNodeTool(): MoveNodeToolAPI {
         const realNode = graph.nodes.find((node) => node.id === nodeId)
         const to = realNode?.position
         if (!to) {
-            syncFromGraphData(graph)
+            restoreCommittedGraph(graph)
             return
         }
 
@@ -331,12 +362,14 @@ export function createMoveNodeTool(): MoveNodeToolAPI {
             onFrame: (position) => {
                 const { previewGraph } = previewMoveNodeStep(workingGraph, nodeId, position)
                 workingGraph = previewGraph
-                syncFromGraphData(previewGraph)
+                showPreviewGraph(previewGraph)
             },
             onDone: () => {
                 nodeMotion = null
                 if (graphStore.graphView) {
-                    syncFromGraphData(graphStore.graphView)
+                    restoreCommittedGraph(graphStore.graphView)
+                } else {
+                    clearGraphSizeTransition(SIZE_OWNER)
                 }
             },
         })
