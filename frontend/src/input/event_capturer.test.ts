@@ -717,4 +717,47 @@ describe('event_capturer', () => {
             button.remove()
         }
     })
+
+    test('模态对话框内/打开期间键盘事件不派发给画布，关闭后快捷键恢复', () => {
+        const dialog = document.createElement('div')
+        dialog.setAttribute('role', 'dialog')
+        dialog.setAttribute('aria-modal', 'true')
+        dialog.setAttribute('tabindex', '-1')
+        document.body.append(dialog)
+
+        try {
+            const escape = keyboardEvent('keydown', 'Escape')
+            dialog.dispatchEvent(escape)
+            expect(harness.events).toHaveLength(0)
+            expect(escape.defaultPrevented).toBe(false)
+
+            dialog.dispatchEvent(keyboardEvent('keydown', 'z', { ctrlKey: true }))
+            dialog.dispatchEvent(keyboardEvent('keydown', 'd'))
+            // 焦点逃出对话框时，只要模态仍打开也暂停画布快捷键
+            window.dispatchEvent(keyboardEvent('keydown', 'e'))
+            expect(harness.events).toHaveLength(0)
+
+            dialog.remove()
+            window.dispatchEvent(keyboardEvent('keydown', 'd'))
+            expect(keys(eventsOfForm('press'))).toEqual(['d'])
+        } finally {
+            dialog.remove()
+        }
+    })
+
+    test('模态打开时释放修饰键仍被记账，但不派发键盘事件', () => {
+        window.dispatchEvent(keyboardEvent('keydown', 'Control'))
+        expect(useInputState().modifierState()).toBe('ctrl')
+
+        const dialog = document.createElement('div')
+        dialog.setAttribute('role', 'dialog')
+        document.body.append(dialog)
+        try {
+            dialog.dispatchEvent(keyboardEvent('keyup', 'Control'))
+            expect(useInputState().modifierState()).toBe('')
+            expect(eventsOfForm('release')).toHaveLength(0)
+        } finally {
+            dialog.remove()
+        }
+    })
 })

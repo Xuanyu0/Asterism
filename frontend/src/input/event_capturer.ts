@@ -14,10 +14,7 @@
 import type { DispatchedInput, EventSkeleton, Hit, PointerKey, Point, EventRuntimeData } from './types'
 
 import { useInputState } from './input_state'
-import { hitsEqual } from './utils'
-
-/** 模态对话框根与遮罩的识别选择器（仅用于覆盖层目标判定）。 */
-const MODAL_DIALOG_SELECTOR = '[role="dialog"], [aria-modal="true"], .import-dialog-overlay, .export-dialog-overlay'
+import { hitsEqual, isEventInModal, MODAL_DIALOG_SELECTOR } from './utils'
 
 /** 按声明顺序排列：位掩码差分与投递都按它遍历（左、中、右）。 */
 const BUTTON_ORDER: readonly PointerKey[] = ['left', 'middle', 'right']
@@ -188,6 +185,7 @@ export function attachEventCapturer(dependencies: CapturerDependencies): Capture
     }
 
     function handleKeyDown(event: KeyboardEvent): void {
+        if (isEventInModal(event)) return
         if (isControlTarget(event.target)) return
 
         const key = normalizeKey(event.key)
@@ -209,6 +207,7 @@ export function attachEventCapturer(dependencies: CapturerDependencies): Capture
 
         // 修饰键记账不受控件守卫限制：焦点进入输入框后，仍要能摘掉画布按下时留下的修饰键
         if (isModifierKey(key)) inputState.releaseModifier(key)
+        if (isEventInModal(event)) return
         if (isControlTarget(event.target)) return
 
         const sample = sampleFromState()

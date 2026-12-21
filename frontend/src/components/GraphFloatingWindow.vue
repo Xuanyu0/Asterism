@@ -92,6 +92,7 @@ import { computed, watch, ref, onBeforeUnmount, nextTick } from 'vue'
 import { useToolMediator } from '@/feature-tools/mediator'
 import { useFloatingWindow } from '@/composables/useFloatingWindow'
 import { useRenderer } from '@/cytoscape/useRenderer'
+import { isEventInModal } from '@/input/utils'
 
 import type { ComponentPublicInstance } from 'vue'
 import type { NodeData, EdgeData, KnowledgeNodeData } from '@my-project/graph-engine'
@@ -273,6 +274,8 @@ function cancel(): void {
  * 都与无窗时一致；同一次手势因此可以既保存当前窗、又响应被点的控件或元素。
  */
 function onOutsidePointerDown(event: PointerEvent): void {
+    // 模态对话框打开时，窗外按下不触发保存
+    if (isEventInModal(event)) return
     if (isInsideWindow(event.target)) return
 
     // 右键走 contextmenu 取消，不能当成保存
@@ -283,6 +286,8 @@ function onOutsidePointerDown(event: PointerEvent): void {
 
 /** 窗外的右键：取消编辑。 */
 function onOutsideContextmenu(event: MouseEvent): void {
+    // 模态对话框打开时，窗外右键不触发取消，也不拦事件
+    if (isEventInModal(event)) return
     if (isInsideWindow(event.target)) return
 
     event.preventDefault()
@@ -307,6 +312,9 @@ const labelInputEl = ref<HTMLTextAreaElement | null>(null)
  * 窗开着时的确认/取消键。捕获阶段拦截，避免导航卡片的文档级 Esc 再关侧栏。
  */
 function onWindowKeydown(event: KeyboardEvent): void {
+    // 模态对话框打开时让出键盘：Esc / Enter 由对话框自身处理，不确认也不取消
+    if (isEventInModal(event)) return
+
     // 输入法选字中的 Enter 是选定候选，不是确认
     if (event.isComposing) return
 
