@@ -235,3 +235,37 @@ test('视口被外部复位后：虚拟级别跟随真实级别，不再冻结�
     expect(camera.current()).toBeGreaterThan(1)
     expect(camera.current()).toBeLessThan(2)
 })
+
+test('zoomByDelta 返回钳制后的目标缩放：放大、缩回到端点', () => {
+    const camera = fakeCamera()
+
+    const enlarged = camera.viewport.zoomByDelta(-100, ANCHOR)
+    expect(enlarged).toBeGreaterThan(1)
+    expect(enlarged).toBeLessThan(2)
+    // 返回目标级别，而当前显示级别仍在缓动起点
+    expect(camera.current()).toBe(1)
+
+    for (let i = 0; i < 100; i++) camera.viewport.zoomByDelta(-100, ANCHOR)
+    settle()
+    expect(camera.current()).toBe(2)
+    expect(camera.viewport.zoomByDelta(-100, ANCHOR)).toBe(2)
+    expect(camera.viewport.getTargetZoom()).toBe(2)
+
+    const reduced = camera.viewport.zoomByDelta(100, ANCHOR)
+    expect(reduced).toBeLessThan(2)
+    expect(reduced).toBeGreaterThan(0.5)
+
+    for (let i = 0; i < 100; i++) camera.viewport.zoomByDelta(100, ANCHOR)
+    settle()
+    expect(camera.current()).toBe(0.5)
+    expect(camera.viewport.zoomByDelta(100, ANCHOR)).toBe(0.5)
+    expect(camera.viewport.getTargetZoom()).toBe(0.5)
+})
+
+test('zoomByDelta(0) 返回当前目标缩放，不排帧', () => {
+    const camera = fakeCamera()
+
+    const target = camera.viewport.zoomByDelta(-100, ANCHOR)
+    expect(camera.viewport.zoomByDelta(0, ANCHOR)).toBe(target)
+    expect(camera.viewport.getTargetZoom()).toBe(target)
+})

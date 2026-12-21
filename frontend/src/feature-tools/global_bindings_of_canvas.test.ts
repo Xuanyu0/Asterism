@@ -64,18 +64,26 @@ beforeEach(() => {
 
 function fakeViewport(initialZoom = 1): {
     viewport: Viewport
-    zoomByDelta: ReturnType<typeof vi.fn<(delta: number, anchor: Point) => void>>
+    zoomByDelta: ReturnType<typeof vi.fn<(delta: number, anchor: Point) => number>>
     beginPan: ReturnType<typeof vi.fn<(position: Point) => void>>
     endPan: ReturnType<typeof vi.fn<() => void>>
     setZoom: (level: number) => void
 } {
     let zoom = initialZoom
-    const zoomByDelta = vi.fn<(delta: number, anchor: Point) => void>()
+    const zoomByDelta = vi.fn<(delta: number, anchor: Point) => number>()
     const beginPan = vi.fn<(position: Point) => void>()
     const endPan = vi.fn<() => void>()
 
     return {
-        viewport: { getZoom: () => zoom, isPanning: () => false, beginPan, followPan: vi.fn(), endPan, zoomByDelta },
+        viewport: {
+            getZoom: () => zoom,
+            getTargetZoom: () => zoom,
+            isPanning: () => false,
+            beginPan,
+            followPan: vi.fn(),
+            endPan,
+            zoomByDelta,
+        },
         zoomByDelta,
         beginPan,
         endPan,
@@ -193,16 +201,36 @@ test('滚轮绑定：锚点取自观测的渲染坐标，模型坐标不参与',
     expect(zoomByDelta).toHaveBeenCalledWith(100, { x: 7, y: 9 })
 })
 
-test('滚轮绑定：缩放完成后经锚定指针反馈入口呈现整数百分比', () => {
-    const { viewport, setZoom, zoomByDelta } = fakeViewport(1)
+test('滚轮绑定：反馈显示目标缩放而非缓动前旧级别', () => {
+    const { viewport, zoomByDelta } = fakeViewport(1)
     const [, , , wheel] = createGlobalBindingsOfCanvas({ viewport })
-    zoomByDelta.mockImplementation(() => setZoom(1.234))
+    zoomByDelta.mockReturnValue(1.234)
 
     wheel?.run(observe({ wheelDelta: 100 }))
 
     expect(zoomByDelta).toHaveBeenCalledTimes(1)
     expect(fakePresentPointerFeedback).toHaveBeenCalledTimes(1)
     expect(fakePresentPointerFeedback).toHaveBeenCalledWith('123%')
+})
+
+test('滚轮放大：反馈显示钳制后的目标缩放百分比', () => {
+    const { viewport, zoomByDelta } = fakeViewport(1)
+    const [, , , wheel] = createGlobalBindingsOfCanvas({ viewport })
+    zoomByDelta.mockReturnValue(1.5)
+
+    wheel?.run(observe({ wheelDelta: -120 }))
+
+    expect(fakePresentPointerFeedback).toHaveBeenCalledWith('150%')
+})
+
+test('滚轮缩回：反馈显示钳制后的目标缩放百分比', () => {
+    const { viewport, zoomByDelta } = fakeViewport(2)
+    const [, , , wheel] = createGlobalBindingsOfCanvas({ viewport })
+    zoomByDelta.mockReturnValue(0.75)
+
+    wheel?.run(observe({ wheelDelta: 120 }))
+
+    expect(fakePresentPointerFeedback).toHaveBeenCalledWith('75%')
 })
 
 test('右键单击：节点上的单击也退出工具，一次单击只退出一次', () => {

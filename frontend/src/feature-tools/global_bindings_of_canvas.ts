@@ -42,8 +42,8 @@ export function createGlobalBindingsOfCanvas(dependencies: GlobalBindingsOfCanva
         onPointer('middle', 'release', { modifiers: '*', run: () => dependencies.viewport.endPan() }),
         // 平移：指针被系统中止 / 捕获丢失 / 窗口失焦，结束会话
         onPointer('middle', 'abort', { modifiers: '*', run: () => dependencies.viewport.endPan() }),
-        // 缩放：按滚动量与指针锚点改级别，并在指针旁显示整数百分比
-        onWheel({ run: (data) => { dependencies.viewport.zoomByDelta(data.pointer.wheelDelta, data.pointer.renderedPosition); presentPointerFeedback(`${Math.round(dependencies.viewport.getZoom() * 100)}%`) } }),
+        // 缩放：按滚动量与指针锚点改级别，并在指针旁显示钳制后的目标整数百分比
+        onWheel({ run: (data) => { const targetZoom = dependencies.viewport.zoomByDelta(data.pointer.wheelDelta, data.pointer.renderedPosition); presentPointerFeedback(`${Math.round(targetZoom * 100)}%`) } }),
 
         // 操作回溯绑定
         // Ctrl+Z：撤销最近一次操作
