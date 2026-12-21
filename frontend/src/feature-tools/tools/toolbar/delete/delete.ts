@@ -123,19 +123,21 @@ export function createDeleteTool(): DeleteToolAPI {
     async function executeDeleteNode(nodeId: NodeId): Promise<void> {
         clearHoverHighlight()
 
-        if (!graphStore.graphView) return
+        const graphView = graphStore.graphView
+        if (!graphView) return
 
-        const node = graphStore.graphView.nodes.find((n) => n.id === nodeId)
+        const node = graphView.nodes.find((n) => n.id === nodeId)
         if (!node) return // 防御：节点已不在图中，正常不可达
 
         // 抽象节点走引擎 deleteAbstractNode 递归删除整棵子图树；非抽象走普通 delete_node
         if (node.role === 'knowledge' && deriveNodeForm(node) === 'abstract') {
             const result = deleteAbstractNode({
+                graphId: graphView.id,
                 nodeId,
                 registry: graphStore.graphRegistry,
             })
             if (result.issues.some((issue) => issue.severity === 'error')) {
-                // 防御：正常不可达（TARGET_NOT_FOUND / NOT_ABSTRACT）
+                // 防御：正常不可达（GRAPH_NOT_FOUND / TARGET_NOT_FOUND / NOT_ABSTRACT）
                 console.warn(`[delete] 抽象节点删除被拒绝：${nodeId}`)
                 return
             }

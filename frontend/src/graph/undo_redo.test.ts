@@ -974,6 +974,7 @@ describe('图级操作（add_graph / delete_graph）与视图一致性', () => {
 
         // 07.3 compose 输出 → commitBatchToGraphs 提交（delete 工具未来分发路径）
         const result = deleteAbstractNode({
+            graphId: G0,
             nodeId: 'A' as NodeId,
             registry: store.graphRegistry,
         })
