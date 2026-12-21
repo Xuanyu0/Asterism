@@ -110,8 +110,12 @@ export function internalize(params: InternalizeParams): {
 
     const resolvedNodes: ResolvedNode[] = []
     const notFoundIds: string[] = []
+    const seenNodeIds = new Set<NodeId>()
 
     for (const nodeId of nodeIds) {
+        if (seenNodeIds.has(nodeId)) continue
+        seenNodeIds.add(nodeId)
+
         const found = findNodeInGraphOrChildGraphs(nodeId, parentGraph, lookupGraph)
         if (found) {
             resolvedNodes.push(found)
@@ -163,6 +167,9 @@ export function internalize(params: InternalizeParams): {
     opsByGraph.set(commonLayer.id, [])
     graphByOps.set(commonLayer.id, commonLayer)
 
+    const deletedEdgeKeys = new Set<string>()
+    const deletedNodeKeys = new Set<string>()
+
     function pushOp(graph: GraphData, op: AtomicOperationInGraph): void {
         if (!opsByGraph.has(graph.id)) {
             opsByGraph.set(graph.id, [])
@@ -171,47 +178,62 @@ export function internalize(params: InternalizeParams): {
         opsByGraph.get(graph.id)!.push(op)
     }
 
-    // 1. 引用节点：直接 delete_node（在对应图中删除）
-    for (const rn of referenceNodes) {
-        pushOp(rn.graph, { type: 'delete_node', nodeId: rn.node.id })
+    function pushDeleteEdge(graph: GraphData, edgeId: string): void {
+        const key = `${graph.id}\u0000${edgeId}`
+        if (deletedEdgeKeys.has(key)) return
+        deletedEdgeKeys.add(key)
+        pushOp(graph, { type: 'delete_edge', edgeId })
     }
 
-    // 2. 原子/抽象知识节点：先删边，再删节点
+    function pushDeleteNode(graph: GraphData, nodeId: NodeId): void {
+        const key = `${graph.id}\u0000${nodeId}`
+        if (deletedNodeKeys.has(key)) return
+        deletedNodeKeys.add(key)
+        pushOp(graph, { type: 'delete_node', nodeId })
+    }
+
+    // 1. 所有删边先于删节点：共享边去重，避免 delete_node 级联先删掉显式要删的边
     for (const kn of knowledgeNodes) {
         const nodeId = kn.node.id
         const graph = kn.graph
 
-        // 删除连接到该节点的所有边
-        const connectedEdges = graph.edges.filter((edge) => edge.source === nodeId || edge.target === nodeId)
-        for (const edge of connectedEdges) {
-            pushOp(graph, { type: 'delete_edge', edgeId: edge.id })
-        }
-
-        // 抽象节点：递归清理子图
-        if (kn.node.role === 'knowledge' && deriveNodeForm(kn.node) === 'abstract') {
-            const childGraph = kn.node.childGraphId ? lookupGraph(kn.node.childGraphId) : undefined
-
-            if (childGraph) {
-                // 删除子图内所有普通边
-                for (const edge of childGraph.edges) {
-                    pushOp(childGraph, { type: 'delete_edge', edgeId: edge.id })
-                }
-
-                // 删除子图内所有沟通节点
-                const commNodes = childGraph.nodes.filter(
-                    (node) => node.role === 'reference' && node.referenceKind === 'communication',
-                )
-                for (const commNode of commNodes) {
-                    pushOp(childGraph, {
-                        type: 'delete_node',
-                        nodeId: commNode.id,
-                    })
-                }
+        for (const edge of graph.edges) {
+            if (edge.source === nodeId || edge.target === nodeId) {
+                pushDeleteEdge(graph, edge.id)
             }
         }
 
-        // 删除节点本身
-        pushOp(graph, { type: 'delete_node', nodeId })
+        if (kn.node.role === 'knowledge' && deriveNodeForm(kn.node) === 'abstract') {
+            const childGraph = kn.node.childGraphId ? lookupGraph(kn.node.childGraphId) : undefined
+            if (childGraph) {
+                for (const edge of childGraph.edges) {
+                    pushDeleteEdge(childGraph, edge.id)
+                }
+            }
+        }
+    }
+
+    // 2. 引用节点与子图沟通节点
+    for (const rn of referenceNodes) {
+        pushDeleteNode(rn.graph, rn.node.id)
+    }
+
+    for (const kn of knowledgeNodes) {
+        if (kn.node.role === 'knowledge' && deriveNodeForm(kn.node) === 'abstract') {
+            const childGraph = kn.node.childGraphId ? lookupGraph(kn.node.childGraphId) : undefined
+            if (childGraph) {
+                for (const commNode of childGraph.nodes) {
+                    if (commNode.role === 'reference' && commNode.referenceKind === 'communication') {
+                        pushDeleteNode(childGraph, commNode.id)
+                    }
+                }
+            }
+        }
+    }
+
+    // 3. 知识节点本身
+    for (const kn of knowledgeNodes) {
+        pushDeleteNode(kn.graph, kn.node.id)
     }
 
     // ── 收集所有需要迁入常识层的知识节点 ──
