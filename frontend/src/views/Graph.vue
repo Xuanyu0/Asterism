@@ -25,6 +25,7 @@ import { loadRenderHintDismissed, saveRenderHintDismissed } from '@/persistence'
 
 import { useRenderer } from '@/cytoscape/useRenderer.ts'
 import { useCanvasFocus } from '@/composables/useCanvasFocus'
+import { useFloatingWindow } from '@/composables/useFloatingWindow'
 
 import { declareFocusStyle } from '@/feature-tools/capabilities/visual-effect/declare_styles'
 import { attachGraphViewProjection, releaseGraphViewProjection } from '@/feature-tools/graph_view_projection'
@@ -161,11 +162,11 @@ onMounted(async () => {
 })
 
 /**
- * 切图或注册表外部替换后停用当前工具，清空其选中集。
+ * 切图或注册表外部替换后停用当前工具并关闭浮空窗，放弃旧图未提交的编辑、草稿与预览。
  *
  * @remarks
  * 同 ID 导入不改变 graphView.id，故同时监听 graphRegistryRevision；
- * 普通提交不递增该修订号，不会误触发。
+ * 普通提交不递增该修订号，不会误触发。图被清空时只关闭浮空窗。
  *
  * @todo
  * 考虑后续寻找更好的架构承接点
@@ -174,9 +175,12 @@ watch(
     [() => graphStore.graphView?.id ?? null, () => graphStore.graphRegistryRevision],
     ([newGraphId]) => {
         if (newGraphId === null) {
+            // 图被清空：关闭浮空窗，放弃旧图未提交的编辑
+            useFloatingWindow().close()
             return
         }
 
+        // 旧工具持有上一张图的节点 ID / 旧修订数据；停用同时会关闭浮空窗
         mediator.deactivate()
     },
     { flush: 'sync' },

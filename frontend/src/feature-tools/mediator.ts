@@ -31,10 +31,10 @@ export interface ToolMediatorAPI {
     /** 默认工具的 handler，并为浮空窗提供数据。 */
     defaultHandler: ToolHandler
 
-    /** 激活指定工具；激活新工具前自动取消当前激活的工具（互斥）。未注册 id 回退默认工具。 */
+    /** 激活指定工具；激活新工具前自动取消当前激活的工具（互斥）并关闭浮空窗。未注册 id 回退默认工具。 */
     activate(id: ToolId): void
 
-    /** 取消当前激活的工具，回到默认工具。 */
+    /** 取消当前激活的工具，回到默认工具并关闭浮空窗。 */
     deactivate(): void
 
     /** 注册一个工具注册项；只校验绑定表齐全，冲突校验由 {@link assertBindingConflicts} 统一完成。 */
@@ -155,6 +155,9 @@ export function createMediator(): ToolMediatorAPI {
         baseline.handler.activate()
         activeToolId.value = 'default'
         activeHandler.value = baseline.handler
+
+        // 回到默认工具时放弃未提交的浮空窗编辑（含切图 watcher 触发的停用）
+        useFloatingWindow().close()
     }
 
     function register(id: ToolId, entry: ToolEntry): void {

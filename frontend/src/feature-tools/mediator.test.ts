@@ -8,6 +8,7 @@
 
 import { useGraphStore, resetGraphStoreForTests } from '@/graph/graph_store'
 import { useLifecycle } from '@/graph/use-case/useLifecycle'
+import { useFloatingWindow } from '@/composables/useFloatingWindow'
 import { commitGraphs } from '@/persistence'
 import * as medium from '@/persistence/medium/indexed_db'
 import { createGoldenTestGraphV2 } from '@/dev/test_case_factory'
@@ -109,6 +110,16 @@ describe('useToolMediator 激活/取消', () => {
     test('初始化即激活 default（不存在"无工具"状态）', () => {
         expect(mediator.activeToolId.value).toBe('default')
         expect(mediator.activeHandler.value.id).toBe('default')
+    })
+
+    test('deactivate 关闭浮空窗并放弃未提交编辑', () => {
+        const node = useGraphStore().graphView!.nodes[0]!
+        const floatingWindow = useFloatingWindow()
+        floatingWindow.open(node)
+
+        mediator.deactivate()
+
+        expect(floatingWindow.floatingData.value).toBeNull()
     })
 
     test('activate 未注册 id 回退 default（不进入"无工具"状态）', () => {
