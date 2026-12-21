@@ -22,7 +22,7 @@ import type {
     CollapseDependencyOperation,
     ExpandDependencyOperation,
 } from '../types/atomic_operations'
-import { findReferenceNodesPointingTo } from './utils/traversal'
+import { collectLabelSyncTargets, findReferenceNodesPointingTo } from './utils/traversal'
 
 /**
  * 构造单步图内操作的逆操作序列。
@@ -154,12 +154,24 @@ function createReversalForUpdateNode(graph: GraphData, operation: UpdateNodeOper
         throw new Error(`createReversalInGraph: update_node 目标节点不存在: ${operation.node.id}`)
     }
 
-    const inverse: UpdateNodeOperation = {
-        type: 'update_node',
-        node: structuredClone(oldNode),
+    // 捕获目标与标签实际会变化的同图同步节点旧状态：撤销逐节点恢复各自旧标签与旧时间戳
+    const affectedNodes = [
+        oldNode,
+        ...collectLabelSyncTargets(graph, operation.node).filter((node) => node.label !== operation.node.label),
+    ]
+    const seenIds = new Set<string>()
+    const inverses: UpdateNodeOperation[] = []
+
+    for (const node of affectedNodes) {
+        if (seenIds.has(node.id)) continue
+        seenIds.add(node.id)
+        inverses.push({
+            type: 'update_node',
+            node: structuredClone(node),
+        })
     }
 
-    return [inverse]
+    return inverses
 }
 
 function createReversalForUpdateEdge(graph: GraphData, operation: UpdateEdgeOperation): AtomicOperationInGraph[] {

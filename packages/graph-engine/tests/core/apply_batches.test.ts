@@ -787,3 +787,129 @@ describe('G01 add_graph 排除已存在图 ID', () => {
         expect(reversal).toContainEqual({ type: 'delete_graph', graph: child })
     })
 })
+
+// ═══════════ G07：同图标签双向同步与跨图边界 ═══════════
+
+describe('G07 同图标签同步', () => {
+    test('改源与改引用同步，按日志撤销逐步恢复双方旧标签', () => {
+        const sourceNode = createNode({ id: 'src' as NodeId, graphId: G, label: 'a' })
+        const refNode = createNode({
+            id: 'r' as NodeId,
+            graphId: G,
+            role: 'reference',
+            referenceKind: 'communication',
+            sourceGraphId: G,
+            sourceNodeId: 'src' as NodeId,
+            label: 'a',
+        })
+        const graph = assembleGraph({ id: G, nodes: [sourceNode, refNode], edges: [] })
+        const labelsOf = (registry: GraphRegistry): [string, string] => {
+            const nodes = registry.get(G)!.nodes
+            return [nodes.find((node) => node.id === 'src')!.label, nodes.find((node) => node.id === 'r')!.label]
+        }
+
+        const r1 = applyBatches(
+            makeRegistry(graph),
+            [
+                {
+                    kind: 'inGraph',
+                    graph,
+                    operations: [{ type: 'update_node', node: { ...sourceNode, label: 'NEW' } }],
+                },
+            ],
+            { executedAt: TEST_NOW },
+        )
+        expect(r1.validation.valid).toBe(true)
+        expect(labelsOf(r1.registry)).toEqual(['NEW', 'NEW'])
+
+        const graphAfterSourceEdit = r1.registry.get(G)!
+        const refAfterSourceEdit = graphAfterSourceEdit.nodes.find((node) => node.id === 'r')!
+        const r2 = applyBatches(
+            r1.registry,
+            [
+                {
+                    kind: 'inGraph',
+                    graph: graphAfterSourceEdit,
+                    operations: [
+                        {
+                            type: 'update_node',
+                            node: { ...refAfterSourceEdit, label: 'THIRD' },
+                        },
+                    ],
+                },
+            ],
+            { executedAt: TEST_NOW },
+        )
+        expect(r2.validation.valid).toBe(true)
+        expect(labelsOf(r2.registry)).toEqual(['THIRD', 'THIRD'])
+
+        const undoRefBatches: OperationBatch[] = r2.reversalBatches.map((item) => ({
+            kind: 'inGraph',
+            graph: r2.registry.get(item.graphId)!,
+            operations: item.operations as AtomicOperationInGraph[],
+        }))
+        const undoRef = applyBatches(r2.registry, undoRefBatches, { executedAt: TEST_NOW })
+        expect(undoRef.validation.valid).toBe(true)
+        expect(labelsOf(undoRef.registry)).toEqual(['NEW', 'NEW'])
+
+        const undoSourceBatches: OperationBatch[] = r1.reversalBatches.map((item) => ({
+            kind: 'inGraph',
+            graph: r1.registry.get(item.graphId)!,
+            operations: item.operations as AtomicOperationInGraph[],
+        }))
+        const undoSource = applyBatches(undoRef.registry, undoSourceBatches, { executedAt: TEST_NOW })
+        expect(undoSource.validation.valid).toBe(true)
+        expect(labelsOf(undoSource.registry)).toEqual(['a', 'a'])
+    })
+
+    test('跨图引用更新不穿透源图，撤销仅恢复本图', () => {
+        const ROOT = 'cross-root' as GraphId
+        const CHILD = 'cross-child' as GraphId
+        const sourceNode = createNode({ id: 'src' as NodeId, graphId: ROOT, label: 'b' })
+        const refNode = createNode({
+            id: 'r' as NodeId,
+            graphId: CHILD,
+            role: 'reference',
+            referenceKind: 'communication',
+            sourceGraphId: ROOT,
+            sourceNodeId: 'src' as NodeId,
+            label: 'b',
+        })
+        const rootGraph = assembleGraph({ id: ROOT, nodes: [sourceNode], edges: [] })
+        const childGraph = assembleGraph({
+            id: CHILD,
+            kind: 'subgraph',
+            parentGraphId: ROOT,
+            ownerNodeId: 'src' as NodeId,
+            nodes: [refNode],
+            edges: [],
+        })
+
+        const result = applyBatches(
+            makeRegistry(rootGraph, childGraph),
+            [
+                {
+                    kind: 'inGraph',
+                    graph: childGraph,
+                    operations: [{ type: 'update_node', node: { ...refNode, label: 'changed' } }],
+                },
+            ],
+            { executedAt: TEST_NOW },
+        )
+
+        expect(result.validation.valid).toBe(true)
+        expect(result.registry.get(CHILD)!.nodes[0]!.label).toBe('changed')
+        expect(result.registry.get(ROOT)!.nodes[0]!.label).toBe('b')
+        expect(result.reversalBatches.every((item) => item.graphId === CHILD)).toBe(true)
+
+        const undoBatches: OperationBatch[] = result.reversalBatches.map((item) => ({
+            kind: 'inGraph',
+            graph: result.registry.get(item.graphId)!,
+            operations: item.operations as AtomicOperationInGraph[],
+        }))
+        const undone = applyBatches(result.registry, undoBatches, { executedAt: TEST_NOW })
+        expect(undone.validation.valid).toBe(true)
+        expect(undone.registry.get(CHILD)!.nodes[0]!.label).toBe('b')
+        expect(undone.registry.get(ROOT)!.nodes[0]!.label).toBe('b')
+    })
+})

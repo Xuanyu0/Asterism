@@ -17,7 +17,7 @@
 
 import type { GraphData, NodeId } from '../types/graph_data'
 import type { AtomicOperationInGraph } from '../types/atomic_operations'
-import { collectDependencyNodeIds, findReferenceNodesPointingTo } from './utils/traversal'
+import { collectDependencyNodeIds, collectLabelSyncTargets, findReferenceNodesPointingTo } from './utils/traversal'
 
 /**
  * 图内原子操作路由：按 type 分派到对应 executeXxx。
@@ -207,10 +207,11 @@ function executeDeleteEdge(
 }
 
 /**
- * 更新一个节点的数据（含引用节点穿透）。
+ * 更新一个节点的数据（含同图引用标签双向同步）。
  *
  * @remarks
- * 完全替换匹配节点（不是增量合并）。引用节点 label 同步回源节点 label；
+ * 完全替换匹配节点（不是增量合并）。改源同步同图引用 label，改引用同步同图源与兄弟引用 label；
+ * 同步目标标签已相同时不写 label 与 updatedAt；跨图引用不穿透（超出本次局部范围），
  * contextSummary 不穿透（启发节点独立修改）。
  */
 function executeUpdateNode(
@@ -219,28 +220,19 @@ function executeUpdateNode(
     executedAt: string,
 ): GraphData {
     const updatedAt = resolveObjectTimestamp(executedAt, operation.node.updatedAt)
+    const syncTargetIds = new Set(collectLabelSyncTargets(graph, operation.node).map((node) => node.id))
 
-    let nodes = graph.nodes.map((node) => {
-        if (node.id !== operation.node.id) return node
-
-        return { ...operation.node, updatedAt }
-    })
-
-    // 引用节点穿透：label 同步到源节点。
-    // 启发节点的 contextSummary 独立修改，不穿透。
-    if (operation.node.role === 'reference' && operation.node.sourceGraphId === graph.id) {
-        const refNode = operation.node
-        const sourceNodeIdx = nodes.findIndex((node) => node.id === refNode.sourceNodeId)
-
-        if (sourceNodeIdx >= 0 && nodes[sourceNodeIdx]) {
-            nodes[sourceNodeIdx] = {
-                ...nodes[sourceNodeIdx],
-                label: refNode.label,
-                // 穿透是图内一致性同步，快照不携带源节点旧值，updatedAt 一律 executedAt
-                updatedAt: executedAt,
-            }
+    const nodes = graph.nodes.map((node) => {
+        if (node.id === operation.node.id) {
+            return { ...operation.node, updatedAt }
         }
-    }
+
+        if (syncTargetIds.has(node.id) && node.label !== operation.node.label) {
+            return { ...node, label: operation.node.label, updatedAt: executedAt }
+        }
+
+        return node
+    })
 
     return {
         ...graph,
