@@ -105,6 +105,7 @@ export interface GraphImportAPI {
      * 应用变只读且不可恢复。
      *
      * 不切图、不刷新导航：成功后的列表刷新由 UI 层负责。
+     * 成功后清空操作日志与 redo 栈：当前为全局单日志，临时整体清空。
      *
      * @param file - 用户选择的信封文件
      * @returns 导入成功 `{ ok: true }`；失败 `{ ok: false, reason }`（不抛异常）
@@ -183,6 +184,12 @@ function createGraphImport(): GraphImportAPI {
                 if (store.baseValidationResult !== null) {
                     return reportStorageFailure('unknown')
                 }
+
+                // 临时补丁：当前操作日志是全局单份，不区分根图谱；
+                // 导入覆盖后清空撤销/重做，防止旧整图逆元快照在后续 undo 时覆盖新数据。
+                // 待历史日志与图数据绑定持久化并纳入导入导出后，可改为按受影响根图失效。
+                store.operationLog = { entries: [], cursor: -1 }
+                store.redoStack = []
 
                 return { ok: true }
             } catch (error) {

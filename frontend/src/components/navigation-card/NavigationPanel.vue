@@ -13,10 +13,10 @@
  * 7. 导出选择弹窗为受控子组件：显隐（exportDialogVisible）与导出调用在本组件，
  *    弹窗只上报选中项与关闭。一次操作只导出一棵图谱树（规避浏览器连续多文件下载拦截）。
  * 8. 导入弹窗同为受控子组件：显隐（importDialogVisible）与预检 / 导入调用在本组件，
- *    弹窗只上报所选文件、确认与关闭。选文件后立即预检：覆盖警告成句后经 prop 下发
- *    （无冲突不显示）；导入成功后仅刷新根图谱列表，不强制切图；
- *    失败反馈经既有通道（storageError / lastValidationResult），不新开提示机制；
- *    预检失败不在选文件时上报，校验信息只在确认导入那一刻显示。
+ *    弹窗只上报所选文件、确认与关闭。选文件后立即预检：预检中 / 预检失败 / 覆盖警告
+ *    经 prop 下发（无冲突不显示）；仅最新一次预检完成才允许确认，过期结果丢弃；
+ *    预检失败显示原因并允许重选；导入成功后仅刷新根图谱列表，不强制切图；
+ *    导入失败反馈经既有通道（storageError / lastValidationResult），不新开提示机制。
  */
 
 import { ref, computed, onMounted, nextTick } from 'vue'
@@ -184,11 +184,18 @@ async function openExportDialog(): Promise<void> {
     exportDialogVisible.value = true
 }
 
-/** 打开导入弹窗：复位上次的覆盖警告，每次打开都是一次新的导入。 */
+/** 打开导入弹窗：作废在途预检，每次打开都是一次新的导入。 */
 function openImportDialog(): void {
     importInspectionSequence += 1
-    importOverwriteWarning.value = null
+    resetImportInspectionState()
     importDialogVisible.value = true
+}
+
+/** 关闭导入弹窗：作废在途预检并复位预检状态。 */
+function closeImportDialog(): void {
+    importInspectionSequence += 1
+    resetImportInspectionState()
+    importDialogVisible.value = false
 }
 
 // ── 图数据导出（模板 <GraphExportDialog>） ──
@@ -230,9 +237,18 @@ async function handleExportRootGraph(rootId: GraphId): Promise<void> {
 // 其余两类成因已在用例层落通道（invalid-registry → lastValidationResult；storage-failed →
 // storageError），此处不重复写入，见 reportFileLevelImportFailure 的 @remarks。
 const IMPORT_FAILURE_MESSAGES: Record<'unreadable-file' | 'malformed-json' | 'invalid-envelope', string> = {
-    'unreadable-file': '导入失败：无法读取所选文件',
-    'malformed-json': '导入失败：文件内容不是合法的 JSON',
-    'invalid-envelope': '导入失败：文件不是本应用导出的图数据',
+    'unreadable-file': '无法读取所选文件',
+    'malformed-json': '文件内容不是合法的 JSON',
+    'invalid-envelope': '文件不是本应用导出的图数据',
+}
+
+// 预检失败文案（含候选校验 invalid-registry，不引入完整 Schema 校验）
+const INSPECTION_FAILURE_MESSAGES: Record<ImportFailureReason, string> = {
+    'unreadable-file': '预检失败：无法读取所选文件',
+    'malformed-json': '预检失败：文件内容不是合法的 JSON',
+    'invalid-envelope': '预检失败：文件不是本应用导出的图数据',
+    'invalid-registry': '预检失败：图数据未通过注册表校验',
+    'storage-failed': '预检失败：未知存储错误',
 }
 
 const importDialogVisible = ref(false)
@@ -240,16 +256,23 @@ const importDialogVisible = ref(false)
 // 覆盖警告：预检发现覆盖冲突时成句（经弹窗 overwriteWarning prop 下发）；无冲突 / 预检失败为 null
 const importOverwriteWarning = ref<string | null>(null)
 
-// 预检时序号：新选文件 / 重新打开弹窗时递增；在途预检的过期结果一律丢弃
+// 预检中 / 预检失败原因：经弹窗 prop 控制确认可用性与失败提示
+const importInspectionPending = ref(false)
+const importInspectionError = ref<string | null>(null)
+
+// 预检序号：新选文件 / 重新打开或关闭弹窗时递增；在途预检的过期结果一律丢弃
 let importInspectionSequence = 0
+
+// 已通过最新一次预检的文件；null 表示无有效预检结果（预检中 / 失败 / 已复位）
+let inspectedImportFile: File | null = null
 
 /**
  * 预检所选文件（弹窗上报 selectFile 后的落地处理）。
  *
  * @remarks
  * 1. 预检只读、结果仅作提示：覆盖警告经 overwriteWarning 下发，null 表示不显示任何警告。
- * 2. 预检失败不做任何上报：此刻弹窗遮罩（z-index 1000）高于通知面板（998），
- *    上报会落在灰底上、不显眼；校验信息只在确认导入那一刻显示，失败上报全部留给 handleImportFile。
+ * 2. 预检期间置 pending，预检完成前确认按钮保持禁用；预检失败只在弹窗显示原因，
+ *    不写全局通道，校验信息留给确认路径按既有规则上报。
  * 3. 过期预检丢弃：期间又选了新文件或弹窗已关闭时，结果不落任何用户可见状态。
  *
  * @param file - 弹窗中刚选中的待导入文件
@@ -258,16 +281,27 @@ async function handleImportSelectFile(file: File): Promise<void> {
     if (!importDialogVisible.value) return
 
     const sequence = ++importInspectionSequence
-    importOverwriteWarning.value = null
+    resetImportInspectionState()
+    importInspectionPending.value = true
 
-    const inspection = await graphImport.inspectImportFile(file)
+    let inspection: Awaited<ReturnType<typeof graphImport.inspectImportFile>>
+    try {
+        inspection = await graphImport.inspectImportFile(file)
+    } catch {
+        if (sequence !== importInspectionSequence || !importDialogVisible.value) return
+        importInspectionPending.value = false
+        importInspectionError.value = INSPECTION_FAILURE_MESSAGES['storage-failed']
+        return
+    }
     if (sequence !== importInspectionSequence || !importDialogVisible.value) return
 
+    importInspectionPending.value = false
     if (!inspection.parsedResult) {
-        // 故意丢弃解析失败的原因：此刻不上报（见上 @remarks 第 2 点）
+        importInspectionError.value = INSPECTION_FAILURE_MESSAGES[inspection.reason]
         return
     }
 
+    inspectedImportFile = file
     importOverwriteWarning.value = composeImportOverwriteWarning(inspection.conflictedTitles)
 }
 
@@ -275,11 +309,12 @@ async function handleImportSelectFile(file: File): Promise<void> {
  * 导入一个信封文件（弹窗确认后的落地处理）。
  *
  * @remarks
- * 1. 先关弹窗并复位覆盖警告，再触发导入：失败反馈落在通知面板（z-index 998），
+ * 1. 只接受当前文件最新一次预检通过后的确认：在途 / 失败 / 已复位时无有效预检文件，直接忽略。
+ * 2. 先关弹窗并复位预检状态，再触发导入：失败反馈落在通知面板（z-index 998），
  *    不关弹窗会被遮罩盖住；预检提示随本次确认失效，下次打开重新预检。
- * 2. 已关弹窗后的重复确认直接忽略：同一次确认在淡出期内连点可能再报一次，忽略它才保证
+ * 3. 已关弹窗后的重复确认直接忽略：同一次确认在淡出期内连点可能再报一次，忽略它才保证
  *    一次确认只落一次导入（导入是覆盖写，重复执行会再写一遍同一份数据）。
- * 3. 失败反馈按成因分道，均用既有通道，不新开提示机制：文件层面三种经
+ * 4. 失败反馈按成因分道，均用既有通道，不新开提示机制：文件层面三种经
  *    reportFileLevelImportFailure 写 storageError，其余两类由用例层落通道（见该辅助）。
  *    选文件时的预检失败不上报，故本确认路径是本组件唯一的失败上报点。
  *
@@ -287,9 +322,9 @@ async function handleImportSelectFile(file: File): Promise<void> {
  */
 async function handleImportFile(file: File): Promise<void> {
     if (!importDialogVisible.value) return
+    if (inspectedImportFile !== file) return
 
-    importDialogVisible.value = false
-    importOverwriteWarning.value = null
+    closeImportDialog()
 
     const result = await graphImport.importGraphTree(file)
     if (result.ok) {
@@ -299,6 +334,16 @@ async function handleImportFile(file: File): Promise<void> {
 
     reportFileLevelImportFailure(result.reason)
 }
+
+/**
+ * 复位导入预检状态：覆盖警告 / 预检中 / 失败原因 / 已检文件。
+ */
+function resetImportInspectionState(): void {
+    importOverwriteWarning.value = null
+    importInspectionPending.value = false
+    importInspectionError.value = null
+}
+inspectedImportFile = null
 
 /**
  * 由冲突根图标题成句：无冲突 null；恰 1 棵给标题；多棵给首个 + 总数（不静默丢弃）。
@@ -441,9 +486,11 @@ function reportFileLevelImportFailure(reason: ImportFailureReason): void {
         <GraphImportDialog
             v-bind:visible="importDialogVisible"
             v-bind:overwrite-warning="importOverwriteWarning"
+            v-bind:inspection-pending="importInspectionPending"
+            v-bind:inspection-error="importInspectionError"
             v-on:select-file="handleImportSelectFile"
             v-on:import-file="handleImportFile"
-            v-on:close="importDialogVisible = false"
+            v-on:close="closeImportDialog"
         />
     </div>
 </template>
