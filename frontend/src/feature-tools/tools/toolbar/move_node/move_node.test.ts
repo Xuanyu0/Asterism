@@ -132,7 +132,7 @@ function fire(
         if (picked) return handler.followPicked(data)
         return
     }
-    return picked ? handler.placeAttempt() : handler.pickAtPointer(data)
+    return picked ? handler.placeAttempt(data) : handler.pickAtPointer(data)
 }
 
 function clickNode(handler: ReturnType<typeof createMoveNodeTool>, nodeId: string): void | Promise<void> {
@@ -369,6 +369,32 @@ describe('picked → idle 无碰撞放置', () => {
         expect(handler.cursorClass).toBe('cursor-grab')
         expect(handler.notification).toBeNull()
     })
+    test('拾取后无中间 pointermove 直接按压：提交到按压坐标', async () => {
+        const store = useGraphStore()
+        const fresh = createMoveNodeTool()
+        fresh.activate()
+
+        await fire(fresh, 'click', { hit: { kind: 'node', id: 'node-g1' }, position: { x: 50, y: 200 } })
+        expect(fresh.subTool()).toBe('picked')
+
+        await fire(fresh, 'click', { hit: { kind: 'unknown' }, position: { x: 1200, y: 800 } })
+
+        const nodeAfter = store.graphView!.nodes.find((n) => n.id === 'node-g1')!
+        expect(nodeAfter.position).toEqual({ x: 1200, y: 800 })
+    })
+
+    test('预览位置与按压位置不同时：提交到按压坐标而非预览位置', async () => {
+        const store = useGraphStore()
+
+        move(handler, { x: 600, y: 350 })
+        expect(store.graphView!.nodes.find((n) => n.id === 'node-g1')!.position).toEqual({ x: 50, y: 200 })
+
+        await clickAny(handler, { x: 1800, y: 900 })
+
+        const nodeAfter = store.graphView!.nodes.find((n) => n.id === 'node-g1')!
+        expect(nodeAfter.position).toEqual({ x: 1800, y: 900 })
+    })
+
 })
 
 describe('cancelPick（弹回）', () => {

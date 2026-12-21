@@ -6,7 +6,7 @@
  * 2. 待拾取时单击节点即拾取，节点跟随光标；已拾取时单击（任意命中）触发放置尝试。
  * 3. 跟手用的模型坐标直接读观测里的 `modelPosition`，不回读输入状态、不调渲染层换算。
  * 4. 放置碰撞时红色边框并弹 notification，保持已拾取；中间位置不写 GraphData，走 preview_move_node 整图 sync 预览。
- * 5. 拾取当刻直接读事件携带的模型坐标，不依赖此前的移动事件。
+ * 5. 拾取当刻直接读事件携带的模型坐标，不依赖此前的移动事件；放置同样以按压坐标为准。
  */
 
 import { ref, computed } from 'vue'
@@ -34,9 +34,12 @@ export interface MoveNodeToolAPI extends ToolHandler {
     pickAtPointer(data: EventRuntimeData): void
     /** 已拾取时让节点跟随观测的模型坐标并刷新预览；未拾取时为空操作。 */
     followPicked(data: EventRuntimeData): void
-    /** 尝试把已拾取节点落在当前位置：碰撞则提示并保持拾取，通过则写入图数据。 */
-    placeAttempt(): Promise<void>
+    /** 尝试把已拾取节点落在本次按压坐标：碰撞则提示并保持拾取，通过则写入图数据。 */
+    placeAttempt(data: EventRuntimeData): Promise<void>
 }
+
+/** 放置碰撞时的通知文案。 */
+const COLLISION_NOTIFICATION = '节点在目标位置与已有节点碰撞，无法放置。'
 
 let singleton: MoveNodeToolAPI | null = null
 
@@ -134,20 +137,22 @@ export function createMoveNodeTool(): MoveNodeToolAPI {
         applyPreviewMove(data.pointer.modelPosition)
     }
 
-    /** 在当前光标位置尝试放置节点。 */
-    async function placeAttempt(): Promise<void> {
+    /** 在本按压坐标尝试放置节点。 */
+    async function placeAttempt(data: EventRuntimeData): Promise<void> {
         if (!graphStore.graphView || pickedNodeId === null) {
             return
         }
 
-        const currentPos = getNodePosition(pickedNodeId)
-        if (!currentPos) {
-            return
-        }
+        // 落点只认本次按压坐标：先停掉进行中的拾取 / 回弹滑行，避免补间帧改写预览
+        stopNodeMotion()
+        const desiredPosition = { x: data.pointer.modelPosition.x, y: data.pointer.modelPosition.y }
 
-        const desiredPosition = { x: currentPos.x, y: currentPos.y }
+        // 预览、碰撞校验与提交统一用按压坐标
+        const preview = previewMoveNode(graphStore.graphView, pickedNodeId, desiredPosition)
+        syncFromGraphData(preview.previewGraph)
+        declareMoveVisuals(pickedNodeId, preview.collides)
 
-        // 调引擎 moveNode 做碰撞检测
+        // 调引擎 moveNode 生成提交操作
         const result = moveNode({
             nodeId: pickedNodeId,
             desiredPosition,
@@ -156,9 +161,8 @@ export function createMoveNodeTool(): MoveNodeToolAPI {
         })
 
         // 有碰撞，拒绝放置
-        if (hasErrors(result.issues)) {
-            declareMoveVisuals(pickedNodeId, true)
-            collisionMessage.value = '节点在目标位置与已有节点碰撞，无法放置。'
+        if (preview.collides || hasErrors(result.issues)) {
+            collisionMessage.value = COLLISION_NOTIFICATION
             return
         }
 
