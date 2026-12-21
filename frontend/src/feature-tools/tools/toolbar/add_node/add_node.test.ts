@@ -112,18 +112,22 @@ describe('createAddNodeTool 行为', () => {
 
         const store = useGraphStore()
         expect(store.graphView!.nodes.length).toBe(7)
+        expect(handler.draftNode).toBeNull()
     })
 
-    test('空 label 提交由工具 gate 拦住（EMPTY_LABEL：不提交、draft 保留、有 notification）', async () => {
+    test.each([
+        ['空 label', ''],
+        ['纯空白 label', '   '],
+    ])('%s 提交成功（创建与编辑一致允许空节点标签）', async (_name, label) => {
         await clickBlank(handler, { x: 999, y: 999 })
-        await handler.onConfirmFloatingWindowEdit!('', '摘要')
+        await handler.onConfirmFloatingWindowEdit!(label, '摘要')
 
         const store = useGraphStore()
-        expect(store.graphView!.nodes.length).toBe(6)
-        expect(handler.draftNode).not.toBeNull()
-        expect(handler.notification).not.toBeNull()
-        expect(handler.notification!.message).toContain('标签')
-        expect(store.lastValidationResult?.issues.some((issue) => issue.code === 'EMPTY_LABEL')).toBe(true)
+        expect(store.graphView!.nodes.length).toBe(7)
+        expect(store.graphView!.nodes.at(-1)!.label).toBe('')
+        expect(handler.draftNode).toBeNull()
+        expect(handler.notification).toBeNull()
+        expect(store.lastValidationResult?.issues.some((issue) => issue.code === 'EMPTY_LABEL') ?? false).toBe(false)
     })
 
     test('deactivate 清除草稿、撤销视觉声明并切回真实图', async () => {

@@ -5,7 +5,7 @@
  * 1. 移动绑定实时预览（previewAddNode）：光标下显示占位节点，碰撞时叠加警示边框。
  * 2. 占位声明带 events: 'no'，否则指针下方的命中会被占位节点污染，空白单击再也收不到。
  * 3. 空白单击将预览节点定格在模型位置并创建 DraftNode；confirm 前画布保留预览节点，提交后无缝替换为真实节点。
- * 4. onConfirmFloatingWindowEdit 先经 semantic_gate.gateNodeAddition（空标签 / 碰撞）校验，通过才写入；命中则保留 draft。
+ * 4. onConfirmFloatingWindowEdit 先经 semantic_gate.gateNodeAddition（碰撞）校验，通过才写入；命中则保留 draft。
  * 5. 跟手用的模型坐标直接读观测里的 `modelPosition`，不回读输入状态、不调渲染层换算。
  */
 
@@ -95,7 +95,7 @@ export function createAddNodeTool(kind: 'real' | 'virtual'): AddNodeToolAPI {
     const isActive = ref(false)
     const draftNode = ref<DraftNode | null>(null)
 
-    /** 校验失败通知消息。null 表示无通知。提交前 gate（碰撞 / 空标签）命中时设置，成功提交或取消时清除。 */
+    /** 校验失败通知消息。null 表示无通知。提交前 gate（碰撞）命中时设置，成功提交或取消时清除。 */
     const collisionMessage = ref<string | null>(null)
 
     const cursorClass = computed<string | null>(() => {
@@ -188,7 +188,7 @@ export function createAddNodeTool(kind: 'real' | 'virtual'): AddNodeToolAPI {
             },
         }
 
-        // 提交前语义 gate（空标签 / 碰撞）：命中则不提交并保留 draft，让用户就地修改
+        // 提交前语义 gate（碰撞）：命中则不提交并保留 draft，让用户就地修改
         const gate = gateNodeAddition({
             graph: graphStore.graphView,
             node,
