@@ -40,3 +40,10 @@ prototypes/
 # BEGIN oh-my-opencode-slim clonedeps
 .slim/clonedeps/repos/
 # END oh-my-opencode-slim clonedeps
+
+# 调试页面
+.slim/debug-harness/
+frontend/debug-harness/
+frontend/vite.config.debug.ts
+frontend/tsconfig.debug.json
+frontend/playwright.config.ts
