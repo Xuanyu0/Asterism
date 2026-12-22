@@ -284,6 +284,7 @@ describe('useNavigation', () => {
         await lifecycleModule.useLifecycle().registerAllGraphs()
 
         vi.spyOn(persistenceModule, 'commitGraphs').mockResolvedValue({ ok: false, reason: 'quota-exceeded' })
+        saveLastActiveRootId(rootId)
 
         await navigation.deleteGraphTree(rootId)
 
@@ -293,6 +294,8 @@ describe('useNavigation', () => {
         expect(store.graphRegistry.has('sub-todelete' as GraphId)).toBe(true)
         expect((await loadGraph(rootId)).ok).toBe(true)
         expect((await loadGraph('sub-todelete' as GraphId)).ok).toBe(true)
+        // 未实际提交成功：不得清理活动根图偏好
+        expect(loadLastActiveRootId()).toBe(rootId)
     })
 
     test('deleteGraphTree 删除后清除 lastActiveRootId（当它指向被删根图）', async () => {
@@ -304,6 +307,30 @@ describe('useNavigation', () => {
         await navigation.deleteGraphTree(rootId)
 
         expect(loadLastActiveRootId()).toBeNull()
+    })
+
+    test('R08 并发切图 + 删除：切到目标后删除被守卫拒绝，无悬空视图', async () => {
+        const store = await loadGoldenGraph()
+        const rootAId = (await navigation.createRootGraph('并发删除A'))!
+        const rootBId = (await navigation.createRootGraph('并发删除B'))!
+
+        // 当前为 A
+        expect(await navigation.goToGraph(rootAId)).toBe(true)
+        expect(store.graphPath).toEqual([rootAId])
+        expect(loadLastActiveRootId()).toBe(rootAId)
+
+        const [goResult] = await Promise.all([
+            navigation.goToGraph(rootBId),
+            navigation.deleteGraphTree(rootBId),
+        ])
+
+        // goToGraph 入队在前：切到 B 后删除构造器看到 graphPath 含 B，静默跳过
+        expect(goResult).toBe(true)
+        expect(store.graphView?.id).toBe(rootBId)
+        expect(store.graphPath).toEqual([rootBId])
+        expect(store.graphRegistry.has(rootBId)).toBe(true)
+        expect((await loadGraph(rootBId)).ok).toBe(true)
+        expect(loadLastActiveRootId()).toBe(rootBId)
     })
 
     test('renameRootGraph 提交 update_graph 批：registry / 持久化更新、进操作日志、逆元携带旧 title', async () => {
@@ -334,7 +361,7 @@ describe('useNavigation', () => {
         await loadGoldenGraph()
         const store = storeModule.useGraphStore()
         const spy = vi.spyOn(store, 'commitBatchToGraphs')
-        spy.mockResolvedValue({ validation: { valid: true, issues: [] } })
+        spy.mockResolvedValue({ validation: { valid: true, issues: [] }, outcome: 'committed' })
 
         const result = await navigation.renameRootGraph('graph-golden' as GraphId, '金牌改名图')
         expect(result.valid).toBe(true)

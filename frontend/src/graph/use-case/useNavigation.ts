@@ -127,12 +127,15 @@ export interface NavigationAPI {
     renameRootGraph(graphId: GraphId, title: string): Promise<ValidationResult>
 
     /**
-     * 级联删除根图及其全部子孙子图；若 rootId 为当前视图所在根图则拒绝。
+     * 级联删除根图及其全部子孙子图；若当前视图路径包含 rootId 则静默跳过。
      *
      * @remarks
-     * 经引擎 compose `deleteGraphTree` 编排、单次 `commitBatchToGraphs` 提交：
+     * 当前视图是其自身或其后代均拒绝（静默跳过），避免删除当前视图所在子树造成悬空。
+     * 视图守卫、引擎 compose `deleteGraphTree` 编排与提交整段在 commitBatchToGraphs 的
+     * 准时参数构造器内基于队列内最新 graphPath / graphRegistry 执行：
      * 整棵树在一批事务内删除，任一校验失败整批丢弃（无半删）。
      * `recordLog: false`：根图谱树是操作日志与 undo/redo 的边界，删除不记日志、不可撤销。
+     * 仅实际提交成功后，才在此前记录的 lastActiveRootId 指向被删根图时清理它。
      *
      * @param rootId - 要删除的根图 ID，与其全部子孙子图一并删除。
      */
@@ -278,23 +281,30 @@ function createNavigation(): NavigationAPI {
     async function deleteGraphTree(rootId: GraphId): Promise<void> {
         const graphStore = useGraphStore()
 
-        // 防御：禁止删除当前视图所在的根图（当前视图是其后代时同样命中）
-        const currentRootId = graphStore.graphPath[0]
-        if (currentRootId !== undefined && currentRootId === rootId) {
-            return
-        }
+        const result = await graphStore.commitBatchToGraphs(
+            (context) => {
+                // 防御：禁止删除当前视图所在根图（graphPath 含目标即表示当前视图是其自身或后代）
+                if (context.graphPath.includes(rootId)) {
+                    return { kind: 'skip' }
+                }
 
-        // 引擎 compose：注册表驱动枚举整棵树（无 I/O），产出后序 DFS 的清空 / 注销批
-        const result = graphEngine.deleteGraphTree({ rootGraphId: rootId, registry: graphStore.graphRegistry })
+                // 引擎 compose：注册表驱动枚举整棵树（无 I/O），产出后序 DFS 的清空 / 注销批
+                const composed = graphEngine.deleteGraphTree({
+                    rootGraphId: rootId,
+                    registry: context.graphRegistry,
+                })
 
-        // compose 层 error（如目标不在注册表）时写入 lastValidationResult 并阻断，不提交
-        if (useGraphOperation().reportComposeValidation(result.issues, 'graph', rootId)) {
-            return
-        }
+                // compose 层 error（如目标不在注册表）时写入 lastValidationResult 并阻断，不提交
+                if (useGraphOperation().reportComposeValidation(composed.issues, 'graph', rootId)) {
+                    return { kind: 'skip' }
+                }
 
-        await graphStore.commitBatchToGraphs(result.batches, { recordLog: false })
+                return { kind: 'commit', batches: composed.batches }
+            },
+            { recordLog: false },
+        )
 
-        if (loadLastActiveRootId() === rootId) {
+        if (result.outcome === 'committed' && loadLastActiveRootId() === rootId) {
             clearLastActiveRootId()
         }
     }
