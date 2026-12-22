@@ -335,7 +335,7 @@ onBeforeUnmount(() => {
                     {{ activeNotification.hint }}
                 </kbd>
             </span>
-            <template #actions>
+            <template v-slot:actions>
                 <button
                     type="button"
                     class="btn-secondary delete-cancel-btn"
