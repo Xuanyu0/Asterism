@@ -38,7 +38,8 @@ interface LabelBaseStyles {
     fontWeight: string
     color: string
     opacity: string
-    textShadow: string
+    textStrokeWidth: string
+    textStrokeColor: string
 }
 
 type RefreshMode = 'viewport' | 'full'
@@ -313,6 +314,7 @@ function computeBaseStyles(ele: CyLabelElement): LabelBaseStyles {
     const textOpacity = readNumberStyle(ele, 'text-opacity', 1)
     const outlineWidth = readNumberStyle(ele, 'text-outline-width', 0)
     const outlineColor = readStyleValue(ele, 'text-outline-color')
+    const hasOutline = outlineWidth > 0 && outlineColor !== null
 
     return {
         baseFontSize: readNumberStyle(ele, 'font-size', DEFAULT_FONT_SIZE_PX),
@@ -321,7 +323,9 @@ function computeBaseStyles(ele: CyLabelElement): LabelBaseStyles {
         fontWeight: readStyleValue(ele, 'font-weight') ?? '',
         color: readStyleValue(ele, 'color') ?? '',
         opacity: String(textOpacity * ele.effectiveOpacity()),
-        textShadow: outlineWidth > 0 && outlineColor ? `0 0 ${outlineWidth}px ${outlineColor}` : '',
+        // 画布描边线宽是 2 * outlineWidth（stroke 居中绘制）；CSS text-stroke 同样居中，需乘 2 并对齐为外扩宽度
+        textStrokeWidth: hasOutline ? `${outlineWidth * 2}px` : '0px',
+        textStrokeColor: hasOutline ? outlineColor : 'transparent',
     }
 }
 
@@ -333,7 +337,8 @@ function applyBaseStyles(entry: LabelEntry, styles: LabelBaseStyles): void {
         styles.fontWeight,
         styles.color,
         styles.opacity,
-        styles.textShadow,
+        styles.textStrokeWidth,
+        styles.textStrokeColor,
     ].join('\n')
     if (entry.styleSignature === signature) return
 
@@ -344,7 +349,8 @@ function applyBaseStyles(entry: LabelEntry, styles: LabelBaseStyles): void {
     entry.element.style.fontWeight = styles.fontWeight
     entry.element.style.color = styles.color
     entry.element.style.opacity = styles.opacity
-    entry.element.style.textShadow = styles.textShadow
+    entry.element.style.setProperty('-webkit-text-stroke-width', styles.textStrokeWidth)
+    entry.element.style.setProperty('-webkit-text-stroke-color', styles.textStrokeColor)
 }
 
 function applyFontSize(entry: LabelEntry): void {
@@ -379,6 +385,7 @@ function createLabelElement(): HTMLDivElement {
     element.style.display = 'block'
     element.style.willChange = 'transform'
     element.style.contain = 'layout style'
+    element.style.setProperty('paint-order', 'stroke fill')
     return element
 }
 

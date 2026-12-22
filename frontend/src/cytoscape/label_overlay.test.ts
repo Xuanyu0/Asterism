@@ -196,7 +196,8 @@ test('公式节点创建 fixed 根层与标签 DOM，写入 HTML、样式与锚�
     expect(label.style.fontWeight).toBe('600')
     expect(label.style.color).toBe('rgb(1, 2, 3)')
     expect(label.style.opacity).toBe(String(0.5 * 0.8))
-    expect(label.style.textShadow).toBe('0 0 2px rgb(5, 6, 7)')
+    expect(label.style.getPropertyValue('-webkit-text-stroke-width')).toBe('4px')
+    expect(label.style.getPropertyValue('-webkit-text-stroke-color')).toBe('rgb(5, 6, 7)')
     overlay.destroy()
 })
 
