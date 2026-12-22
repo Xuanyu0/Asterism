@@ -44,13 +44,45 @@
                         <!-- 面板外壳：橘色底，内嵌白色圆角输入区 -->
                         <!-- 宽度随内容伸缩，上限保持原来的 w-60 -->
                         <div class="w-fit max-w-60 rounded-lg bg-(--card-color) p-1.5 shadow-md">
-                            <textarea
-                                ref="labelInputEl"
-                                rows="1"
-                                class="label-input block [field-sizing:content] max-h-24 w-auto max-w-[14.25rem] min-w-[calc(8em+1rem)] resize-none rounded-md bg-white px-2 py-1 text-center text-sm text-stone-800 outline-none"
-                                v-bind:value="formModel.label"
-                                v-on:input="formModel.onLabelInput"
-                            />
+                            <div class="relative inline-block">
+                                <textarea
+                                    ref="labelInputEl"
+                                    rows="1"
+                                    class="label-input block [field-sizing:content] max-h-24 w-auto max-w-[14.25rem] min-w-[calc(8em+1rem)] resize-none rounded-md bg-white py-1 pr-2 pl-7 text-left text-sm break-words whitespace-pre-wrap text-stone-800 outline-none"
+                                    v-bind:value="formModel.label"
+                                    v-on:input="formModel.onLabelInput"
+                                    v-on:scroll="onLabelScroll"
+                                />
+                                <!-- 左侧行号：只按实际换行计数，软折行不新增行号 -->
+                                <div
+                                    class="pointer-events-none absolute inset-y-0 left-0 w-6 overflow-hidden rounded-l-md border-r border-stone-200/70 bg-white select-none"
+                                    aria-hidden="true"
+                                >
+                                    <div
+                                        class="relative"
+                                        v-bind:style="{ transform: `translateY(-${labelScrollTop}px)` }"
+                                    >
+                                        <span
+                                            v-for="(_, index) in logicalLines"
+                                            v-bind:key="index"
+                                            class="absolute right-1 text-right font-mono text-[10px] leading-5 text-stone-400 tabular-nums"
+                                            v-bind:style="{ top: lineTop(index) }"
+                                        >
+                                            {{ index + 1 }}
+                                        </span>
+                                    </div>
+                                </div>
+                                <!-- 隐藏镜像：用与 textarea 相同的排版测量每条实际行的顶部位置 -->
+                                <div
+                                    ref="labelMirrorEl"
+                                    class="label-input pointer-events-none invisible absolute top-0 left-0 w-full py-1 pr-2 pl-7 text-left text-sm break-words whitespace-pre-wrap"
+                                    aria-hidden="true"
+                                >
+                                    <div v-for="(line, index) in mirrorLines" v-bind:key="index" class="mirror-line">
+                                        {{ line }}
+                                    </div>
+                                </div>
+                            </div>
                         </div>
                     </div>
 
@@ -302,6 +334,16 @@ function isInsideWindow(target: EventTarget | null): boolean {
 // --- 键盘 ---
 
 const labelInputEl = ref<HTMLTextAreaElement | null>(null)
+const labelMirrorEl = ref<HTMLDivElement | null>(null)
+const labelScrollTop = ref(0)
+const lineTops = ref<number[]>([])
+let labelResizeObserver: ResizeObserver | null = null
+
+/** 按实际换行符切分逻辑行；软折行不会增加行数。 */
+const logicalLines = computed(() => (formModel.value?.label ?? '').split('\n'))
+
+/** 隐藏镜像行；空行用零宽字符占位以保留行高。 */
+const mirrorLines = computed(() => logicalLines.value.map((line) => (line === '' ? '\u200b' : line)))
 
 /**
  * 窗开着时的确认/取消键。捕获阶段拦截，避免导航卡片的文档级 Esc 再关侧栏。
@@ -370,6 +412,40 @@ function isForeignField(target: EventTarget | null): boolean {
     return !windowRootEl.value?.contains(target)
 }
 
+/** 行号随输入框滚动同步。 */
+function onLabelScroll(event: Event): void {
+    labelScrollTop.value = (event.target as HTMLTextAreaElement).scrollTop
+}
+
+/** 把测量到的逻辑行顶部偏移转成行号的内联 top。 */
+function lineTop(index: number): string {
+    return `${lineTops.value[index] ?? 0}px`
+}
+
+/** 用隐藏镜像测量每个逻辑行首行的顶部位置。 */
+function measureLineTops(): void {
+    const input = labelInputEl.value
+    const mirror = labelMirrorEl.value
+    if (!input || !mirror) return
+
+    mirror.style.width = `${input.clientWidth}px`
+    const mirrorTop = mirror.getBoundingClientRect().top
+    const lines = mirror.querySelectorAll<HTMLElement>('.mirror-line')
+    lineTops.value = Array.from(lines, (line) => line.getBoundingClientRect().top - mirrorTop)
+}
+
+function observeLabelInput(input: HTMLTextAreaElement | null): void {
+    labelResizeObserver?.disconnect()
+    labelResizeObserver = null
+    if (!input || typeof ResizeObserver === 'undefined') return
+
+    labelResizeObserver = new ResizeObserver(() => {
+        void nextTick(measureLineTops)
+    })
+    labelResizeObserver.observe(input)
+    void nextTick(measureLineTops)
+}
+
 const windowOpen = computed(() => formModel.value !== null)
 
 // immediate：单例里的窗在组件重挂载时已经开着，不能等下一次开关才绑键
@@ -384,6 +460,19 @@ watch(
         document.removeEventListener('keydown', onWindowKeydown, true)
     },
     { immediate: true },
+)
+
+watch(labelInputEl, observeLabelInput, { flush: 'post' })
+
+// 标签内容变化或窗口打开后重新测量逻辑行位置；字体/宽度变化由 ResizeObserver 兜底
+watch(
+    [windowOpen, () => formModel.value?.label],
+    async () => {
+        await nextTick()
+        measureLineTops()
+        if (labelInputEl.value) labelScrollTop.value = labelInputEl.value.scrollTop
+    },
+    { flush: 'post', immediate: true },
 )
 
 // 编辑窗的"点窗外保存 / 右键取消"：捕获阶段监听，取代全屏遮罩
@@ -462,6 +551,8 @@ watch(
 onBeforeUnmount(() => {
     document.removeEventListener('keydown', onWindowKeydown, true)
     removeOutsideListeners()
+    labelResizeObserver?.disconnect()
+    labelResizeObserver = null
     popperHandle?.destroy()
     popperHandle = null
 })
