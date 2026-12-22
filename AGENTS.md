@@ -30,8 +30,12 @@ pnpm --filter @my-project/graph-engine test
 pnpm --filter frontend type-check
 # GE 类型校验
 pnpm --filter @my-project/graph-engine type-check
-# 跑前端 lint（只读：oxlint + eslint；不含 GE）
+# 跑前端 lint 第一档（每次写完代码默认需要执行）
 pnpm --filter frontend lint
+# 跑前端 lint 第二档（用在核心代码写完后，由专门负责审查与代码质量保证的智能体执行；可在 -- 后指定路径）
+pnpm --filter frontend lint:strict
+# 第二档指定校验范围示例
+pnpm --filter frontend lint:strict -- src/graph src/input
 # 格式化前端 src 与引擎 src、tests（prettier；不含 docs、md、前端 tests）
 pnpm format
 # 格式化单个文件（自动读取根 .prettierrc.json 配置）
@@ -41,6 +45,11 @@ python3 scripts/format_architecture_blocks.py --write
 # 校验项目级 AGENTS.md 架构图排版（只读；不合规时退出码 1）
 python3 scripts/format_architecture_blocks.py --check
 ```
+
+### lint 两档
+
+- `pnpm --filter frontend lint`：第一档，正确性与最基本的代码质量保证（oxlint `correctness` + ESLint 基础规则）；每次写完代码默认运行，作为日常门禁。
+- `pnpm --filter frontend lint:strict [-- <路径...>]`：第二档，更严格的代码质量审查（oxlint `suspicious`、ESLint 类型感知、Vue 强推荐与复杂度/可读性指标，指标为 warn）；默认校验范围为 `src/input`、`src/cytoscape`、`src/feature-tools`、`src/graph`、`src/persistence`、`src/ui`、`src/composables`（排除测试文件）
 
 ### 测试文件约定
 
