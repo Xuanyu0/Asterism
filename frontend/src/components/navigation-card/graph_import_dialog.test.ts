@@ -2,7 +2,7 @@
  * GraphImportDialog 预检确认门禁的组件测试（R05）。
  *
  * @remarks
- * 覆盖预检中禁用确认、预检失败显示原因并保持禁用、成功后才可确认与覆盖警告展示。
+ * 覆盖预检中禁用确认、预检失败显示原因并保持禁用、成功后才可确认、冲突警告展示与确认文案透传。
  * 父组件职责（预检 / 导入）在此以 props 变化与 emits 断言模拟。
  */
 
@@ -31,7 +31,8 @@ describe('GraphImportDialog 预检确认门禁（R05）', () => {
     function mountDialog() {
         const props = reactive({
             visible: true,
-            overwriteWarning: null as string | null,
+            conflictWarning: null as string | null,
+            confirmLabel: '确认导入',
             inspectionPending: false,
             inspectionError: null as string | null,
         })
@@ -42,7 +43,8 @@ describe('GraphImportDialog 预检确认门禁（R05）', () => {
                 return () =>
                     h(GraphImportDialog, {
                         visible: props.visible,
-                        overwriteWarning: props.overwriteWarning,
+                        conflictWarning: props.conflictWarning,
+                        confirmLabel: props.confirmLabel,
                         inspectionPending: props.inspectionPending,
                         inspectionError: props.inspectionError,
                         onSelectFile: (file: File) => emitted.push({ event: 'selectFile', file }),
@@ -81,11 +83,34 @@ describe('GraphImportDialog 预检确认门禁（R05）', () => {
         expect(emitted.some((item) => item.event === 'importFile')).toBe(false)
 
         props.inspectionPending = false
-        props.overwriteWarning = '此操作会覆盖当前已有图谱「冲突图」'
+        props.conflictWarning = '此操作会覆盖当前已有图谱“冲突图”'
         await nextTick()
         expect(document.querySelector('.import-warning')?.textContent).toContain('覆盖当前已有图谱')
-        expect(document.querySelector<HTMLButtonElement>('.import-confirm-btn')!.disabled).toBe(false)
-        document.querySelector<HTMLButtonElement>('.import-confirm-btn')!.click()
+        const confirmButton = document.querySelector<HTMLButtonElement>('.import-confirm-btn')!
+        expect(confirmButton.disabled).toBe(false)
+        expect(confirmButton.textContent?.trim()).toBe('确认导入')
+        confirmButton.click()
+        expect(emitted.filter((item) => item.event === 'importFile').map((item) => item.file)).toEqual([file])
+    })
+
+    test('冲突警告与确认文案由 props 驱动：同名冲突显示改名提示与“继续”', async () => {
+        const { props, emitted } = mountDialog()
+        await nextTick()
+        const file = new File(['{}'], 'backup.json', { type: 'application/json' })
+        chooseFile(file)
+        await nextTick()
+
+        props.conflictWarning = '此操作会覆盖当前已有图谱“旧图”；导入的根图谱“C”与已有根图谱同名\n选择“继续”将自动改名后导入'
+        props.confirmLabel = '继续'
+        await nextTick()
+
+        const warning = document.querySelector('.import-warning')
+        expect(warning?.textContent).toContain('覆盖当前已有图谱“旧图”')
+        expect(warning?.textContent).toContain('导入的根图谱“C”与已有根图谱同名\n选择“继续”将自动改名后导入')
+        const confirmButton = document.querySelector<HTMLButtonElement>('.import-confirm-btn')!
+        expect(confirmButton.textContent?.trim()).toBe('继续')
+        expect(confirmButton.disabled).toBe(false)
+        confirmButton.click()
         expect(emitted.filter((item) => item.event === 'importFile').map((item) => item.file)).toEqual([file])
     })
 

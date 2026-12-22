@@ -135,18 +135,33 @@ export function gateDependencyCollapse(input: { graph: GraphData; targetNodeId: 
 }
 
 /**
+ * 收集根图标题的语义问题：空标题 + 根图重名。
+ *
+ * @remarks
+ * 纯查询：只调引擎规则，不写校验状态；供 {@link gateRootTitle} 与导入标题冲突判定共用。
+ *
+ * @param input - registry 为待判定注册表；graphId 为待判定图（重名判定排除自身）；title 为待判定标题
+ * @returns 命中的校验问题；无问题时为空数组
+ */
+export function collectRootTitleIssues(input: {
+    registry: GraphRegistry
+    graphId: GraphId
+    title: string
+}): ValidationIssue[] {
+    return [
+        ...validateEmptyTitle(input.graphId, input.title),
+        ...validateDuplicateRootTitle(input.registry, input.graphId, input.title),
+    ]
+}
+
+/**
  * 根图标题的提交前 gate：空名 + 根图间重名。
  *
  * @param input - registry 为待判定注册表；graphId 为本次标题所属图（重名判定排除自身）；title 为待提交标题
  * @returns blocked / message；命中时已写入 lastValidationResult
  */
 export function gateRootTitle(input: { registry: GraphRegistry; graphId: GraphId; title: string }): GateResult {
-    const issues: ValidationIssue[] = [
-        ...validateEmptyTitle(input.graphId, input.title),
-        ...validateDuplicateRootTitle(input.registry, input.graphId, input.title),
-    ]
-
-    return buildGateResult(issues)
+    return buildGateResult(collectRootTitleIssues(input))
 }
 
 /**

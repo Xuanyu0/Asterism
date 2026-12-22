@@ -60,7 +60,7 @@ describe('useGraphImport', () => {
         expect(await listGraphIds()).toEqual({ ok: true, value: [] })
     })
 
-    test('R1 结构守卫：7 类畸形载荷一律 invalid-envelope、不抛异常、介质与注册表无变化', async () => {
+    test('R1 结构守卫：畸形载荷一律 invalid-envelope、不抛异常、介质与注册表无变化', async () => {
         const malformedPayloads: unknown[][] = [
             [null],
             [42],
@@ -68,6 +68,8 @@ describe('useGraphImport', () => {
             [{ id: '' }],
             [{ id: 42 }],
             [{ id: 'x' }],
+            [{ id: 'x', title: 42 }],
+            [{ id: 'x', kind: 'root', title: null }],
             [{ id: 'x', kind: 'root', title: 'x', nodes: null, edges: [], cognitiveState: { foldedDependencies: [] } }],
         ]
 
@@ -75,6 +77,11 @@ describe('useGraphImport', () => {
         for (const graphs of malformedPayloads) {
             const file = makeFile(JSON.stringify({ format: 1, graphs }))
             expect(await useGraphImport().importGraphTree(file)).toEqual({ ok: false, reason: 'invalid-envelope' })
+            // 预检同样不抛异常，失败只以返回值表达
+            expect(await useGraphImport().inspectImportFile(file)).toEqual({
+                parsedResult: false,
+                reason: 'invalid-envelope',
+            })
             // 注册表未被污染：尤其不得出现 undefined / 数字键
             expect(store.graphRegistry.size).toBe(0)
             expect(store.graphRegistry.has('undefined' as GraphId)).toBe(false)
@@ -366,6 +373,98 @@ describe('useGraphImport', () => {
         const persisted = await loadGraph('graph-r03' as GraphId)
         expect(persisted.ok && persisted.value.title).toBe('导入标题')
     })
+
+    test('标题冲突未授权 → title-conflict + TITLE_DUPLICATE，磁盘与注册表不变', async () => {
+        await seedPersistedGraphs(makeRootGraph('root-existing', 'C'))
+        const store = useGraphStore()
+        const registryBefore = store.graphRegistry
+        const file = makeFile(JSON.stringify({ format: 1, graphs: [makeRootGraph('root-new', 'C')] }))
+
+        const result = await useGraphImport().importGraphTree(file)
+
+        expect(result).toEqual({ ok: false, reason: 'title-conflict' })
+        expect(store.lastValidationResult?.valid).toBe(false)
+        const duplicateIssue = store.lastValidationResult?.issues.find((issue) => issue.code === 'TITLE_DUPLICATE')
+        expect(duplicateIssue?.targetId).toBe('root-new')
+        expect(duplicateIssue?.message).toContain('C')
+        expect(duplicateIssue?.message).not.toContain('root-new')
+        expect(store.storageError).toBeNull()
+        expect(store.graphRegistry).toBe(registryBefore)
+        expect(store.graphRegistry.get('root-existing' as GraphId)?.title).toBe('C')
+        expect(store.graphRegistry.has('root-new' as GraphId)).toBe(false)
+        expect(await loadGraph('root-new' as GraphId)).toEqual({ ok: false, reason: 'missing' })
+        const persistedExisting = await loadGraph('root-existing' as GraphId)
+        expect(persistedExisting.ok && persistedExisting.value.title).toBe('C')
+    })
+
+    test('同 ID 覆盖新标题撞其他根图且未授权 → title-conflict，两图内存与磁盘不变', async () => {
+        await seedPersistedGraphs(makeRootGraph('root-a', 'A'), makeRootGraph('root-b', 'B'))
+        const store = useGraphStore()
+        const file = makeFile(JSON.stringify({ format: 1, graphs: [makeRootGraph('root-a', 'B')] }))
+
+        expect(await useGraphImport().importGraphTree(file)).toEqual({ ok: false, reason: 'title-conflict' })
+        expect(store.lastValidationResult?.issues.some((issue) => issue.code === 'TITLE_DUPLICATE')).toBe(true)
+        expect(store.graphRegistry.get('root-a' as GraphId)?.title).toBe('A')
+        expect(store.graphRegistry.get('root-b' as GraphId)?.title).toBe('B')
+        const persistedA = await loadGraph('root-a' as GraphId)
+        expect(persistedA.ok && persistedA.value.title).toBe('A')
+        const persistedB = await loadGraph('root-b' as GraphId)
+        expect(persistedB.ok && persistedB.value.title).toBe('B')
+    })
+
+    test('标题冲突已授权改名 → 导入根图获后缀标题，已有根图不动，落库与注册表一致', async () => {
+        await seedPersistedGraphs(makeRootGraph('root-existing', 'C'))
+        const store = useGraphStore()
+        const file = makeFile(JSON.stringify({ format: 1, graphs: [makeRootGraph('root-new', 'C')] }))
+
+        const result = await useGraphImport().importGraphTree(file, { renameDuplicateTitles: true })
+
+        expect(result).toEqual({ ok: true })
+        expect(store.storageError).toBeNull()
+        expect(store.graphRegistry.get('root-existing' as GraphId)?.title).toBe('C')
+        expect(store.graphRegistry.get('root-new' as GraphId)?.title).toBe('C (2)')
+        const persistedExisting = await loadGraph('root-existing' as GraphId)
+        expect(persistedExisting.ok && persistedExisting.value.title).toBe('C')
+        const persistedNew = await loadGraph('root-new' as GraphId)
+        expect(persistedNew.ok && persistedNew.value.title).toBe('C (2)')
+    })
+
+    test('已授权改名：同一次导入的覆盖与信封内同名依次完成并获递增后缀', async () => {
+        await seedPersistedGraphs(makeRootGraph('root-a', '旧题'), makeRootGraph('root-b', 'B'))
+        const store = useGraphStore()
+        const file = makeFile(
+            JSON.stringify({
+                format: 1,
+                graphs: [makeRootGraph('root-a', 'B'), makeRootGraph('root-new', 'B')],
+            }),
+        )
+
+        const result = await useGraphImport().importGraphTree(file, { renameDuplicateTitles: true })
+
+        expect(result).toEqual({ ok: true })
+        expect(store.graphRegistry.get('root-a' as GraphId)?.title).toBe('B (2)')
+        expect(store.graphRegistry.get('root-new' as GraphId)?.title).toBe('B (3)')
+        expect(store.graphRegistry.get('root-b' as GraphId)?.title).toBe('B')
+        const persistedA = await loadGraph('root-a' as GraphId)
+        expect(persistedA.ok && persistedA.value.title).toBe('B (2)')
+        const persistedNew = await loadGraph('root-new' as GraphId)
+        expect(persistedNew.ok && persistedNew.value.title).toBe('B (3)')
+        const persistedB = await loadGraph('root-b' as GraphId)
+        expect(persistedB.ok && persistedB.value.title).toBe('B')
+    })
+
+    test('同 ID 同标题覆盖带改名授权也不误改名', async () => {
+        await seedPersistedGraphs(makeRootGraph('root-same', 'X'))
+        const store = useGraphStore()
+        const file = makeFile(JSON.stringify({ format: 1, graphs: [makeRootGraph('root-same', 'X')] }))
+
+        const result = await useGraphImport().importGraphTree(file, { renameDuplicateTitles: true })
+
+        expect(result).toEqual({ ok: true })
+        expect(store.graphRegistry.get('root-same' as GraphId)?.title).toBe('X')
+        const persisted = await loadGraph('root-same' as GraphId)
+        expect(persisted.ok && persisted.value.title).toBe('X')
+    })
 })
 
 describe('useGraphImport.inspectImportFile', () => {
@@ -382,12 +481,13 @@ describe('useGraphImport.inspectImportFile', () => {
         vi.restoreAllMocks()
     })
 
-    test('无冲突 → conflictedTitles 为空', async () => {
+    test('无冲突 → conflictedTitles 与 duplicateTitles 均为空', async () => {
         const file = makeFile(JSON.stringify({ format: 1, graphs: [makeRootGraph('graph-new', '新图')] }))
 
         expect(await useGraphImport().inspectImportFile(file)).toEqual({
             parsedResult: true,
             conflictedTitles: [],
+            duplicateTitles: [],
         })
     })
 
@@ -400,6 +500,7 @@ describe('useGraphImport.inspectImportFile', () => {
         expect(await useGraphImport().inspectImportFile(file)).toEqual({
             parsedResult: true,
             conflictedTitles: ['既有根图'],
+            duplicateTitles: [],
         })
     })
 
@@ -412,6 +513,7 @@ describe('useGraphImport.inspectImportFile', () => {
         expect(await useGraphImport().inspectImportFile(file)).toEqual({
             parsedResult: true,
             conflictedTitles: ['根图甲'],
+            duplicateTitles: [],
         })
     })
 
@@ -438,6 +540,77 @@ describe('useGraphImport.inspectImportFile', () => {
         expect(await useGraphImport().inspectImportFile(file)).toEqual({
             parsedResult: true,
             conflictedTitles: ['根图A', '根图B'],
+            duplicateTitles: [],
+        })
+    })
+
+    test('不同 ID 根图同名 → duplicateTitles 报原始标题，且预检无副作用', async () => {
+        const store = useGraphStore()
+        registerGraph(store.graphRegistry, makeRootGraph('graph-existing', 'C'))
+        const sentinelValidation = { valid: true, issues: [] }
+        store.lastValidationResult = sentinelValidation
+        const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
+        const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {})
+
+        const file = makeFile(JSON.stringify({ format: 1, graphs: [makeRootGraph('graph-new', 'C')] }))
+
+        expect(await useGraphImport().inspectImportFile(file)).toEqual({
+            parsedResult: true,
+            conflictedTitles: [],
+            duplicateTitles: ['C'],
+        })
+        expect(store.lastValidationResult).toBe(sentinelValidation)
+        expect(store.storageError).toBeNull()
+        expect(errorSpy).not.toHaveBeenCalled()
+        expect(warnSpy).not.toHaveBeenCalled()
+    })
+
+    test('同 ID 覆盖后新标题撞其他根图 → 同时报覆盖与改名', async () => {
+        const store = useGraphStore()
+        registerGraph(store.graphRegistry, makeRootGraph('root-a', 'A'))
+        registerGraph(store.graphRegistry, makeRootGraph('root-b', 'B'))
+        const file = makeFile(JSON.stringify({ format: 1, graphs: [makeRootGraph('root-a', 'B')] }))
+
+        expect(await useGraphImport().inspectImportFile(file)).toEqual({
+            parsedResult: true,
+            conflictedTitles: ['A'],
+            duplicateTitles: ['B'],
+        })
+    })
+
+    test('信封内不同 ID 根图同名与已有根图重名 → duplicateTitles 按出现顺序去重', async () => {
+        const store = useGraphStore()
+        registerGraph(store.graphRegistry, makeRootGraph('root-existing-a', 'A'))
+        registerGraph(store.graphRegistry, makeRootGraph('root-existing-b', 'B'))
+        const file = makeFile(
+            JSON.stringify({
+                format: 1,
+                graphs: [
+                    makeRootGraph('root-new-1', 'C'),
+                    makeRootGraph('root-new-2', 'C'),
+                    makeRootGraph('root-new-3', 'A'),
+                    makeRootGraph('root-new-4', 'B'),
+                    makeRootGraph('root-new-5', 'A'),
+                ],
+            }),
+        )
+
+        expect(await useGraphImport().inspectImportFile(file)).toEqual({
+            parsedResult: true,
+            conflictedTitles: [],
+            duplicateTitles: ['C', 'A', 'B'],
+        })
+    })
+
+    test('同 ID 同标题覆盖 → 仍报覆盖且不误报 duplicateTitles', async () => {
+        const store = useGraphStore()
+        registerGraph(store.graphRegistry, makeRootGraph('root-same', '同一标题'))
+        const file = makeFile(JSON.stringify({ format: 1, graphs: [makeRootGraph('root-same', '同一标题')] }))
+
+        expect(await useGraphImport().inspectImportFile(file)).toEqual({
+            parsedResult: true,
+            conflictedTitles: ['同一标题'],
+            duplicateTitles: [],
         })
     })
 
@@ -595,6 +768,12 @@ function makeDanglingSubgraph(): GraphData {
         edges: [],
         cognitiveState: { foldedDependencies: [] },
     }
+}
+
+/** 写入既有图并注册进内存，作为导入前的库与注册表基线。 */
+async function seedPersistedGraphs(...graphs: GraphData[]): Promise<void> {
+    await commitGraphs({ upserts: graphs, deletes: [] })
+    await useLifecycle().registerAllGraphs()
 }
 
 /** 构造「向目标图加一个节点」的单批操作（串行化用例）。 */
