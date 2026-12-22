@@ -100,6 +100,8 @@ export interface NavigationAPI {
      * opts.id 指定固定 GraphId（幂等，已存在则跳过创建）：
      * dev 种子数据（bootstrap）用它保证跨图引用（sourceGraphId）指向稳定 ID；
      * 生产路径（NavigationPanel）不传，走随机 ID。
+     * 幂等检查、title gate 与建图批构造均在 commitBatchToGraphs 的准时参数构造器内执行，
+     * 基于队列内最新注册表判定：并发同名创建只有一张成功。
      * 提交前经 gateRootTitle 判定空名（EMPTY_TITLE）/ 重名（TITLE_DUPLICATE），命中则
      * 不提交、写 lastValidationResult 并返回 null，调用方据此避免切换到不存在的图。
      *
@@ -113,6 +115,9 @@ export interface NavigationAPI {
      * 重命名根图谱：整图替换并提交 update_graph 图级批（recordLog 默认 true，进操作日志）。
      *
      * @remarks
+     * 目标读取、TARGET_NOT_FOUND 防御、title gate 与 update_graph 批构造均在
+     * commitBatchToGraphs 的准时参数构造器内执行：基于队列内最新注册表读取 target，
+     * 并发修改不会用旧 target 快照覆盖其他字段。
      * 防御：目标不在注册表时构造 TARGET_NOT_FOUND issue 写入 lastValidationResult 并返回失败
      * （不抛异常、不提交）。正常路径构造全量新图 { ...target, title, updatedAt: undefined } 提交；
      * updatedAt 显式剔除由引擎按 executedAt 补写（刷新时间戳）；逆元快照携带旧图
@@ -207,73 +212,74 @@ function createNavigation(): NavigationAPI {
 
     async function createRootGraph(title: string, opts?: { id?: GraphId }): Promise<GraphId | null> {
         const graphStore = useGraphStore()
-        const id = opts?.id ?? graphEngine.generateGraphId()
-
-        // 幂等：指定 ID 且图已存在时直接返回原 ID，不覆盖
-        if (opts?.id && (await loadGraph(opts.id)).ok) {
-            return id
-        }
-
-        // 提交前 title gate：空名 / 重名时不提交，写 lastValidationResult、返回 null（消除幽灵 id）
-        const gate = gateRootTitle({ registry: graphStore.graphRegistry, graphId: id, title })
-        if (gate.blocked) {
-            return null
-        }
-
-        const graph = createEmptyRootGraph(id, title)
+        const fixedId = opts?.id
+        const id = fixedId ?? graphEngine.generateGraphId()
+        let createdId: GraphId | null = null
 
         await graphStore.commitBatchToGraphs(
-            [
-                {
-                    kind: 'graphLevel',
-                    operations: [{ type: 'add_graph', graph }],
-                },
-            ],
+            async (context) => {
+                // 幂等：指定 ID 且图已存在时直接返回原 ID，不覆盖
+                if (fixedId && (await loadGraph(fixedId)).ok) {
+                    createdId = id
+                    return { kind: 'skip' }
+                }
+
+                // 提交前 title gate：空名 / 重名时不提交，写 lastValidationResult、返回 null（消除幽灵 id）
+                const gate = gateRootTitle({ registry: context.graphRegistry, graphId: id, title })
+                if (gate.blocked) {
+                    return { kind: 'reject', validation: { valid: false, issues: gate.issues } }
+                }
+
+                const graph = createEmptyRootGraph(id, title)
+                createdId = graph.id
+                return {
+                    kind: 'commit',
+                    batches: [
+                        {
+                            kind: 'graphLevel',
+                            operations: [{ type: 'add_graph', graph }],
+                        },
+                    ],
+                }
+            },
             { recordLog: false },
         )
 
-        return graph.id
+        return createdId
     }
 
     async function renameRootGraph(graphId: GraphId, title: string): Promise<ValidationResult> {
         const graphStore = useGraphStore()
-        const target = lookupGraph(graphStore.graphRegistry, graphId)
-        if (!target) {
-            const validation: ValidationResult = {
-                valid: false,
-                issues: [
+
+        const result = await graphStore.commitBatchToGraphs((context) => {
+            const target = lookupGraph(context.graphRegistry, graphId)
+            if (!target) {
+                return { kind: 'reject', validation: buildTargetNotFoundValidation(graphId) }
+            }
+
+            const trimmedTitle = title.trim()
+
+            // 提交前 title gate：空名 / 重名时不提交，写 lastValidationResult，返回同 issues 的失败结果
+            const gate = gateRootTitle({ registry: context.graphRegistry, graphId, title: trimmedTitle })
+            if (gate.blocked) {
+                return { kind: 'reject', validation: { valid: false, issues: gate.issues } }
+            }
+
+            // 显式剔除 updatedAt：引擎按“携带值 ?? executedAt”补写（刷新为本次执行时刻）；
+            // 逆元快照仍携带旧 updatedAt，undo 时经 update_graph 逆元恢复历史时刻
+            const nextGraph: GraphData = { ...target, title: trimmedTitle, updatedAt: undefined }
+
+            // recordLog 默认 true：更名反映用户认知活动，进操作日志（undo / redo 可回溯）
+            return {
+                kind: 'commit',
+                batches: [
                     {
-                        severity: 'error',
-                        code: 'TARGET_NOT_FOUND',
-                        message: `目标根图谱不存在：${graphId}`,
-                        targetType: 'graph',
-                        targetId: graphId,
+                        kind: 'graphLevel',
+                        operations: [{ type: 'update_graph', graph: nextGraph }],
                     },
                 ],
             }
-            graphStore.lastValidationResult = validation
-            return validation
-        }
-
-        const trimmedTitle = title.trim()
-
-        // 提交前 title gate：空名 / 重名时不提交，写 lastValidationResult，返回同 issues 的失败结果
-        const gate = gateRootTitle({ registry: graphStore.graphRegistry, graphId, title: trimmedTitle })
-        if (gate.blocked) {
-            return { valid: false, issues: gate.issues }
-        }
-
-        // 显式剔除 updatedAt：引擎按"携带值 ?? executedAt"补写（刷新为本次执行时刻）；
-        // 逆元快照仍携带旧 updatedAt，undo 时经 update_graph 逆元恢复历史时刻
-        const nextGraph: GraphData = { ...target, title: trimmedTitle, updatedAt: undefined }
-
-        // recordLog 默认 true：更名反映用户认知活动，进操作日志（undo / redo 可回溯）
-        const result = await graphStore.commitBatchToGraphs([
-            {
-                kind: 'graphLevel',
-                operations: [{ type: 'update_graph', graph: nextGraph }],
-            },
-        ])
+        })
 
         return result.validation
     }
@@ -321,5 +327,28 @@ function createNavigation(): NavigationAPI {
         createRootGraph,
         renameRootGraph,
         deleteGraphTree,
+    }
+}
+
+// ── 私有辅助（校验失败结果） ──
+
+/**
+ * 构造目标根图谱不存在的失败校验结果。
+ *
+ * @param graphId - 缺失的目标根图谱 ID
+ * @returns 含 TARGET_NOT_FOUND issue 的失败校验结果
+ */
+function buildTargetNotFoundValidation(graphId: GraphId): ValidationResult {
+    return {
+        valid: false,
+        issues: [
+            {
+                severity: 'error',
+                code: 'TARGET_NOT_FOUND',
+                message: `目标根图谱不存在：${graphId}`,
+                targetType: 'graph',
+                targetId: graphId,
+            },
+        ],
     }
 }

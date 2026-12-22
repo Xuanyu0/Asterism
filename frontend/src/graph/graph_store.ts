@@ -19,10 +19,11 @@ import type {
     GraphRegistry,
     OperationBatch,
     OperationLogTree,
+    ValidationIssue,
     ValidationResult,
 } from '@my-project/graph-engine'
 
-import { applyBatches } from '@my-project/graph-engine'
+import { applyBatches, validateDuplicateRootTitle } from '@my-project/graph-engine'
 
 import { createRegistry, lookupGraph } from '@/graph/utils/graph_registry'
 
@@ -332,9 +333,10 @@ function createGraphStore(): InternalGraphStoreAPI {
      *    返回 skip 时 store 不再追加任何状态写入，返回 reject 时 store 仅写 lastValidationResult
      * 3. 数组输入的预组装批经入口注册表过期校验（BATCH_GRAPH_STALE），构造器产出不走此校验
      * 4. 任一操作校验失败整批丢弃，注册表不变（applyBatches 事务性）
-     * 5. 图内批目标图必须在注册表中（applyBatches 校验 BATCH_GRAPH_NOT_FOUND）
-     * 6. options.recordLog 默认 true；false（undo/redo 执行）不追加 entry、不动 cursor、不清 redoStack
-     * 7. 落盘失败不推进内存：注册表不替换、日志不追加，返回含 STORAGE_WRITE_FAILED 的失败校验结果
+     * 5. 本次触达的根图标题重名时拒绝提交（不落盘、不替换注册表、不写日志）
+     * 6. 图内批目标图必须在注册表中（applyBatches 校验 BATCH_GRAPH_NOT_FOUND）
+     * 7. options.recordLog 默认 true；false（undo/redo 执行）不追加 entry、不动 cursor、不清 redoStack
+     * 8. 落盘失败不推进内存：注册表不替换、日志不追加，返回含 STORAGE_WRITE_FAILED 的失败校验结果
      *
      * @param argument - 预组装批序列，或准时参数构造器
      * @param options - [可选] recordLog：是否写入操作日志（默认 true）；
@@ -374,6 +376,14 @@ function createGraphStore(): InternalGraphStoreAPI {
         if (!result.validation.valid) {
             store.lastValidationResult = result.validation
             return { validation: result.validation, outcome: 'rejected' }
+        }
+
+        // 根图标题唯一性中央兜底：只检查本次触达的根图，避免旧脏数据阻断无关编辑
+        const titleIssues = collectDuplicateRootTitleIssues(result.registry, operationBatch)
+        if (titleIssues.some((issue) => issue.severity === 'error')) {
+            const validation = { valid: false, issues: titleIssues }
+            store.lastValidationResult = validation
+            return { validation, outcome: 'rejected' }
         }
 
         // 批内涉及的图 id：持久化范围推导。
@@ -717,12 +727,12 @@ function reportRegistryResolveFailure(graphId: GraphId, context: string): void {
  * applyLogEntry 的重放批提交未成功报告（开发者通道）。
  *
  * @remarks
- * 可达成因：base 校验未成立时写入口守卫阻断（回放 base 校验结果）、逆元批自身校验失败，
- * 或落盘失败。
+ * 可达成因：base 校验未成立时写入口守卫阻断（回放 base 校验结果）、逆元批自身校验失败、
+ * 标题重名被写入口兜底拒绝，或落盘失败。
  */
 function reportReversalApplyFailure(entryIndex: number, direction: 'undo' | 'redo'): void {
     console.warn(
-        `${DATA_INTEGRITY_PREFIX} [REVERSAL_APPLY_FAILED] ${direction} 执行 entry #${entryIndex} 时提交未成功（base 守卫阻断 / 逆元校验失败 / 落盘失败），已中断`,
+        `${DATA_INTEGRITY_PREFIX} [REVERSAL_APPLY_FAILED] ${direction} 执行 entry #${entryIndex} 时提交未成功（base 守卫阻断 / 逆元校验失败 / 标题重名拒绝 / 落盘失败），已中断`,
     )
 }
 
@@ -878,6 +888,29 @@ function buildStaleBatchValidation(): ValidationResult {
             },
         ],
     }
+}
+
+/**
+ * 收集本次触达的根图在最终注册表中的重名问题。
+ *
+ * @param registry - applyBatches 产出的最终注册表
+ * @param batches - 本次提交的批次序列
+ * @returns 去重后的重名校验 issue
+ */
+function collectDuplicateRootTitleIssues(registry: GraphRegistry, batches: OperationBatch[]): ValidationIssue[] {
+    const issues: ValidationIssue[] = []
+    const seenKeys = new Set<string>()
+    for (const graphId of collectGraphLevelTouchedIds(batches)) {
+        const graph = registry.get(graphId)
+        if (!graph || graph.kind !== 'root') continue
+        for (const issue of validateDuplicateRootTitle(registry, graph.id, graph.title)) {
+            const key = `${issue.code}|${issue.targetId ?? ''}|${issue.message}`
+            if (seenKeys.has(key)) continue
+            seenKeys.add(key)
+            issues.push(issue)
+        }
+    }
+    return issues
 }
 
 // ── 私有辅助（存储错误通道） ──

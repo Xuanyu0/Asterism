@@ -715,3 +715,140 @@ describe('commitBatchToGraphs 准时参数构造器', () => {
         expect(store.graphRegistry.get(graph.id)!.nodes.map((node) => node.id)).toEqual(['node-a', 'node-b'])
     })
 })
+
+describe('根图标题唯一性中央兜底', () => {
+    beforeEach(async () => {
+        resetGraphStoreForTests()
+        await medium.resetMediumForTests()
+        vi.restoreAllMocks()
+    })
+
+    afterAll(async () => {
+        await medium.resetMediumForTests()
+        vi.restoreAllMocks()
+    })
+
+    test('update_graph 将根图改成与已有根图重名：拒绝且不落盘 / 不替换注册表 / 不写日志', async () => {
+        const store = useGraphStore()
+        const rootA = emptyRootGraph('graph-title-a' as GraphId, '根图 A')
+        const rootB = emptyRootGraph('graph-title-b' as GraphId, '根图 B')
+        registerGraph(store.graphRegistry, rootA)
+        registerGraph(store.graphRegistry, rootB)
+        const registryBefore = store.graphRegistry
+        const writeSpy = vi.spyOn(medium, 'writeBatchAtomically')
+
+        const result = await store.commitBatchToGraphs([
+            {
+                kind: 'graphLevel',
+                operations: [{ type: 'update_graph', graph: { ...rootA, title: rootB.title } }],
+            },
+        ])
+
+        expect(result.outcome).toBe('rejected')
+        expect(result.validation.valid).toBe(false)
+        expect(result.validation.issues).toEqual([
+            expect.objectContaining({
+                severity: 'error',
+                code: 'TITLE_DUPLICATE',
+                targetType: 'graph',
+                targetId: rootA.id,
+            }),
+        ])
+        expect(store.lastValidationResult).toEqual(result.validation)
+        expect(store.graphRegistry).toBe(registryBefore)
+        expect(store.graphRegistry.get(rootA.id)!.title).toBe('根图 A')
+        expect(store.operationLog.entries).toHaveLength(0)
+        expect(store.storageError).toBeNull()
+        expect(writeSpy).not.toHaveBeenCalled()
+    })
+
+    test('add_graph 新根图与已有根图重名：拒绝且不落盘', async () => {
+        const store = useGraphStore()
+        const existing = emptyRootGraph('graph-title-existing' as GraphId, '已有根图')
+        registerGraph(store.graphRegistry, existing)
+        const registryBefore = store.graphRegistry
+        const newRoot = emptyRootGraph('graph-title-new' as GraphId, '已有根图')
+        const writeSpy = vi.spyOn(medium, 'writeBatchAtomically')
+
+        const result = await store.commitBatchToGraphs([
+            { kind: 'graphLevel', operations: [{ type: 'add_graph', graph: newRoot }] },
+        ])
+
+        expect(result.outcome).toBe('rejected')
+        expect(result.validation.issues[0]?.code).toBe('TITLE_DUPLICATE')
+        expect(store.graphRegistry).toBe(registryBefore)
+        expect(store.graphRegistry.has(newRoot.id)).toBe(false)
+        expect(writeSpy).not.toHaveBeenCalled()
+    })
+
+    test('只检查本次触达的根图：无关旧重名数据不阻断编辑', async () => {
+        const store = useGraphStore()
+        const dirtyA = emptyRootGraph('graph-dirty-a' as GraphId, '旧重名')
+        const dirtyB = emptyRootGraph('graph-dirty-b' as GraphId, '旧重名')
+        const healthy = emptyRootGraph('graph-healthy' as GraphId, '健康图')
+        registerGraph(store.graphRegistry, dirtyA)
+        registerGraph(store.graphRegistry, dirtyB)
+        registerGraph(store.graphRegistry, healthy)
+
+        const result = await store.commitBatchToGraphs([
+            {
+                kind: 'inGraph',
+                graph: healthy,
+                operations: [
+                    {
+                        type: 'add_node',
+                        node: createNode({
+                            id: 'node-healthy' as NodeId,
+                            graphId: healthy.id,
+                            label: '健康节点',
+                            position: { x: 0, y: 0 },
+                        }),
+                    },
+                ],
+            },
+        ])
+
+        expect(result.outcome).toBe('committed')
+        expect(store.graphRegistry.get(healthy.id)!.nodes.map((node) => node.id)).toEqual(['node-healthy'])
+    })
+
+    test('undo 重放经 Direct 同样受标题兜底：重名时撤销失败且状态不变', async () => {
+        const store = useGraphStore()
+        const rootA = emptyRootGraph('graph-undo-a' as GraphId, '根图 A')
+        const rootB = emptyRootGraph('graph-undo-b' as GraphId, '根图 B')
+        registerGraph(store.graphRegistry, rootA)
+        registerGraph(store.graphRegistry, rootB)
+        const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {})
+        const writeSpy = vi.spyOn(medium, 'writeBatchAtomically')
+
+        // 第一次提交进日志：逆元把 A 改回“根图 A”
+        const renameA = await store.commitBatchToGraphs([
+            {
+                kind: 'graphLevel',
+                operations: [{ type: 'update_graph', graph: { ...rootA, title: '根图 C' } }],
+            },
+        ])
+        expect(renameA.outcome).toBe('committed')
+        // 不走日志把 B 改成与 A 旧标题同名（此时 A 是“根图 C”，不冲突）
+        const renameB = await store.commitBatchToGraphs(
+            [
+                {
+                    kind: 'graphLevel',
+                    operations: [{ type: 'update_graph', graph: { ...rootB, title: '根图 A' } }],
+                },
+            ],
+            { recordLog: false },
+        )
+        expect(renameB.outcome).toBe('committed')
+        writeSpy.mockClear()
+
+        // undo 重放 A 的逆元会与 B 重名：Direct 标题兜底拒绝
+        expect(await store.undo()).toBe(false)
+        expect(store.operationLog.cursor).toBe(0)
+        expect(store.graphRegistry.get(rootA.id)!.title).toBe('根图 C')
+        expect(store.lastValidationResult?.issues[0]?.code).toBe('TITLE_DUPLICATE')
+        expect(store.storageError).toBeNull()
+        expect(writeSpy).not.toHaveBeenCalled()
+        expect(warnSpy).toHaveBeenCalled()
+    })
+})
