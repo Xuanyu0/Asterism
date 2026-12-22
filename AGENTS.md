@@ -30,6 +30,8 @@ pnpm --filter @my-project/graph-engine test
 pnpm --filter frontend type-check
 # GE 类型校验
 pnpm --filter @my-project/graph-engine type-check
+# 跑前端 lint（只读：oxlint + eslint；不含 GE）
+pnpm --filter frontend lint
 # 格式化前端 src 与引擎 src、tests（prettier；不含 docs、md、前端 tests）
 pnpm format
 # 格式化单个文件（自动读取根 .prettierrc.json 配置）
