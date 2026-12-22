@@ -69,7 +69,7 @@ beforeEach(() => {
     mocks.disposePointerFeedback.mockImplementation(() => mocks.order.push('dispose-pointer-feedback'))
     mocks.setGlobalBindings.mockImplementation(() => mocks.order.push('set-global-bindings'))
 
-    mocks.attachEventCapturer.mockImplementation((dependencies: CapturerDependencies) => {
+    mocks.attachEventCapturer.mockImplementation(() => {
         mocks.order.push('attach-capturer')
         const handle = { detach: vi.fn(() => mocks.order.push('detach-capturer')) }
         mocks.handles.push(handle)

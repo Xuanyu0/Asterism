@@ -135,7 +135,7 @@ const harness = vi.hoisted(() => {
                     nextIds.add(edge.data.id)
                 }
 
-                for (const id of [...elements.keys()]) {
+                for (const id of elements.keys()) {
                     if (!nextIds.has(id)) {
                         elements.delete(id)
                     }
