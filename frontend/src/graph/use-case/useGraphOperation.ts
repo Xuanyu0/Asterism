@@ -8,7 +8,7 @@
  * （内部 useGraphStore），懒创建，无前置初始化，后续调用返回同一实例。空图守卫由
  * 调用方保留：图缺失属编程错误，直接 throw。
  *
- * 图提交双入口：commitToCurrentGraph 接收扁平原子操作、固定按 graphView 组批；
+ * 图提交双入口：commitToCurrentGraph 接收扁平原子操作、经准时参数构造器按最新 graphView 组批；
  * commitBatches 接收跨图场景预组装的 OperationBatch[]。
  */
 
@@ -36,9 +36,9 @@ export interface GraphOperationAPI {
      * 对当前图执行批量操作并返回校验结果。
      *
      * @remarks
-     * 提交经 store.commitBatchToGraphs，其内部已同步校验结果到 store.lastValidationResult，
-     * 本用例层不再重复写入；返回结果原样透传（ValidationResult 不做错误翻译/结构化，
-     * 留给后续错误反馈链路）。
+     * 提交经 store.commitBatchToGraphs 的准时参数构造器：轮到执行时才取最新 graphView 组批。
+     * 其内部已同步校验结果到 store.lastValidationResult，本用例层不再重复写入；
+     * 返回结果原样透传（ValidationResult 不做错误翻译/结构化，留给后续错误反馈链路）。
      *
      * @param operations - 要执行的原子操作序列（图内 / 图级混合，内部拆为判别联合批）
      * @param options - [可选] source：操作来源的工具标识，透传至 commitBatchToGraphs
@@ -130,15 +130,15 @@ function createGraphOperation(): GraphOperationAPI {
         options?: { source?: string },
     ): Promise<ValidationResult> {
         const graphStore = useGraphStore()
-        const graphView = graphStore.graphView
-        if (!graphView) {
-            // 编程错误通道：调用方均保留空图守卫，此处不可达
-            throw new Error('commitToCurrentGraph: 当前无 graphView，无法提交操作')
-        }
-
-        const batches = splitOperationsIntoBatches(operations, graphView)
-
-        const result = await graphStore.commitBatchToGraphs(batches, options)
+        // 准时参数构造器：轮到任务执行时再按最新 graphView 组批
+        const result = await graphStore.commitBatchToGraphs((context) => {
+            const graphView = context.graphView
+            if (!graphView) {
+                // 编程错误通道：调用方均保留空图守卫，此处不可达
+                throw new Error('commitToCurrentGraph: 当前无 graphView，无法提交操作')
+            }
+            return { kind: 'commit', batches: splitOperationsIntoBatches(operations, graphView) }
+        }, options)
 
         return result.validation
     }
