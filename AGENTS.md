@@ -49,7 +49,7 @@ python3 scripts/format_architecture_blocks.py --check
 ### lint 两档
 
 - `pnpm --filter frontend lint`：第一档，正确性与最基本的代码质量保证（oxlint `correctness` + ESLint 基础规则）；每次写完代码默认运行，作为日常门禁。
-- `pnpm --filter frontend lint:strict [-- <路径...>]`：第二档，更严格的代码质量审查（oxlint `suspicious`、ESLint 类型感知、Vue 强推荐与复杂度/可读性指标，指标为 warn）；默认校验范围为 `src/input`、`src/cytoscape`、`src/feature-tools`、`src/graph`、`src/persistence`、`src/ui`、`src/composables`（排除测试文件）
+- `pnpm --filter frontend lint:strict [-- <路径...>]`：第二档，更严格的代码质量审查（oxlint `suspicious`、ESLint 类型感知、Vue 强推荐与复杂度/可读性指标，指标为 warn，并附 jscpd 重复代码与 knip 未使用文件/导出/类型报告）；默认校验范围为 `src/input`、`src/cytoscape`、`src/feature-tools`、`src/graph`、`src/persistence`、`src/ui`、`src/composables`（排除测试文件），传入路径时四个工具均按该范围过滤
 
 ### 测试文件约定
 
