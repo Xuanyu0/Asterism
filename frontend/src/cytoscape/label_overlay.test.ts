@@ -196,7 +196,7 @@ test('公式节点创建 fixed 根层与标签 DOM，写入 HTML、样式与锚�
     expect(label.style.fontWeight).toBe('600')
     expect(label.style.color).toBe('rgb(1, 2, 3)')
     expect(label.style.opacity).toBe(String(0.5 * 0.8))
-    expect(label.style.getPropertyValue('-webkit-text-stroke-width')).toBe('4px')
+    expect(label.style.getPropertyValue('-webkit-text-stroke-width')).toBe('2px')
     expect(label.style.getPropertyValue('-webkit-text-stroke-color')).toBe('rgb(5, 6, 7)')
     overlay.destroy()
 })
@@ -208,7 +208,11 @@ test('边用 renderedMidpoint 锚定，字号读取计算样式并随缩放变�
         html: '<span class="katex">x</span>',
         x: 200,
         y: 150,
-        styles: { 'font-size': '18px' },
+        styles: {
+            'font-size': '18px',
+            'text-outline-color': 'rgb(255, 255, 255)',
+            'text-outline-width': '1px',
+        },
     })
     const fake = createFakeCy([edge])
     fake.setZoom(2)
@@ -219,6 +223,8 @@ test('边用 renderedMidpoint 锚定，字号读取计算样式并随缩放变�
     const label = findLabels()[0]!
     expect(label.style.transform).toBe('translate3d(200px, 150px, 0) translate(-50%, -50%) scale(1)')
     expect(label.style.fontSize).toBe('36px')
+    expect(label.style.getPropertyValue('-webkit-text-stroke-width')).toBe('2px')
+    expect(label.style.getPropertyValue('-webkit-text-stroke-color')).toBe('rgb(255, 255, 255)')
     overlay.destroy()
 })
 

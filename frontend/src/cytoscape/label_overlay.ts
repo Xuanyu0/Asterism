@@ -312,7 +312,9 @@ function formatScale(scale: number): string {
 
 function computeBaseStyles(ele: CyLabelElement): LabelBaseStyles {
     const textOpacity = readNumberStyle(ele, 'text-opacity', 1)
-    const outlineWidth = readNumberStyle(ele, 'text-outline-width', 0)
+    const nativeOutlineWidth = readNumberStyle(ele, 'text-outline-width', 0)
+    // 节点公式排版密集，外扩描边上限收窄到 1px；纯文本节点标签仍用 cy_style 的 2px
+    const outlineWidth = ele.isNode() ? Math.min(nativeOutlineWidth, NODE_FORMULA_OUTLINE_WIDTH) : nativeOutlineWidth
     const outlineColor = readStyleValue(ele, 'text-outline-color')
     const hasOutline = outlineWidth > 0 && outlineColor !== null
 
@@ -395,3 +397,4 @@ const OVERLAY_Z_INDEX = '10'
 const DEFAULT_FONT_SIZE_PX = 16
 const DEFAULT_LINE_HEIGHT = '1.5'
 const ZOOM_COMMIT_DELAY_MS = 120
+const NODE_FORMULA_OUTLINE_WIDTH = 1
