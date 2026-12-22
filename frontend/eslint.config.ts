@@ -22,6 +22,15 @@ export default defineConfigWithVueTs(
 
     ...pluginOxlint.buildFromOxlintConfigFile('.oxlintrc.json'),
 
+    // 单词组件名豁免：这些名称不与原生 HTML 标签冲突
+    {
+        name: 'vue/multi-word-component-names-allowlist',
+        files: ['**/*.vue'],
+        rules: {
+            'vue/multi-word-component-names': ['error', { ignores: ['Dock', 'Toolbar', 'Graph'] }],
+        },
+    },
+
     // Vitest 测试规范：强制使用 test() 而非 it()
     {
         name: 'vitest/prefer-test',

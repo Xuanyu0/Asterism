@@ -43,6 +43,7 @@ export function createInputStateNotifier(): InputStateNotifier {
     function notify(observation: InputObservation): void {
         lastObservation = observation
         // 先复制集合：回调里增删订阅者不影响本次遍历
+        // oxlint-disable-next-line unicorn/no-useless-spread -- 快照拷贝是有意的
         for (const listener of [...listeners]) listener(observation)
     }
 

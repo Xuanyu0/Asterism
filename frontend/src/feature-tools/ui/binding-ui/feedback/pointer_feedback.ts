@@ -14,6 +14,7 @@ import type { InputObservation, Point } from '@/input/types'
 import type { FeedbackBaseOptions } from './feedback_core'
 
 /** “锚定指针反馈”的本次呈现选项。 */
+// eslint-disable-next-line @typescript-eslint/no-empty-object-type -- 预留扩展的语义别名
 export interface PointerFeedbackOptions extends FeedbackBaseOptions {}
 
 /**
