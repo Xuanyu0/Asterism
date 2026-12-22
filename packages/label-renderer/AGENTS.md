@@ -11,6 +11,8 @@
 - 不认识 GraphData、Cytoscape、节点、边等应用概念。
 - 公开 API 只经 `src/index.ts` 导出；改导出面即改消费者可见 API。
 
+外部目录层 `Cytoscape 渲染与交互层` 的定义见项目级 [AGENTS.md](../../AGENTS.md) §项目架构；下图沿用该层名，展示本包与标签映射、标签浮层的对接与数据流向。
+
 ```text
 标签渲染包
     ≝ 把标签文本解析为文本段与公式段、并渲染成可直接插入 DOM 的 HTML 字符串的纯函数包
@@ -20,11 +22,14 @@
         └── index.ts         ≝ 包的公开入口
     s.t. ¬依赖 DOM ∧ ¬依赖前端框架 ∧ ¬依赖 GraphData
 
-    标签文本
+    §Cytoscape 渲染与交互层: utils/mapper-utils/cy_element_mapper.ts
+    ↓ 标签文本
     ↓ `parseLabel`
     LabelSegment[]
     ↓ `renderLabel`
-    可插入 DOM 的 HTML 字符串
+    可插入 DOM 的 HTML 字符串（`data.labelHtml`）
+    ↓ `syncFromGraphData`
+    §Cytoscape 渲染与交互层: label_overlay.ts
 ```
 
 ## 包形态与前端消费
