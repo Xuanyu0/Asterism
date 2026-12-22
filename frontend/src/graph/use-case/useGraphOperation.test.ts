@@ -16,7 +16,7 @@ import { useGraphStore, resetGraphStoreForTests, setGraphViewIdForTests } from '
 import { useLifecycle } from '@/graph/use-case/useLifecycle'
 import { commitGraphs } from '@/persistence'
 import * as medium from '@/persistence/medium/indexed_db'
-import { createGoldenTestGraphV2 } from '@/dev/test_case_factory'
+import { createGoldenTestGraphV2, createNode } from '@/dev/test_case_factory'
 import { useGraphOperation } from './useGraphOperation'
 
 import type { GraphId, NodeId } from '@my-project/graph-engine'
@@ -66,6 +66,65 @@ describe('useGraphOperation', () => {
         // store 中的校验结果是响应式包装，用深度相等验证"原样同步"
         expect(store.lastValidationResult).toEqual(validation)
         expect(store.graphView!.nodes.length).toBe(nodeCountBefore + 1)
+    })
+
+    test('并发两次 commitToCurrentGraph 添加节点均保留，且连续两次 undo 均成功', async () => {
+        const graphId = store.graphView!.id
+        const nodeCountBefore = store.graphView!.nodes.length
+
+        const realWriteBatchAtomically = medium.writeBatchAtomically
+        let releaseFirstWrite!: () => void
+        const firstWriteGate = new Promise<void>((resolve) => {
+            releaseFirstWrite = resolve
+        })
+        const writeSpy = vi.spyOn(medium, 'writeBatchAtomically').mockImplementationOnce(async (writes, removes) => {
+            await firstWriteGate
+            return realWriteBatchAtomically(writes, removes)
+        })
+
+        const first = operations.commitToCurrentGraph([
+            {
+                type: 'add_node',
+                node: createNode({
+                    id: 'node-concurrent-a' as NodeId,
+                    graphId,
+                    label: '并发节点 A',
+                    position: { x: 5000, y: 5000 },
+                }),
+            },
+        ])
+        const second = operations.commitToCurrentGraph([
+            {
+                type: 'add_node',
+                node: createNode({
+                    id: 'node-concurrent-b' as NodeId,
+                    graphId,
+                    label: '并发节点 B',
+                    position: { x: 5400, y: 5000 },
+                }),
+            },
+        ])
+
+        await new Promise((resolve) => setTimeout(resolve, 0))
+        expect(writeSpy).toHaveBeenCalledTimes(1)
+        expect(store.graphView!.nodes).toHaveLength(nodeCountBefore)
+
+        releaseFirstWrite()
+        const [firstValidation, secondValidation] = await Promise.all([first, second])
+
+        expect(firstValidation.valid).toBe(true)
+        expect(secondValidation.valid).toBe(true)
+        const nodeIds = store.graphView!.nodes.map((node) => node.id)
+        expect(nodeIds).toContain('node-concurrent-a')
+        expect(nodeIds).toContain('node-concurrent-b')
+
+        expect(await store.undo()).toBe(true)
+        expect(await store.undo()).toBe(true)
+        const nodeIdsAfterUndo = store.graphView!.nodes.map((node) => node.id)
+        expect(nodeIdsAfterUndo).not.toContain('node-concurrent-a')
+        expect(nodeIdsAfterUndo).not.toContain('node-concurrent-b')
+        expect(store.graphView!.nodes).toHaveLength(nodeCountBefore)
+        expect(store.operationLog.cursor).toBe(-1)
     })
 
     test('commitToCurrentGraph 校验失败时同步失败结果且不改动图', async () => {

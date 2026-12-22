@@ -13,10 +13,11 @@
  * 7. 导出选择弹窗为受控子组件：显隐（exportDialogVisible）与导出调用在本组件，
  *    弹窗只上报选中项与关闭。一次操作只导出一棵图谱树（规避浏览器连续多文件下载拦截）。
  * 8. 导入弹窗同为受控子组件：显隐（importDialogVisible）与预检 / 导入调用在本组件，
- *    弹窗只上报所选文件、确认与关闭。选文件后立即预检：预检中 / 预检失败 / 覆盖警告
+ *    弹窗只上报所选文件、确认与关闭。选文件后立即预检：预检中 / 预检失败 / 冲突警告
  *    经 prop 下发（无冲突不显示）；仅最新一次预检完成才允许确认，过期结果丢弃；
- *    预检失败显示原因并允许重选；导入成功后仅刷新根图谱列表，不强制切图；
- *    导入失败反馈经既有通道（storageError / lastValidationResult），不新开提示机制。
+ *    预检失败显示原因并允许重选；冲突含同 ID 覆盖与根图同名：同名时确认按钮为“继续”，
+ *    确认导入传递自动改名授权（只改信封内根图标题，不改已有根图）；导入成功后仅刷新根图谱列表，
+ *    不强制切图；导入失败反馈经既有通道（storageError / lastValidationResult），不新开提示机制。
  */
 
 import { ref, computed, onMounted, nextTick } from 'vue'
@@ -109,7 +110,7 @@ function onRenameBlur(event: FocusEvent): void {
     const next = event.relatedTarget as HTMLElement | null
     if (next && next.closest('.root-rename-btn, .root-delete-btn')) return
 
-    confirmRename()
+    void confirmRename()
 }
 
 /**
@@ -242,23 +243,27 @@ const IMPORT_FAILURE_MESSAGES: Record<'unreadable-file' | 'malformed-json' | 'in
     'invalid-envelope': '文件不是本应用导出的图数据',
 }
 
-// 预检失败文案（含候选校验 invalid-registry，不引入完整 Schema 校验）
+// 预检失败文案（含候选校验 invalid-registry；title-conflict 仅确认路径产生，预检不返回但类型需齐全）
 const INSPECTION_FAILURE_MESSAGES: Record<ImportFailureReason, string> = {
     'unreadable-file': '预检失败：无法读取所选文件',
     'malformed-json': '预检失败：文件内容不是合法的 JSON',
     'invalid-envelope': '预检失败：文件不是本应用导出的图数据',
     'invalid-registry': '预检失败：图数据未通过注册表校验',
     'storage-failed': '预检失败：未知存储错误',
+    'title-conflict': '预检失败：根图谱标题重名',
 }
 
 const importDialogVisible = ref(false)
 
-// 覆盖警告：预检发现覆盖冲突时成句（经弹窗 overwriteWarning prop 下发）；无冲突 / 预检失败为 null
-const importOverwriteWarning = ref<string | null>(null)
+// 冲突警告：预检发现同 ID 覆盖或根图同名时成句（经弹窗 conflictWarning prop 下发）；无冲突 / 预检失败为 null
+const importConflictWarning = ref<string | null>(null)
 
 // 预检中 / 预检失败原因：经弹窗 prop 控制确认可用性与失败提示
 const importInspectionPending = ref(false)
 const importInspectionError = ref<string | null>(null)
+
+// 本次预检需自动改名同名根图（确认按钮文案与 importGraphTree 改名授权依据）
+const inspectedImportNeedsRename = ref(false)
 
 // 预检序号：新选文件 / 重新打开或关闭弹窗时递增；在途预检的过期结果一律丢弃
 let importInspectionSequence = 0
@@ -270,7 +275,8 @@ let inspectedImportFile: File | null = null
  * 预检所选文件（弹窗上报 selectFile 后的落地处理）。
  *
  * @remarks
- * 1. 预检只读、结果仅作提示：覆盖警告经 overwriteWarning 下发，null 表示不显示任何警告。
+ * 1. 预检只读、结果仅作提示：冲突警告经 conflictWarning 下发，null 表示不显示任何警告；
+ *    同名冲突另标记需改名授权。
  * 2. 预检期间置 pending，预检完成前确认按钮保持禁用；预检失败只在弹窗显示原因，
  *    不写全局通道，校验信息留给确认路径按既有规则上报。
  * 3. 过期预检丢弃：期间又选了新文件或弹窗已关闭时，结果不落任何用户可见状态。
@@ -302,7 +308,8 @@ async function handleImportSelectFile(file: File): Promise<void> {
     }
 
     inspectedImportFile = file
-    importOverwriteWarning.value = composeImportOverwriteWarning(inspection.conflictedTitles)
+    inspectedImportNeedsRename.value = inspection.duplicateTitles.length > 0
+    importConflictWarning.value = composeImportConflictWarning(inspection.conflictedTitles, inspection.duplicateTitles)
 }
 
 /**
@@ -315,7 +322,8 @@ async function handleImportSelectFile(file: File): Promise<void> {
  * 3. 已关弹窗后的重复确认直接忽略：同一次确认在淡出期内连点可能再报一次，忽略它才保证
  *    一次确认只落一次导入（导入是覆盖写，重复执行会再写一遍同一份数据）。
  * 4. 失败反馈按成因分道，均用既有通道，不新开提示机制：文件层面三种经
- *    reportFileLevelImportFailure 写 storageError，其余两类由用例层落通道（见该辅助）。
+ *    reportFileLevelImportFailure 写 storageError，invalid-registry / storage-failed /
+ *    title-conflict 由用例层落通道（见该辅助）。
  *    选文件时的预检失败不上报，故本确认路径是本组件唯一的失败上报点。
  *
  * @param file - 弹窗中确认的待导入文件
@@ -324,9 +332,11 @@ async function handleImportFile(file: File): Promise<void> {
     if (!importDialogVisible.value) return
     if (inspectedImportFile !== file) return
 
+    // 先取改名授权：closeImportDialog 会复位预检状态（含改名标记）
+    const renameDuplicateTitles = inspectedImportNeedsRename.value
     closeImportDialog()
 
-    const result = await graphImport.importGraphTree(file)
+    const result = await graphImport.importGraphTree(file, { renameDuplicateTitles })
     if (result.ok) {
         await refreshRootInfos()
         return
@@ -336,26 +346,55 @@ async function handleImportFile(file: File): Promise<void> {
 }
 
 /**
- * 复位导入预检状态：覆盖警告 / 预检中 / 失败原因 / 已检文件。
+ * 复位导入预检状态：冲突警告 / 预检中 / 失败原因 / 改名标记 / 已检文件。
  */
 function resetImportInspectionState(): void {
-    importOverwriteWarning.value = null
+    importConflictWarning.value = null
     importInspectionPending.value = false
     importInspectionError.value = null
+    inspectedImportNeedsRename.value = false
+    inspectedImportFile = null
 }
-inspectedImportFile = null
 
 /**
- * 由冲突根图标题成句：无冲突 null；恰 1 棵给标题；多棵给首个 + 总数（不静默丢弃）。
+ * 由两类冲突成句：无冲突 null；多类并存时以“；”连接覆盖提示与自动改名提示。
+ */
+function composeImportConflictWarning(conflictedTitles: string[], duplicateTitles: string[]): string | null {
+    const parts: string[] = []
+
+    const overwriteWarning = composeImportOverwriteWarning(conflictedTitles)
+    if (overwriteWarning !== null) parts.push(overwriteWarning)
+
+    const renameWarning = composeImportRenameWarning(duplicateTitles)
+    if (renameWarning !== null) parts.push(renameWarning)
+
+    return parts.length > 0 ? parts.join('；') : null
+}
+
+/**
+ * 同 ID 覆盖提示：无冲突 null；恰 1 棵给标题；多棵给首个 + 总数（不静默丢弃）。
  */
 function composeImportOverwriteWarning(conflictedTitles: string[]): string | null {
     const firstTitle = conflictedTitles[0]
     if (firstTitle === undefined) return null
 
     if (conflictedTitles.length === 1) {
-        return `此操作会覆盖当前已有图谱「${firstTitle}」`
+        return `此操作会覆盖当前已有图谱“${firstTitle}”`
     }
-    return `此操作会覆盖当前已有图谱「${firstTitle}」等 ${conflictedTitles.length} 棵`
+    return `此操作会覆盖当前已有图谱“${firstTitle}”等 ${conflictedTitles.length} 棵`
+}
+
+/**
+ * 根图同名自动改名提示：无冲突 null；恰 1 棵给标题；多棵给首个 + 总数（不静默丢弃）。
+ */
+function composeImportRenameWarning(duplicateTitles: string[]): string | null {
+    const firstTitle = duplicateTitles[0]
+    if (firstTitle === undefined) return null
+
+    if (duplicateTitles.length === 1) {
+        return `导入的根图谱“${firstTitle}”与已有根图谱同名\n选择“继续”将自动改名后导入`
+    }
+    return `导入的根图谱“${firstTitle}”等 ${duplicateTitles.length} 个与已有根图谱同名\n选择“继续”将自动改名后导入`
 }
 
 /**
@@ -367,14 +406,15 @@ function composeImportOverwriteWarning(conflictedTitles: string[]): string | nul
  * 不写就没有任何用户可见反馈；其成因不属介质写入失败，reason 取 'unknown'
  * （Graph.vue 只消费 message）。
  *
- * invalid-registry / storage-failed 不在此处写：用例层持有真实细节（引擎校验结果 /
- * WriteFailureReason），已分别写 lastValidationResult 与 storageError。若在此覆盖，
- * 前者会因"存储错误优先"的展示规则盖掉真实的校验问题，后者会丢掉"空间不足"这类可行动信息。
+ * invalid-registry / storage-failed / title-conflict 不在此处写：用例层持有真实细节
+ * （引擎校验结果 / WriteFailureReason / TITLE_DUPLICATE issues），已分别写 lastValidationResult
+ * 与 storageError。若在此覆盖，前者会因“存储错误优先”的展示规则盖掉真实的校验问题，
+ * 后者会丢掉“空间不足”这类可行动信息。
  *
  * @param reason - 导入失败成因
  */
 function reportFileLevelImportFailure(reason: ImportFailureReason): void {
-    if (reason === 'invalid-registry' || reason === 'storage-failed') return
+    if (reason === 'invalid-registry' || reason === 'storage-failed' || reason === 'title-conflict') return
 
     useGraphStore().storageError = {
         reason: 'unknown',
@@ -485,7 +525,8 @@ function reportFileLevelImportFailure(reason: ImportFailureReason): void {
 
         <GraphImportDialog
             v-bind:visible="importDialogVisible"
-            v-bind:overwrite-warning="importOverwriteWarning"
+            v-bind:conflict-warning="importConflictWarning"
+            v-bind:confirm-label="inspectedImportNeedsRename ? '继续' : '确认导入'"
             v-bind:inspection-pending="importInspectionPending"
             v-bind:inspection-error="importInspectionError"
             v-on:select-file="handleImportSelectFile"

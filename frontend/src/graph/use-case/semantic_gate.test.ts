@@ -3,10 +3,11 @@
  */
 
 import { resetGraphStoreForTests, useGraphStore } from '@/graph/graph_store'
+import { registerGraph } from '@/graph/utils/graph_registry'
 import { createGoldenTestGraphV2 } from '@/dev/test_case_factory'
-import { collectEdgeAdditionIssues, gateNodeAddition } from './semantic_gate'
+import { collectEdgeAdditionIssues, collectRootTitleIssues, gateNodeAddition } from './semantic_gate'
 
-import type { EdgeData, GraphData, KnowledgeNodeData } from '@my-project/graph-engine'
+import type { EdgeData, GraphData, GraphId, KnowledgeNodeData } from '@my-project/graph-engine'
 
 let golden: GraphData
 
@@ -42,6 +43,47 @@ describe('gateNodeAddition', () => {
         expect(result.blocked).toBe(true)
         expect(result.issues.some((issue) => issue.code === 'NODE_COLLISION')).toBe(true)
         expect(useGraphStore().lastValidationResult?.issues.some((issue) => issue.code === 'NODE_COLLISION')).toBe(true)
+    })
+})
+
+describe('collectRootTitleIssues', () => {
+    test('空标题与根图重名分别产出 EMPTY_TITLE / TITLE_DUPLICATE，且不写 store 校验状态', () => {
+        const store = useGraphStore()
+        registerGraph(store.graphRegistry, {
+            ...golden,
+            id: 'root-a' as GraphId,
+            kind: 'root',
+            title: '同名根图',
+        })
+        const sentinel = { valid: true, issues: [] }
+        store.lastValidationResult = sentinel
+
+        expect(
+            collectRootTitleIssues({
+                registry: store.graphRegistry,
+                graphId: 'root-new' as GraphId,
+                title: '同名根图',
+            }).map((issue) => issue.code),
+        ).toEqual(['TITLE_DUPLICATE'])
+
+        expect(
+            collectRootTitleIssues({
+                registry: store.graphRegistry,
+                graphId: 'root-new' as GraphId,
+                title: '   ',
+            }).map((issue) => issue.code),
+        ).toEqual(['EMPTY_TITLE'])
+
+        // 排除自身：同一根图保持当前标题不报重名
+        expect(
+            collectRootTitleIssues({
+                registry: store.graphRegistry,
+                graphId: 'root-a' as GraphId,
+                title: '同名根图',
+            }),
+        ).toEqual([])
+
+        expect(store.lastValidationResult).toBe(sentinel)
     })
 })
 

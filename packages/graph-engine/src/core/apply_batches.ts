@@ -89,9 +89,6 @@ export function applyBatches(
     // 纯函数：构建新 Map（复用未变化图引用，不深拷贝），失败时丢弃返回入参
     let newRegistry = new Map(registry)
 
-    // 同一图被多个批修改时，后续基于前一个操作后图数据的结果
-    const latestGraphs = new Map<GraphId, GraphData>()
-
     const allIssues: ValidationIssue[] = []
     const reversalItems: BatchesLog[] = []
 
@@ -109,15 +106,15 @@ export function applyBatches(
         if (batch.kind === 'inGraph') {
             // 图内批
             // 图内批操作对象（图）必须存在：防止操作构造方对不存在的图操作被隐式创建
-            if (!newRegistry.has(batch.graph.id)) {
+            // 基于注册表最新图委托 applyBatch（不信任批自带的旧 graph 引用）
+            const inputGraph = newRegistry.get(batch.graph.id)
+            if (!inputGraph) {
                 return aborted(registry, {
                     valid: false,
                     issues: [buildBatchGraphNotFoundIssue(batch.graph.id)],
                 })
             }
 
-            // 图内批：委托 applyBatch（单图批事务）
-            const inputGraph = latestGraphs.get(batch.graph.id) ?? batch.graph
             const perOpReversals: AtomicOperation[][] = []
 
             const { graph, validation } = applyBatch(inputGraph, batch.operations, {
@@ -136,7 +133,6 @@ export function applyBatches(
             }
 
             allIssues.push(...validation.issues)
-            latestGraphs.set(batch.graph.id, graph)
             newRegistry.set(batch.graph.id, graph)
 
             // 收尾：单次图内批逆元收集（item 内逆序打平）
@@ -181,9 +177,6 @@ export function applyBatches(
                         return aborted(registry, { valid: false, issues: graphIssues })
                     }
                     allIssues.push(...graphIssues)
-
-                    // 同步操作后的注册图：同图后续 inGraph 批基于它执行（如 add_graph 补写的时间戳 / update_graph 替换的字段）
-                    latestGraphs.set(op.graph.id, writtenGraph)
                 }
             }
         }

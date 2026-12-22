@@ -4,11 +4,12 @@
  *
  * @remarks
  * 1. 本组件不读 store、不调用例层、不触发导入本身，File 只是信号载荷，
- *    预检与导入结果（覆盖警告 / 刷新列表 / 失败反馈）全部由父组件处理。
- * 2. 选文件后立即上报 selectFile：父组件据此预检，覆盖警告经 overwriteWarning
- *    prop 回传，仅在非 null 时渲染（无冲突时不显示任何警告）。
- * 3. 预检状态经 inspectionPending / inspectionError 回传：预检完成前或预检失败时
- *    禁用“确认导入”；预检失败显示原因并允许重选。
+ *    预检与导入结果（冲突警告 / 刷新列表 / 失败反馈）全部由父组件处理。
+ * 2. 选文件后立即上报 selectFile：父组件据此预检，冲突警告（同 ID 覆盖 / 根图同名）
+ *    经 conflictWarning prop 回传，仅在非 null 时渲染（无冲突时不显示任何警告）。
+ * 3. 确认按钮文案经 confirmLabel prop 下发（同名冲突时为“继续”，否则“确认导入”）。
+ * 4. 预检状态经 inspectionPending / inspectionError 回传：预检完成前或预检失败时
+ *    禁用确认；预检失败显示原因并允许重选。
  */
 
 import { computed, nextTick, ref, watch } from 'vue'
@@ -17,7 +18,8 @@ import { ArrowDownTrayIcon, DocumentTextIcon, ExclamationTriangleIcon } from '@h
 
 const props = defineProps<{
     visible: boolean
-    overwriteWarning: string | null
+    conflictWarning: string | null
+    confirmLabel: string
     inspectionPending: boolean
     inspectionError: string | null
 }>()
@@ -148,12 +150,11 @@ function confirmImport(): void {
                         </div>
                     </div>
 
-                    <!-- 覆盖警告：仅在父组件预检发现覆盖冲突时渲染；无冲突不显示任何警告 -->
-                    <div v-if="overwriteWarning !== null" class="import-warning">
+                    <!-- 冲突警告：仅在父组件预检发现覆盖 / 同名冲突时渲染；无冲突不显示任何警告 -->
+                    <div v-if="conflictWarning !== null" class="import-warning">
                         <ExclamationTriangleIcon class="import-warning-icon size-3.5" />
                         <div class="import-warning-body">
-                            <p class="import-warning-title">{{ overwriteWarning }}</p>
-                            <p class="import-warning-text">导入会立即写入本地数据，且无法撤销。</p>
+                            <p class="import-warning-title">{{ conflictWarning }}</p>
                         </div>
                     </div>
 
@@ -165,7 +166,7 @@ function confirmImport(): void {
                             v-bind:disabled="!canConfirmImport"
                             v-on:click="confirmImport"
                         >
-                            确认导入
+                            {{ confirmLabel }}
                         </button>
                     </div>
 
@@ -391,6 +392,7 @@ function confirmImport(): void {
     color: #991b1b;
     font-size: 12px;
     font-weight: 600;
+    white-space: pre-line;
 }
 
 .import-warning-text {

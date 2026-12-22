@@ -138,6 +138,40 @@ describe('applyBatches 图内批（inGraph 委托）', () => {
         expect(reversal).toEqual([{ type: 'delete_node', nodeId: 'n2' }])
     })
 
+    test('batch.graph 为旧对象时，inGraph 批基于注册表最新图执行并保留最新内容', () => {
+        const staleParent = makeParentGraph() // 旧对象：title 'parent'，仅 n0 / n1
+        const latestParent = assembleGraph({
+            id: G,
+            title: '最新标题',
+            nodes: [
+                createNode({ id: 'n0' as NodeId, graphId: G }),
+                createNode({ id: 'n1' as NodeId, graphId: G }),
+                createNode({ id: 'n-latest' as NodeId, graphId: G }),
+            ],
+            edges: [],
+        })
+        const registry = makeRegistry(latestParent)
+
+        const result = applyBatches(
+            registry,
+            [
+                {
+                    kind: 'inGraph',
+                    graph: staleParent,
+                    operations: [addNodeOp('n2', G)],
+                },
+            ],
+            { executedAt: TEST_NOW },
+        )
+
+        expect(result.validation.valid).toBe(true)
+        const updated = result.registry.get(G)!
+        expect(updated.title).toBe('最新标题')
+        expect(updated.nodes).toHaveLength(4)
+        expect(updated.nodes.map((node) => node.id)).toContain('n-latest')
+        expect(updated.nodes.map((node) => node.id)).toContain('n2')
+    })
+
     test('同一图跨批修改，后续基于前一批结果', () => {
         const parent = makeParentGraph()
         const registry = makeRegistry(parent)

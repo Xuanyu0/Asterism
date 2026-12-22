@@ -19,10 +19,11 @@ import type {
     GraphRegistry,
     OperationBatch,
     OperationLogTree,
+    ValidationIssue,
     ValidationResult,
 } from '@my-project/graph-engine'
 
-import { applyBatches } from '@my-project/graph-engine'
+import { applyBatches, validateDuplicateRootTitle } from '@my-project/graph-engine'
 
 import { createRegistry, lookupGraph } from '@/graph/utils/graph_registry'
 
@@ -42,6 +43,43 @@ export interface StorageError {
 
     /** 用户可见的错误文案。 */
     message: string
+}
+
+/**
+ * commitBatchToGraphs 的准时参数构造器上下文：轮到任务执行时的最新 store 视图。
+ */
+export interface GraphCommitContext {
+    readonly graphRegistry: GraphRegistry
+    readonly graphView: GraphData | null
+    readonly graphPath: readonly GraphId[]
+}
+
+/**
+ * 准时参数构造器的产出：提交、跳过或拒绝。
+ */
+export type GraphCommitPreparation =
+    | { kind: 'commit'; batches: OperationBatch[] }
+    | { kind: 'skip' }
+    | { kind: 'reject'; validation: ValidationResult }
+
+/**
+ * 准时参数构造器：任务轮到执行时才基于最新 context 构造批次。
+ */
+export type CommitArgumentBuilder = (
+    context: GraphCommitContext,
+) => GraphCommitPreparation | Promise<GraphCommitPreparation>
+
+/**
+ * commitBatchToGraphs 的提交结局。
+ */
+export type GraphCommitOutcome = 'committed' | 'skipped' | 'rejected'
+
+/**
+ * commitBatchToGraphs 的返回值。
+ */
+export interface GraphCommitResult {
+    validation: ValidationResult
+    outcome: GraphCommitOutcome
 }
 
 /**
@@ -93,13 +131,13 @@ export interface GraphStoreAPI {
 
     // 功能行为
     commitBatchToGraphs(
-        operationBatch: OperationBatch[],
+        operationBatch: OperationBatch[] | CommitArgumentBuilder,
         options?: {
             recordLog?: boolean
             source?: string
             executedAt?: string
         },
-    ): Promise<{ validation: ValidationResult }>
+    ): Promise<GraphCommitResult>
     undo(): Promise<boolean>
     redo(): Promise<boolean>
 }
@@ -260,13 +298,13 @@ function createGraphStore(): InternalGraphStoreAPI {
      * 薄包装：只把任务排入串行队列，无业务逻辑；实现体见 {@link commitBatchToGraphsDirect}。
      */
     function commitBatchToGraphs(
-        operationBatch: OperationBatch[],
+        operationBatch: OperationBatch[] | CommitArgumentBuilder,
         options?: {
             recordLog?: boolean
             source?: string
             executedAt?: string
         },
-    ): Promise<{ validation: ValidationResult }> {
+    ): Promise<GraphCommitResult> {
         return serialQueue.runExclusive(() => commitBatchToGraphsDirect(operationBatch, options))
     }
     /**
@@ -290,35 +328,42 @@ function createGraphStore(): InternalGraphStoreAPI {
      * graphView 为派生 accessor：注册表引用替换后自动指向新图，无需手动同步。
      *
      * 调用契约：
-     * 1. 任一操作校验失败整批丢弃，注册表不变（applyBatches 事务性）
-     * 2. 图内批目标图必须在注册表中（applyBatches 校验 BATCH_GRAPH_NOT_FOUND）
-     * 3. options.recordLog 默认 true；false（undo/redo 执行）不追加 entry、不动 cursor、不清 redoStack
-     * 4. 落盘失败不推进内存：注册表不替换、日志不追加，返回含 STORAGE_WRITE_FAILED 的失败校验结果
-     * 5. 初始校验不成立（baseValidationResult !== null）时回放 base 校验结果，
-     *    不落盘、不替换注册表、不写日志
+     * 1. 初始校验不成立（baseValidationResult !== null）时回放 base 校验结果并拒绝，先于构造器执行
+     * 2. 准时参数构造器在轮到任务后以最新 context 执行（构造器自身可写 store 状态）；
+     *    返回 skip 时 store 不再追加任何状态写入，返回 reject 时 store 仅写 lastValidationResult
+     * 3. 数组输入的预组装批经入口注册表过期校验（BATCH_GRAPH_STALE），构造器产出不走此校验
+     * 4. 任一操作校验失败整批丢弃，注册表不变（applyBatches 事务性）
+     * 5. 本次触达的根图标题重名时拒绝提交（不落盘、不替换注册表、不写日志）
+     * 6. 图内批目标图必须在注册表中（applyBatches 校验 BATCH_GRAPH_NOT_FOUND）
+     * 7. options.recordLog 默认 true；false（undo/redo 执行）不追加 entry、不动 cursor、不清 redoStack
+     * 8. 落盘失败不推进内存：注册表不替换、日志不追加，返回含 STORAGE_WRITE_FAILED 的失败校验结果
      *
-     * @param operationBatch - 多批次操作（图内 / 图级判别联合）
+     * @param argument - 预组装批序列，或准时参数构造器
      * @param options - [可选] recordLog：是否写入操作日志（默认 true）；
      *                  source：操作来源的工具标识
      *                  （缺省 undefined 表示未知来源，供操作日志树 UI 按来源分类）；
      *                  executedAt：时间戳来源（缺省内部生成当前时刻）
-     * @returns 校验结果（valid + issues 汇总）；落盘失败时 valid 为 false、issues 含
+     * @returns 校验结果 + 提交结局；落盘失败时 valid 为 false、issues 含
      *          STORAGE_WRITE_FAILED，真实错误另见 store.storageError。
      */
     async function commitBatchToGraphsDirect(
-        operationBatch: OperationBatch[],
+        argument: OperationBatch[] | CommitArgumentBuilder,
         options?: {
             recordLog?: boolean
             source?: string
             executedAt?: string
         },
-    ): Promise<{ validation: ValidationResult }> {
-        // 归因明确指向既有坏数据，而不是"这次写入坏了"。
+    ): Promise<GraphCommitResult> {
+        // 归因明确指向既有坏数据，而不是“这次写入坏了”。
         const baseFailure = store.baseValidationResult
         if (baseFailure !== null) {
             store.lastValidationResult = baseFailure
-            return { validation: baseFailure }
+            return { validation: baseFailure, outcome: 'rejected' }
         }
+
+        const resolved = await resolveCommitBatches(store, argument)
+        if (!resolved.ok) return resolved.result
+        const operationBatch = resolved.batches
 
         // 时间源：缺省时内部生成当前时刻（前端即 Runtime，是合法的时间源）
         const executedAt = options?.executedAt ?? new Date().toISOString()
@@ -330,7 +375,15 @@ function createGraphStore(): InternalGraphStoreAPI {
 
         if (!result.validation.valid) {
             store.lastValidationResult = result.validation
-            return { validation: result.validation }
+            return { validation: result.validation, outcome: 'rejected' }
+        }
+
+        // 根图标题唯一性中央兜底：只检查本次触达的根图，避免旧脏数据阻断无关编辑
+        const titleIssues = collectDuplicateRootTitleIssues(result.registry, operationBatch)
+        if (titleIssues.some((issue) => issue.severity === 'error')) {
+            const validation = { valid: false, issues: titleIssues }
+            store.lastValidationResult = validation
+            return { validation, outcome: 'rejected' }
         }
 
         // 批内涉及的图 id：持久化范围推导。
@@ -359,7 +412,7 @@ function createGraphStore(): InternalGraphStoreAPI {
         if (!writeResult.ok) {
             const storageError = createStorageError(writeResult.reason)
             store.storageError = storageError
-            return { validation: toStorageFailureValidation(storageError) }
+            return { validation: toStorageFailureValidation(storageError), outcome: 'rejected' }
         }
 
         // 落盘成功，才引用替换注册表（applyBatches 返回新 Map，复用未变化图引用，不深拷贝）
@@ -385,7 +438,7 @@ function createGraphStore(): InternalGraphStoreAPI {
             store.redoStack = [] // 用户新操作使 redo 失效
         }
 
-        return { validation: result.validation }
+        return { validation: result.validation, outcome: 'committed' }
     }
 
     /**
@@ -674,12 +727,12 @@ function reportRegistryResolveFailure(graphId: GraphId, context: string): void {
  * applyLogEntry 的重放批提交未成功报告（开发者通道）。
  *
  * @remarks
- * 可达成因：base 校验未成立时写入口守卫阻断（回放 base 校验结果）、逆元批自身校验失败，
- * 或落盘失败。
+ * 可达成因：base 校验未成立时写入口守卫阻断（回放 base 校验结果）、逆元批自身校验失败、
+ * 标题重名被写入口兜底拒绝，或落盘失败。
  */
 function reportReversalApplyFailure(entryIndex: number, direction: 'undo' | 'redo'): void {
     console.warn(
-        `${DATA_INTEGRITY_PREFIX} [REVERSAL_APPLY_FAILED] ${direction} 执行 entry #${entryIndex} 时提交未成功（base 守卫阻断 / 逆元校验失败 / 落盘失败），已中断`,
+        `${DATA_INTEGRITY_PREFIX} [REVERSAL_APPLY_FAILED] ${direction} 执行 entry #${entryIndex} 时提交未成功（base 守卫阻断 / 逆元校验失败 / 标题重名拒绝 / 落盘失败），已中断`,
     )
 }
 
@@ -743,6 +796,121 @@ function buildBatchesFromLogItems(items: BatchesLog[], registry: GraphRegistry):
     }
 
     return batch
+}
+
+// ── 私有辅助（提交前守卫） ──
+
+/**
+ * 解析本次提交的批次：构造器在轮到任务时基于最新 store 视图执行，
+ * 数组输入经入口注册表过期校验。
+ *
+ * @param store - 当前 store
+ * @param argument - 预组装批序列，或准时参数构造器
+ * @returns 成功时给出待提交批次；skip / reject 时给出对应结局
+ */
+async function resolveCommitBatches(
+    store: InternalGraphStoreAPI,
+    argument: OperationBatch[] | CommitArgumentBuilder,
+): Promise<{ ok: true; batches: OperationBatch[] } | { ok: false; result: GraphCommitResult }> {
+    if (typeof argument === 'function') {
+        const preparation = await argument({
+            graphRegistry: store.graphRegistry,
+            graphView: store.graphView,
+            graphPath: store.graphPath,
+        })
+        if (preparation.kind === 'skip') {
+            return { ok: false, result: { validation: { valid: true, issues: [] }, outcome: 'skipped' } }
+        }
+        if (preparation.kind === 'reject') {
+            store.lastValidationResult = preparation.validation
+            return { ok: false, result: { validation: preparation.validation, outcome: 'rejected' } }
+        }
+        return { ok: true, batches: preparation.batches }
+    }
+
+    if (hasStaleInGraphBatch(argument, store.graphRegistry)) {
+        const validation = buildStaleBatchValidation()
+        store.lastValidationResult = validation
+        return { ok: false, result: { validation, outcome: 'rejected' } }
+    }
+    return { ok: true, batches: argument }
+}
+
+/**
+ * 预组装批次是否过期：inGraph 批的目标图在入口注册表中已存在，但批携带的 graph 引用不是当前注册表条目。
+ *
+ * @param batches - 本次提交的批次序列
+ * @param registry - 入口时的图注册表
+ * @returns 存在过期图内批时 true
+ */
+function hasStaleInGraphBatch(batches: OperationBatch[], registry: GraphRegistry): boolean {
+    // update_graph + inGraph 混合批中，图级更新已覆盖该图，inGraph 批的旧引用不判过期
+    const touchedIds = collectGraphLevelTouchedIds(batches)
+    for (const batch of batches) {
+        if (batch.kind !== 'inGraph') continue
+        const current = registry.get(batch.graph.id)
+        if (current !== undefined && current !== batch.graph && !touchedIds.has(batch.graph.id)) {
+            return true
+        }
+    }
+    return false
+}
+
+/**
+ * 收集批内图级 add_graph / update_graph 触达的图 id。
+ *
+ * @param batches - 本次提交的批次序列
+ * @returns 被图级建图 / 整图更新触达的图 id 集合
+ */
+function collectGraphLevelTouchedIds(batches: OperationBatch[]): Set<GraphId> {
+    const graphIds = new Set<GraphId>()
+    for (const batch of batches) {
+        if (batch.kind !== 'graphLevel') continue
+        for (const op of batch.operations) {
+            if (op.type === 'add_graph' || op.type === 'update_graph') {
+                graphIds.add(op.graph.id)
+            }
+        }
+    }
+    return graphIds
+}
+
+/** 构造过期预组装批次的拒绝校验结果。 */
+function buildStaleBatchValidation(): ValidationResult {
+    return {
+        valid: false,
+        issues: [
+            {
+                severity: 'error',
+                code: 'BATCH_GRAPH_STALE',
+                message: '图数据已发生变化，请重试。',
+                targetType: 'graph',
+            },
+        ],
+    }
+}
+
+/**
+ * 收集本次触达的根图在最终注册表中的重名问题。
+ *
+ * @param registry - applyBatches 产出的最终注册表
+ * @param batches - 本次提交的批次序列
+ * @returns 去重后的重名校验 issue
+ */
+function collectDuplicateRootTitleIssues(registry: GraphRegistry, batches: OperationBatch[]): ValidationIssue[] {
+    const issues: ValidationIssue[] = []
+    const seenKeys = new Set<string>()
+    for (const graphId of collectGraphLevelTouchedIds(batches)) {
+        const graph = registry.get(graphId)
+        if (!graph || graph.kind !== 'root') continue
+        for (const issue of validateDuplicateRootTitle(registry, graph.id, graph.title)) {
+            const key = `${issue.code}|${issue.targetId ?? ''}|${issue.message}`
+            if (seenKeys.has(key)) continue
+            seenKeys.add(key)
+            issues.push(issue)
+        }
+    }
+    return issues
 }
 
 // ── 私有辅助（存储错误通道） ──

@@ -77,6 +77,8 @@ export interface LifecycleAPI {
      * 无副作用（不做注册）：注册由 registerAllGraphs 负责，本函数只恢复或创建。
      * 标题优先取"新图谱"，重名时经 findAvailableRootTitle 避让（追加序号），不阻断创建：
      * 并存同名根图不得使兜底创建失败（否则落空为空白工作区）。
+     * 标题避让与建图批构造在 commitBatchToGraphs 的准时参数构造器内基于最新注册表执行，
+     * 并发建图时同样避让重名。
      *
      * @returns 可用的根图 ID（恢复的或新建的）。
      */
@@ -173,26 +175,31 @@ function createLifecycle(): LifecycleAPI {
         const store = useGraphStore()
         const graphId = generateGraphId()
 
-        // 重名避让（非阻断）：并存同名根图不得使兜底创建失败
-        const title = findAvailableRootTitle({
-            registry: store.graphRegistry,
-            graphId,
-            preferred: '新图谱',
-        })
-
-        // 无健康根图：创建兜底根图
-        const graph = createEmptyRootGraph(graphId, title)
         await store.commitBatchToGraphs(
-            [
-                {
-                    kind: 'graphLevel',
-                    operations: [{ type: 'add_graph', graph }],
-                },
-            ],
+            (context) => {
+                // 重名避让（非阻断）：基于队列内最新注册表，并存同名根图不得使兜底创建失败
+                const title = findAvailableRootTitle({
+                    registry: context.graphRegistry,
+                    graphId,
+                    preferred: '新图谱',
+                })
+
+                // 无健康根图：创建兜底根图
+                const graph = createEmptyRootGraph(graphId, title)
+                return {
+                    kind: 'commit',
+                    batches: [
+                        {
+                            kind: 'graphLevel',
+                            operations: [{ type: 'add_graph', graph }],
+                        },
+                    ],
+                }
+            },
             { recordLog: false },
         )
 
-        return graph.id
+        return graphId
     }
 
     return {
