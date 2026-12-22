@@ -44,7 +44,7 @@ python3 scripts/format_architecture_blocks.py --check
 
 ### 测试文件约定
 
-- vitest `globals: true` 已启用。`test` / `describe` / `expect` / `beforeEach` / `afterAll` / `vi` 均为全局函数，`.test.ts` 文件中**禁止** `import { ... } from 'vitest'`。
+- vitest `globals: true` 已启用。`test` / `describe` / `expect` / `beforeEach` / `afterAll` / `vi` 均为全局函数，无需 import。
 - 使用 `test()`，禁止 `it()`。
 - 测试物理位置：前端 `frontend/src/**/*.test.ts`（单元 / 组件）+ `frontend/tests/**`（Runtime 集成）；引擎仅 `packages/graph-engine/tests/**`。
 
@@ -404,10 +404,6 @@ function helperB() { ... }
 ### 前端代码的就近声明
 
 前端非 OOP 的 TypeScript 模块中，类型/接口声明在**紧邻其使用者**的位置
-
-### Vue 模板语法规范
-
-**禁止缩写**。Vue 模板中所有指令必须使用完整形式，不准使用@或者:缩写：
 
 ## 早期开发策略
 

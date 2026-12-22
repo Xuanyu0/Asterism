@@ -3,7 +3,7 @@
  *
  * @remarks
  * GraphRegistry 类型直接复用引擎导出（与 applyBatches 参数同型），避免双份定义漂移；
- * 统一以 GraphRegistry 类型名使用，禁止裸 Map<GraphId, GraphData>，不负责图内校验。
+ * 统一以 GraphRegistry 类型名使用，不负责图内校验。
  */
 
 import type { GraphData, GraphId, GraphRegistry } from '@my-project/graph-engine'
