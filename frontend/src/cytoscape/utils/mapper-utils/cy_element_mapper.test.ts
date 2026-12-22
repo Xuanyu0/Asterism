@@ -1,26 +1,26 @@
 /**
- * 说明：
+ * cy_element_mapper 的单元测试。
  *
- *     cy_element_mapper 的单元测试。
- *     覆盖：节点 position 必须【拷贝值】而非传引用（Cytoscape 会按引用存储并
- *     在 cy.json 更新时原地写回——move 预览污染 GraphData 的回归防护）、
- *     无 position 节点映射为 undefined、折叠过滤后目标节点不进入渲染结果。
+ * @remarks
+ * 覆盖：节点 position 必须拷贝值而非传引用（Cytoscape 会按引用存储并在
+ * cy.json 更新时原地写回，防止 move 预览污染 GraphData）、无 position 节点映射为
+ * undefined、折叠过滤后目标节点不进入渲染结果、节点 / 边公式标签映射与普通文本标签保持不变。
  */
 
-import { createNode } from '@/dev/test_case_factory'
+import { createEdge, createNode } from '@/dev/test_case_factory'
 import { mapGraphDataToCyElements } from './cy_element_mapper'
 
-import type { GraphData, GraphId, NodeId } from '@my-project/graph-engine'
+import type { EdgeData, EdgeId, GraphData, GraphId, NodeId } from '@my-project/graph-engine'
 
 const GRAPH_ID = 'graph-root-1' as GraphId
 
-function buildGraph(nodes: ReturnType<typeof createNode>[]): GraphData {
+function buildGraph(nodes: ReturnType<typeof createNode>[], edges: EdgeData[] = []): GraphData {
     return {
         id: GRAPH_ID,
         kind: 'root',
         title: 'mapper test',
         nodes,
-        edges: [],
+        edges,
         cognitiveState: { foldedDependencies: [] },
     }
 }
@@ -96,5 +96,131 @@ describe('mapGraphDataToCyElements', () => {
 
         expect(elements.nodes.map((n) => n.data.id)).not.toContain('node-child')
         expect(elements.nodes.map((n) => n.data.id)).toContain('node-parent')
+    })
+})
+
+describe('公式标签映射', () => {
+    test('普通标签保持原 label，labelHtml 为空串', () => {
+        const node = createNode({
+            id: 'node-a' as NodeId,
+            graphId: GRAPH_ID,
+            label: '普通标签',
+        })
+
+        const elements = mapGraphDataToCyElements(buildGraph([node]))
+        const data = elements.nodes[0]!.data
+
+        expect(data.label).toBe('普通标签')
+        expect(data.labelHtml).toBe('')
+    })
+
+    test('节点公式标签清空原生 label 并写入渲染 HTML', () => {
+        const node = createNode({
+            id: 'node-a' as NodeId,
+            graphId: GRAPH_ID,
+            label: '质能方程 $E=mc^2$',
+        })
+
+        const elements = mapGraphDataToCyElements(buildGraph([node]))
+        const data = elements.nodes[0]!.data
+
+        expect(data.label).toBe('')
+        expect(data.labelHtml).toContain('质能方程 ')
+        expect(data.labelHtml).toContain('class="katex"')
+    })
+
+    test('混排文本与公式：纯文本段保留在同一份 HTML 中', () => {
+        const node = createNode({
+            id: 'node-a' as NodeId,
+            graphId: GRAPH_ID,
+            label: '前 $a+b$ 后',
+        })
+
+        const elements = mapGraphDataToCyElements(buildGraph([node]))
+        const data = elements.nodes[0]!.data
+
+        expect(data.label).toBe('')
+        expect(data.labelHtml).toContain('前 ')
+        expect(data.labelHtml).toContain('class="katex"')
+        expect(data.labelHtml).toContain(' 后')
+    })
+
+    test('边公式标签清空原生 label 并写入渲染 HTML', () => {
+        const source = createNode({ id: 'node-a' as NodeId, graphId: GRAPH_ID })
+        const target = createNode({ id: 'node-b' as NodeId, graphId: GRAPH_ID })
+        const edge = createEdge({
+            id: 'edge-ab' as EdgeId,
+            graphId: GRAPH_ID,
+            source: source.id,
+            target: target.id,
+            kind: 'real',
+            direction: 'directed',
+            label: '关系 $\\alpha$',
+        })
+
+        const elements = mapGraphDataToCyElements(buildGraph([source, target], [edge]))
+        const data = elements.edges[0]!.data
+
+        expect(data.label).toBe('')
+        expect(data.labelHtml).toContain('关系 ')
+        expect(data.labelHtml).toContain('class="katex"')
+    })
+
+    test('边 label 为 undefined 时不报错、labelHtml 为空串', () => {
+        const source = createNode({ id: 'node-a' as NodeId, graphId: GRAPH_ID })
+        const target = createNode({ id: 'node-b' as NodeId, graphId: GRAPH_ID })
+        const edge: EdgeData = {
+            ...createEdge({
+                id: 'edge-ab' as EdgeId,
+                graphId: GRAPH_ID,
+                source: source.id,
+                target: target.id,
+                kind: 'real',
+                direction: 'directed',
+            }),
+            label: undefined,
+        }
+
+        const elements = mapGraphDataToCyElements(buildGraph([source, target], [edge]))
+        const data = elements.edges[0]!.data
+
+        expect(data.label).toBeUndefined()
+        expect(data.labelHtml).toBe('')
+    })
+
+    test('纯文本中的 \\$ 还原为字面量 $，不生成公式标签', () => {
+        const node = createNode({
+            id: 'node-a' as NodeId,
+            graphId: GRAPH_ID,
+            label: '价格 \\$5',
+        })
+
+        const elements = mapGraphDataToCyElements(buildGraph([node]))
+        const data = elements.nodes[0]!.data
+
+        expect(data.label).toBe('价格 $5')
+        expect(data.labelHtml).toBe('')
+    })
+
+    test('未闭合或不合法的 $ 按普通文本处理，不误判为公式', () => {
+        const unclosed = createNode({
+            id: 'node-unclosed' as NodeId,
+            graphId: GRAPH_ID,
+            label: '未闭合 $E=mc^2',
+        })
+        const currency = createNode({
+            id: 'node-currency' as NodeId,
+            graphId: GRAPH_ID,
+            label: '价格 $5 元',
+        })
+
+        const elements = mapGraphDataToCyElements(buildGraph([unclosed, currency]))
+
+        for (const node of elements.nodes) {
+            expect(node.data.label).not.toBe('')
+            expect(node.data.labelHtml).toBe('')
+        }
+        expect(elements.nodes[0]!.data.label).toBe('未闭合 $E=mc^2')
+        expect(elements.nodes[1]!.data.label).toBe('价格 $5 元')
     })
 })

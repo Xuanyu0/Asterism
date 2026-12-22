@@ -2,13 +2,13 @@
  * 将 GraphData 映射为 Cytoscape 渲染元素。
  *
  * @remarks
- * 纯编排，分三步：
- * 1. 折叠过滤：隐藏被折叠的节点和边
- * 2. 调用 visual_mapper 计算节点直径、字号、边宽
- * 3. 调用 class_mapper 派生 CSS class
+ * 纯编排：折叠过滤后，映射节点 / 边的标签（公式标签渲染为 labelHtml，原生 label 置空）、
+ * 视觉尺寸参数与 CSS class。
  */
 
 import type { EdgeData, EdgeId, GraphData, NodeData, NodeId, NodePosition } from '@my-project/graph-engine'
+
+import { renderLabel, parseLabel } from '@my-project/label-renderer'
 
 import { getNodeClasses, getEdgeClasses } from './class_mapper'
 import {
@@ -25,6 +25,7 @@ interface CyNodeElement {
     data: {
         id: NodeId
         label: string
+        labelHtml: string
         nodeDiameter: number
         fontSize: number
     }
@@ -39,6 +40,7 @@ interface CyEdgeElement {
         source: NodeId
         target: NodeId
         label?: string
+        labelHtml: string
         edgeWidth: number
     }
     classes?: string[]
@@ -52,30 +54,37 @@ export interface CyElements {
     edges: CyEdgeElement[]
 }
 
+/** `mapGraphDataToCyElements` 的调用选项。 */
+export interface MapGraphDataOptions {
+    /** 是否渲染公式标签；仅尺寸计算时传 false，跳过 KaTeX 渲染。 */
+    renderLabels?: boolean
+}
+
 /**
  * 将 GraphData 映射为 Cytoscape elements，被折叠隐藏的节点及其相关边不进入结果。
  */
-export function mapGraphDataToCyElements(graph: GraphData): CyElements {
+export function mapGraphDataToCyElements(graph: GraphData, options: MapGraphDataOptions = {}): CyElements {
     const { foldedNodeIds, foldedParentIds } = extractFoldFilter(graph)
     const nodeMassLookup = buildNodeMassLookup(graph.nodes)
+    const renderLabels = options.renderLabels ?? true
 
     return {
         nodes: graph.nodes
             .filter((node) => !foldedNodeIds.has(node.id))
-            .map((node) => mapNodeToCyElement(node, foldedParentIds)),
+            .map((node) => mapNodeToCyElement(node, foldedParentIds, renderLabels)),
 
         edges: graph.edges
             .filter((edge) => !foldedNodeIds.has(edge.source) && !foldedNodeIds.has(edge.target))
-            .map((edge) => mapEdgeToCyElement(edge, nodeMassLookup)),
+            .map((edge) => mapEdgeToCyElement(edge, nodeMassLookup, renderLabels)),
     }
 }
 
-function mapNodeToCyElement(node: NodeData, foldedParentIds: Set<NodeId>): CyNodeElement {
+function mapNodeToCyElement(node: NodeData, foldedParentIds: Set<NodeId>, renderLabels: boolean): CyNodeElement {
     return {
         group: 'nodes',
         data: {
             id: node.id,
-            label: node.label,
+            ...mapLabelFields(node.label, renderLabels),
             nodeDiameter: computeNodeDiameter(node.degree),
             fontSize: computeFontSize(node.degree),
         },
@@ -92,6 +101,7 @@ function mapNodeToCyElement(node: NodeData, foldedParentIds: Set<NodeId>): CyNod
 function mapEdgeToCyElement(
     edge: EdgeData,
     nodeLookup: Map<NodeId, { mass: number; position?: NodePosition }>,
+    renderLabels: boolean,
 ): CyEdgeElement {
     const src = nodeLookup.get(edge.source)
     const tgt = nodeLookup.get(edge.target)
@@ -103,9 +113,59 @@ function mapEdgeToCyElement(
             id: edge.id,
             source: edge.source,
             target: edge.target,
-            label: edge.label,
+            ...mapEdgeLabelFields(edge.label, renderLabels),
             edgeWidth: computeEdgeWidth(src?.mass ?? 1, tgt?.mass ?? 1, dist),
         },
         classes: getEdgeClasses(edge),
     }
 }
+
+function mapEdgeLabelFields(label: string | undefined, renderLabels: boolean): { label?: string; labelHtml: string } {
+    if (label === undefined) {
+        return { label: undefined, labelHtml: '' }
+    }
+    return mapLabelFields(label, renderLabels)
+}
+
+function mapLabelFields(label: string, renderLabels: boolean): { label: string; labelHtml: string } {
+    if (!renderLabels) {
+        return { label, labelHtml: '' }
+    }
+    if (!label.includes('$') && !label.includes('\\')) {
+        return { label, labelHtml: '' }
+    }
+
+    const cached = labelRenderCache.get(label)
+    if (cached) return cached
+
+    const rendered = renderLabel(label)
+    const result = rendered.hasFormula
+        ? { label: '', labelHtml: rendered.html }
+        : { label: plainTextOf(label), labelHtml: '' }
+    rememberLabelRender(label, result)
+    return result
+}
+
+function plainTextOf(label: string): string {
+    let text = ''
+    for (const segment of parseLabel(label)) {
+        if (segment.kind === 'text') text += segment.text
+    }
+    return text
+}
+
+function rememberLabelRender(label: string, result: LabelRenderResult): void {
+    if (labelRenderCache.size >= LABEL_RENDER_CACHE_LIMIT) {
+        const oldest = labelRenderCache.keys().next().value
+        if (oldest !== undefined) labelRenderCache.delete(oldest)
+    }
+    labelRenderCache.set(label, result)
+}
+
+interface LabelRenderResult {
+    label: string
+    labelHtml: string
+}
+
+const LABEL_RENDER_CACHE_LIMIT = 256
+const labelRenderCache = new Map<string, LabelRenderResult>()

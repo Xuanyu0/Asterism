@@ -22,7 +22,7 @@ export type ElementStyleTarget = Readonly<Record<string, number>>
  * @returns 元素 id → 目标样式
  */
 export function buildGraphDataSizeStyles(graphData: GraphData): Map<string, ElementStyleTarget> {
-    const { nodes, edges } = mapGraphDataToCyElements(graphData)
+    const { nodes, edges } = mapGraphDataToCyElements(graphData, { renderLabels: false })
     const styles = new Map<string, ElementStyleTarget>()
 
     for (const node of nodes) {

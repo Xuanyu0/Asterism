@@ -21,8 +21,10 @@ import * as cyCoords from './utils/cy_coords'
 import { mapGraphDataToCyElements } from './utils/mapper-utils/cy_element_mapper'
 import { createCytoscapeStyle } from './cy_style'
 import { attachElementPopper, registerPopperExtension } from './cy_popper'
+import { createLabelOverlay } from './label_overlay'
 
 import type { PopperAnchorHandle, PopperAnchorOptions } from './cy_popper'
+import type { LabelOverlay } from './label_overlay'
 
 // 注册 cytoscape-canvas 扩展（用于格点背景）
 cytoscape.use(cytoscapeCanvas)
@@ -61,7 +63,7 @@ export interface StyleDeclarationMotion {
  */
 interface RendererAPI {
     /**
-     * 创建 Cytoscape 实例并挂载到容器，绑定格点层。
+     * 创建 Cytoscape 实例并挂载到 DOM 容器，绑定公式标签浮层与格点层。
      * 初始 elements 为空，真实图元素由 {@link syncFromGraphData} 注入。
      *
      * @remarks
@@ -74,7 +76,7 @@ interface RendererAPI {
     mount(container?: RendererContainer): void
 
     /**
-     * 销毁当前 Cytoscape 实例并释放全部资源：格点层、样式声明表与声明补间句柄。
+     * 销毁当前 Cytoscape 实例并释放全部资源：公式标签浮层、格点层、样式声明表与声明补间句柄。
      *
      * @remarks
      * 组件卸载前必须调用。
@@ -278,6 +280,9 @@ export function useRenderer(containerRef?: Ref<HTMLElement | null>): RendererAPI
     /** cyCanvas 格点背景层。destroy() 时置 null。 */
     let gridBackgroundLayer: ReturnType<Core['cyCanvas']> | null = null
 
+    /** 公式标签浮层。destroy() 时置 null。 */
+    let labelOverlay: LabelOverlay | null = null
+
     /** 样式声明表：owner → 完整声明；按 order 排序即同一元素上各 owner 的声明先后。 */
     const styleDeclarations = new Map<string, StyleDeclaration>()
 
@@ -320,6 +325,8 @@ export function useRenderer(containerRef?: Ref<HTMLElement | null>): RendererAPI
             boxSelectionEnabled: false,
         })
 
+        labelOverlay = createLabelOverlay(cy)
+
         // 格点背景：cyCanvas 插件提供一张独立 canvas 层（canvas 默认全透明，本层只画圆点）。
         // zIndex 0 使其垫在 Cytoscape 主画布之下，格点从主画布透明像素中透出，不遮节点/边。
         gridBackgroundLayer = cy.cyCanvas({ zIndex: 0 })
@@ -329,6 +336,11 @@ export function useRenderer(containerRef?: Ref<HTMLElement | null>): RendererAPI
     }
 
     function destroy(): void {
+        if (labelOverlay) {
+            labelOverlay.destroy() // 先于 cy.destroy()：off 依赖存活的 cy
+            labelOverlay = null
+        }
+
         if (gridBackgroundLayer && cy) {
             cy.off('render cyCanvas.resize', drawDotGrid) // 先于 cy.destroy() 解绑：off 依赖存活的 cy
             gridBackgroundLayer = null
@@ -354,6 +366,7 @@ export function useRenderer(containerRef?: Ref<HTMLElement | null>): RendererAPI
 
         pruneDeclaredStyles()
         replayDeclaredStyles()
+        labelOverlay?.sync()
     }
 
     // ── 视口定位 ──

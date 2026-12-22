@@ -26,17 +26,21 @@ pnpm dev
 pnpm --filter frontend test
 # 跑所有 GE 测试
 pnpm --filter @my-project/graph-engine test
+# 跑标签渲染包测试
+pnpm --filter @my-project/label-renderer test
 # 前端类型校验
 pnpm --filter frontend type-check
 # GE 类型校验
 pnpm --filter @my-project/graph-engine type-check
+# 标签渲染包类型校验
+pnpm --filter @my-project/label-renderer type-check
 # 跑前端 lint 第一档（每次写完代码默认需要执行）
 pnpm --filter frontend lint
 # 跑前端 lint 第二档（用在核心代码写完后，由专门负责审查与代码质量保证的智能体执行；可在 -- 后指定路径）
 pnpm --filter frontend lint:strict
 # 第二档指定校验范围示例
 pnpm --filter frontend lint:strict -- src/graph src/input
-# 格式化前端 src 与引擎 src、tests（prettier；不含 docs、md、前端 tests）
+# 格式化前端 src 与各包 src、tests（prettier；不含 docs、md、前端 tests）
 pnpm format
 # 格式化单个文件（自动读取根 .prettierrc.json 配置）
 npx prettier --write <文件路径>
@@ -55,7 +59,7 @@ python3 scripts/format_architecture_blocks.py --check
 
 - vitest `globals: true` 已启用。`test` / `describe` / `expect` / `beforeEach` / `afterAll` / `vi` 均为全局函数，无需 import。
 - 使用 `test()`，禁止 `it()`。
-- 测试物理位置：前端 `frontend/src/**/*.test.ts`（单元 / 组件）+ `frontend/tests/**`（Runtime 集成）；引擎仅 `packages/graph-engine/tests/**`。
+- 测试物理位置：前端 `frontend/src/**/*.test.ts`（单元 / 组件）+ `frontend/tests/**`（Runtime 集成）；引擎 `packages/graph-engine/tests/**`；标签渲染包 `packages/label-renderer/tests/**`。
 
 ## 项目定位
 
@@ -70,7 +74,7 @@ python3 scripts/format_architecture_blocks.py --check
 - TypeScript 6.0
 - 模块级单例 store（`useGraphStore`，非 Pinia）
 - Tailwind CSS v4
-- Cytoscape.js 3.33
+- Cytoscape.js 3.34
 - pnpm
 
 ## 文档地图与任务落点
@@ -97,6 +101,7 @@ python3 scripts/format_architecture_blocks.py --check
 
 - 项目级（项目根目录）：[AGENTS.md](AGENTS.md)
 - 引擎：[packages/graph-engine/AGENTS.md](packages/graph-engine/AGENTS.md)
+- 标签渲染包：[packages/label-renderer/AGENTS.md](packages/label-renderer/AGENTS.md)
 - 渲染：[frontend/src/cytoscape/AGENTS.md](frontend/src/cytoscape/AGENTS.md)
 - 工具：[frontend/src/feature-tools/AGENTS.md](frontend/src/feature-tools/AGENTS.md)
 - 浮动 UI：[frontend/src/feature-tools/ui/binding-ui/AGENTS.md](frontend/src/feature-tools/ui/binding-ui/AGENTS.md)
@@ -173,6 +178,14 @@ Asterism
             ├── useOverflowDetection.ts  ≝ DOM 水平溢出检测工厂
             └── useAutoFade.ts           ≝ 依指针位置的通用自动淡化工厂
 
+    标签渲染包  ← 纯函数包，供渲染层标签映射调用
+        ≝  把标签文本解析为文本段与公式段、并渲染成可直接插入 DOM 的 HTML 字符串的纯函数包
+        =   packages/label-renderer/src/
+            ├── parse_label.ts   ≝ 把标签源码拆成文本段与公式段
+            ├── render_label.ts  ≝ 转义文本并按 KaTeX 渲染公式段为 HTML
+            └── index.ts         ≝ 包的公开入口
+        s.t. ¬依赖 DOM ∧ ¬依赖前端框架 ∧ ¬依赖 GraphData
+
     浏览器本地存储（localStorage）【外部存储】  ← 外部设施，非目录层
         ≝ 存取视图状态的存储
 
@@ -216,8 +229,9 @@ Asterism
         =   frontend/src/cytoscape/
             ├── useRenderer.ts       ≝ 渲染运行时 Cy 单例唯一持有者，并且是渲染运行时状态的【枢纽】
             │                        s.t. 渲染 GraphData ⇒ 经 syncFromGraphData 唯一入口
+            ├── label_overlay.ts     ≝ 把公式标签按渲染坐标叠加为 DOM 的标签浮层
             ├── utils/cy_coords.ts   ≝ 容器坐标 → 模型坐标的换算
-            ├── utils/mapper-utils/  ≝ 元素映射与私有 Cy 样式转换器  ← 含：GraphData → CyElements、折叠过滤、视觉样式映射、高亮
+            ├── utils/mapper-utils/  ≝ 元素映射与私有 Cy 样式转换器  ← 含：GraphData → CyElements、公式标签映射、折叠过滤、视觉样式映射、高亮；公式 HTML 经 §标签渲染包: render_label.ts 生成
             ├── cy_style.ts          ≝ Cy 视觉样式配置
             ├── cy_popper.ts         ≝ 把浮空窗元素锚定到 Cy 图元素上的定位适配器
             └── cy_canvas.d.ts       ≝ Cy 扩展类型声明
@@ -329,11 +343,11 @@ Asterism
     ↓ loaded `GraphData` / graph ids / last active root id
     §Runtime 状态与图业务层
 
-    ↓                            ↓
-    new `graphView`              `lastValidationResult`
-    ↓ graph_view_projection      ↓
+    ↓                          ↓
+    new `graphView`            `lastValidationResult`
+    ↓ graph_view_projection    ↓
 
-    §工具交互逻辑层: graph_view_projection.ts     §工具交互逻辑层: preview/
+    §工具交互逻辑层: graph_view_projection.ts    §工具交互逻辑层: preview/
     ↓                                            ↓
     `GraphView` (after reference swap)           preview graph
     ↓ `renderer.syncFromGraphData`               ↓ `renderer.syncFromGraphData`
@@ -350,7 +364,7 @@ Asterism
 
 > 契约：层间依赖**单向向下**：上层可 import 下层，反向禁止；`Runtime` 不得 import 上层，`cytoscape` 不得写 `graph_store`，`graph-engine` 不得 import `frontend`。各层契约以图中 `s.t.` 行为唯一权威表述，代码注释不复述。
 
-**Architecture Graph Last Update At** `2026-12-15`
+**Architecture Graph Last Update At** `2026-12-21`
 
 ### 附：设计意图与约定
 
