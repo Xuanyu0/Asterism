@@ -114,7 +114,7 @@ function createFakeCy(initialElements: FakeLabelElement[]) {
             zoomLevel = next
         },
         emit() {
-            for (const entry of [...handlers]) {
+            for (const entry of handlers) {
                 entry.handler()
             }
         },
