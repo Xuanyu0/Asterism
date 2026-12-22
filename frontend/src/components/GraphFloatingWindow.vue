@@ -48,14 +48,14 @@
                                 <textarea
                                     ref="labelInputEl"
                                     rows="1"
-                                    class="label-input block [field-sizing:content] max-h-24 w-auto max-w-[14.25rem] min-w-[calc(8em+1rem)] resize-none rounded-md bg-white py-1 pr-2 pl-7 text-left text-sm break-words whitespace-pre-wrap text-stone-800 outline-none"
+                                    class="label-input block [field-sizing:content] max-h-24 w-auto max-w-[14.25rem] min-w-[calc(8em+1rem)] resize-none rounded-md bg-white py-1 pr-2 pl-6 text-left text-sm break-words whitespace-pre-wrap text-stone-800 outline-none"
                                     v-bind:value="formModel.label"
                                     v-on:input="formModel.onLabelInput"
                                     v-on:scroll="onLabelScroll"
                                 />
                                 <!-- 左侧行号：只按实际换行计数，软折行不新增行号 -->
                                 <div
-                                    class="pointer-events-none absolute inset-y-0 left-0 w-6 overflow-hidden rounded-l-md border-r border-stone-200/70 bg-white select-none"
+                                    class="pointer-events-none absolute inset-y-0 left-0 w-5 overflow-hidden rounded-l-md bg-white select-none"
                                     aria-hidden="true"
                                 >
                                     <div
@@ -65,7 +65,7 @@
                                         <span
                                             v-for="(_, index) in logicalLines"
                                             v-bind:key="index"
-                                            class="absolute right-1 text-right font-mono text-[10px] leading-5 text-stone-400 tabular-nums"
+                                            class="absolute right-1.25 text-right font-mono text-[12px] leading-5 text-stone-400 tabular-nums"
                                             v-bind:style="{ top: lineTop(index) }"
                                         >
                                             {{ index + 1 }}
@@ -75,7 +75,7 @@
                                 <!-- 隐藏镜像：用与 textarea 相同的排版测量每条实际行的顶部位置 -->
                                 <div
                                     ref="labelMirrorEl"
-                                    class="label-input pointer-events-none invisible absolute top-0 left-0 w-full py-1 pr-2 pl-7 text-left text-sm break-words whitespace-pre-wrap"
+                                    class="label-input pointer-events-none invisible absolute top-0 left-0 w-full py-1 pr-2 pl-6 text-left text-sm break-words whitespace-pre-wrap"
                                     aria-hidden="true"
                                 >
                                     <div v-for="(line, index) in mirrorLines" v-bind:key="index" class="mirror-line">
