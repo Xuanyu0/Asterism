@@ -14,9 +14,12 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "test:debug": "playwright test --config playwright.config.ts",
-    "lint": "run-s lint:*",
+    "lint": "run-s lint:oxlint lint:eslint",
     "lint:oxlint": "oxlint .",
     "lint:eslint": "eslint . --cache",
+    "lint:strict": "node scripts/lint_strict.mjs",
+    "lint:strict:oxlint": "oxlint -c .oxlintrc.strict.json --ignore-pattern '**/*.test.ts'",
+    "lint:strict:eslint": "eslint --ignore-pattern '**/*.test.ts' --config eslint.strict.config.ts",
     "format": "prettier --write --experimental-cli src/"
   },
   "dependencies": {
