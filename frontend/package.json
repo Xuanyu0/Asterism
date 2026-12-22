@@ -15,8 +15,8 @@
     "test:watch": "vitest",
     "test:debug": "playwright test --config playwright.config.ts",
     "lint": "run-s lint:*",
-    "lint:oxlint": "oxlint . --fix",
-    "lint:eslint": "eslint . --fix --cache",
+    "lint:oxlint": "oxlint .",
+    "lint:eslint": "eslint . --cache",
     "format": "prettier --write --experimental-cli src/"
   },
   "dependencies": {
