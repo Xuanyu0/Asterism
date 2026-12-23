@@ -340,6 +340,7 @@ export function useRenderer(containerRef?: Ref<HTMLElement | null>): RendererAPI
             userZoomingEnabled: false,
             minZoom: 0.2,
             maxZoom: 3,
+            pixelRatio: 2, // 固定 2 倍像素密度以拉近 canvas 标签与 DOM 标签的清晰度
             autoungrabify: true,
             /** 关掉 Cy 原生选中与原生框选：选中态由效果声明表达，避免出现第二套选中真相。 */
             autounselectify: true,
