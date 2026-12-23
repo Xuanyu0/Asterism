@@ -35,6 +35,9 @@ const harness = vi.hoisted(() => {
         animation: ReturnType<typeof vi.fn>
         id: ReturnType<typeof vi.fn>
         data: ReturnType<typeof vi.fn>
+        remove: ReturnType<typeof vi.fn>
+        classes: ReturnType<typeof vi.fn>
+        move: ReturnType<typeof vi.fn>
         visible: ReturnType<typeof vi.fn>
         isNode: ReturnType<typeof vi.fn>
         renderedPosition: ReturnType<typeof vi.fn>
@@ -43,6 +46,11 @@ const harness = vi.hoisted(() => {
     }
 
     type FakeElementData = Record<string, unknown> & { id: string }
+
+    type FakeElementDefinition = {
+        data: FakeElementData
+        position?: { x: number; y: number }
+    }
 
     const BASE: StyleValues = {
         width: 10,
@@ -77,6 +85,8 @@ const harness = vi.hoisted(() => {
     const DEFAULT_IDS = ['node-1', 'node-2']
     const elements = new Map<string, FakeElement>()
     const elementData = new Map<string, FakeElementData>()
+    const elementPositions = new Map<string, { x: number; y: number }>()
+    const elementClasses = new Map<string, string[]>()
     const animationCalls: AnimationCall[] = []
     const emptyElement = { length: 0 } as FakeElement
 
@@ -88,9 +98,15 @@ const harness = vi.hoisted(() => {
         return elementData.get(id)?.[key]
     }
 
-    function createElement(id: string, data: FakeElementData = { id }): FakeElement {
+    function createElement(
+        id: string,
+        data: FakeElementData = { id },
+        position?: { x: number; y: number },
+    ): FakeElement {
         const bypass = new Map<string, number | string>()
         elementData.set(id, data)
+        elementPositions.set(id, position ? { ...position } : { x: 0, y: 0 })
+        elementClasses.set(id, [])
 
         // 动画首帧写到中间值；起点在动画创建时捕获，与真实库一致
         function writeMid(call: AnimationCall): void {
@@ -119,10 +135,46 @@ const harness = vi.hoisted(() => {
                     bypass.delete(name)
                 }
             }),
-            position: vi.fn(),
+            position: vi.fn((next?: { x: number; y: number }) => {
+                if (next === undefined) {
+                    const stored = elementPositions.get(id) ?? { x: 0, y: 0 }
+                    return { ...stored }
+                }
+                elementPositions.set(id, { x: next.x, y: next.y })
+            }),
             animation: vi.fn(),
             id: vi.fn(() => id),
-            data: vi.fn((key?: string) => (key === undefined ? elementData.get(id) : elementData.get(id)?.[key])),
+            data: vi.fn((name?: string | Record<string, unknown>, value?: unknown) => {
+                const record = elementData.get(id)
+                if (!record) return undefined
+                if (typeof name === 'object' && name !== null) {
+                    for (const [key, val] of Object.entries(name)) {
+                        record[key] = val
+                    }
+                    return undefined
+                }
+                if (name === undefined) return record
+                if (value === undefined) return record[name]
+                record[name] = value
+                return undefined
+            }),
+            remove: vi.fn(() => {
+                elements.delete(id)
+                elementData.delete(id)
+            }),
+            classes: vi.fn((next?: string | string[]) => {
+                if (next === undefined) {
+                    return [...(elementClasses.get(id) ?? [])]
+                }
+                const list = typeof next === 'string' ? next.split(/\s+/).filter(Boolean) : [...next]
+                elementClasses.set(id, list)
+            }),
+            move: vi.fn((location?: { source?: string; target?: string }) => {
+                const record = elementData.get(id)
+                if (!record || !location) return
+                if (location.source !== undefined) record.source = location.source
+                if (location.target !== undefined) record.target = location.target
+            }),
             visible: vi.fn(() => true),
             isNode: vi.fn(() => !('source' in (elementData.get(id) ?? {}))),
             renderedPosition: vi.fn(() => ({ x: 0, y: 0 })),
@@ -171,6 +223,27 @@ const harness = vi.hoisted(() => {
             },
         })),
         getElementById: vi.fn(findElement),
+        add: vi.fn(
+            (
+                eles:
+                    | { nodes?: FakeElementDefinition[]; edges?: FakeElementDefinition[] }
+                    | FakeElementDefinition
+                    | FakeElementDefinition[],
+            ) => {
+                const list: FakeElementDefinition[] = Array.isArray(eles)
+                    ? eles
+                    : eles && typeof eles === 'object' && ('nodes' in eles || 'edges' in eles)
+                      ? [...(eles.nodes ?? []), ...(eles.edges ?? [])]
+                      : [eles as FakeElementDefinition]
+                for (const def of list) {
+                    const id = def.data.id
+                    if (elements.has(id)) continue
+                    createElement(id, { ...def.data }, def.position)
+                }
+            },
+        ),
+        startBatch: vi.fn(),
+        endBatch: vi.fn(),
         json: vi.fn(
             (config: { elements: { nodes: { data: FakeElementData }[]; edges: { data: FakeElementData }[] } }) => {
                 // 真实库对同 ID 元素原地更新：保留实例与动画，只新增 / 移除元素
@@ -264,6 +337,14 @@ function buildGraph(ids: string[]): GraphData {
 }
 
 let renderer: ReturnType<typeof useRenderer>
+
+/** 元素 data 的对象写入调用（排除 label_overlay 等对 data 的读取调用）。 */
+function dataWrites(element: ReturnType<typeof harness.element>): unknown[][] {
+    return element.data.mock.calls.filter((call) => {
+        const name: unknown = call[0]
+        return typeof name === 'object' && name !== null
+    })
+}
 
 beforeEach(() => {
     renderer?.destroy()
@@ -555,6 +636,87 @@ describe('次序变换与元素恢复', () => {
         renderer.syncFromGraphData(buildGraph(['node-1', 'node-late']))
 
         expect(harness.element('node-late').bypass.get('opacity')).toBe(0.4)
+    })
+})
+
+describe('增量同步投影', () => {
+    test('无变化时再次同步不写元素、不调 resize', () => {
+        renderer.syncFromGraphData(buildGraph(['node-1', 'node-2']))
+        const el1 = harness.element('node-1')
+        const el2 = harness.element('node-2')
+        el1.position.mockClear()
+        el2.position.mockClear()
+        el1.data.mockClear()
+        el2.data.mockClear()
+        el1.classes.mockClear()
+        el2.classes.mockClear()
+        harness.fakeCy.add.mockClear()
+        harness.fakeCy.resize.mockClear()
+
+        renderer.syncFromGraphData(buildGraph(['node-1', 'node-2']))
+
+        expect(el1.position).not.toHaveBeenCalled()
+        expect(el2.position).not.toHaveBeenCalled()
+        expect(dataWrites(el1)).toEqual([])
+        expect(dataWrites(el2)).toEqual([])
+        expect(el1.classes).not.toHaveBeenCalled()
+        expect(el2.classes).not.toHaveBeenCalled()
+        expect(harness.fakeCy.add).not.toHaveBeenCalled()
+        expect(harness.fakeCy.resize).not.toHaveBeenCalled()
+    })
+
+    test('仅位置变化的节点写 position，其余元素不动', () => {
+        renderer.syncFromGraphData(buildGraph(['node-1', 'node-2']))
+        const el1 = harness.element('node-1')
+        const el2 = harness.element('node-2')
+        el1.position.mockClear()
+        el2.position.mockClear()
+        el1.data.mockClear()
+        el2.data.mockClear()
+
+        const after = buildGraph(['node-1', 'node-2'])
+        after.nodes[0]!.position = { x: 30, y: 40 }
+        renderer.syncFromGraphData(after)
+
+        expect(el1.position).toHaveBeenCalledWith({ x: 30, y: 40 })
+        expect(el2.position).not.toHaveBeenCalled()
+        expect(dataWrites(el1)).toEqual([])
+        expect(dataWrites(el2)).toEqual([])
+    })
+
+    test('仅标签变化时 data 只传变化字段', () => {
+        renderer.syncFromGraphData(buildGraph(['node-1', 'node-2']))
+        const el1 = harness.element('node-1')
+        const el2 = harness.element('node-2')
+        el1.data.mockClear()
+        el2.data.mockClear()
+        el1.position.mockClear()
+        el2.position.mockClear()
+
+        const after = buildGraph(['node-1', 'node-2'])
+        after.nodes[0]!.label = '新标签'
+        renderer.syncFromGraphData(after)
+
+        expect(dataWrites(el1)).toEqual([[{ label: '新标签' }]])
+        expect(dataWrites(el2)).toEqual([])
+        expect(el1.position).not.toHaveBeenCalled()
+        expect(harness.readData('node-1', 'label')).toBe('新标签')
+    })
+
+    test('新增与删除元素走 add / remove，并包在一次 batch 内', () => {
+        renderer.syncFromGraphData(buildGraph(['node-1']))
+        harness.fakeCy.add.mockClear()
+        harness.fakeCy.startBatch.mockClear()
+        harness.fakeCy.endBatch.mockClear()
+
+        renderer.syncFromGraphData(buildGraph(['node-1', 'node-late']))
+        expect(harness.fakeCy.add).toHaveBeenCalled()
+        expect(harness.element('node-late').length).toBe(1)
+        expect(harness.fakeCy.startBatch).toHaveBeenCalled()
+        expect(harness.fakeCy.endBatch).toHaveBeenCalled()
+
+        renderer.syncFromGraphData(buildGraph(['node-1']))
+        expect(harness.element('node-late').length).toBe(0)
     })
 })
 

@@ -23,6 +23,7 @@ import { createCytoscapeStyle } from './cy_style'
 import { attachElementPopper, registerPopperExtension } from './cy_popper'
 import { createLabelOverlay } from './label_overlay'
 
+import type { CyElements } from './utils/mapper-utils/cy_element_mapper'
 import type { PopperAnchorHandle, PopperAnchorOptions } from './cy_popper'
 import type { LabelOverlay } from './label_overlay'
 
@@ -45,6 +46,14 @@ let boundContainer: RendererContainer | undefined
 interface StyleDeclaration {
     order: number
     targets: Map<string, Readonly<Record<string, number | string>>>
+}
+
+/** 最近一次同步到 Cytoscape 的元素快照：下次同步据此只更新变化字段。 */
+interface SyncedElementSnapshot {
+    group: 'nodes' | 'edges'
+    data: Record<string, unknown>
+    position?: NodePosition
+    classes: string
 }
 
 /** 声明内补间的动效参数。 */
@@ -283,16 +292,19 @@ export function useRenderer(containerRef?: Ref<HTMLElement | null>): RendererAPI
     /** 公式标签浮层。destroy() 时置 null。 */
     let labelOverlay: LabelOverlay | null = null
 
+    /** 上次同步到 Cytoscape 的元素快照：元素 ID → 数据 / 位置 / 类名。 */
+    const syncedElements = new Map<string, SyncedElementSnapshot>()
+
     /** 样式声明表：owner → 完整声明；按 order 排序即同一元素上各 owner 的声明先后。 */
     const styleDeclarations = new Map<string, StyleDeclaration>()
 
     /** 按声明顺序合并出的每元素有效样式：元素 ID → 属性名 → 值。 */
     const effectiveStyles = new Map<string, Record<string, number | string>>()
 
-    /** 已把当前有效样式写到元素上的元素 ID；图同步后只补写未记录的元素。 */
+    /** 已把当前有效样式写到元素上的元素 ID；同步后只补写未记录元素，避免每帧重放。 */
     const appliedStyleIds = new Set<string>()
 
-    /** 样式属性名归一化缓存：原名 → Cytoscape 的连字符形式。 */
+    /** 样式属性名归一化缓存：原名 → Cytoscape 的连字符形式，避免逐帧重复正则替换。 */
     const normalizedStyleNames = new Map<string, string>()
 
     /** 声明次序计数：每次非空声明自增。 */
@@ -334,13 +346,15 @@ export function useRenderer(containerRef?: Ref<HTMLElement | null>): RendererAPI
             boxSelectionEnabled: false,
         })
 
+        cy.resize() // 性能：仅挂载时兜底一次；同步路径不调用，避免每帧清容器几何缓存与重算画布尺寸
+        snapshotCurrentElements()
         labelOverlay = createLabelOverlay(cy)
 
         // 格点背景：cyCanvas 插件提供一张独立 canvas 层（canvas 默认全透明，本层只画圆点）。
         // zIndex 0 使其垫在 Cytoscape 主画布之下，格点从主画布透明像素中透出，不遮节点/边。
         gridBackgroundLayer = cy.cyCanvas({ zIndex: 0 })
         gridBackgroundLayer.getCanvas().style.pointerEvents = 'none' // 鼠标穿透到主画布，否则平移/点击会被本层挡住
-        cy.on('render cyCanvas.resize', drawDotGrid) // 视口重绘或画布尺寸变化时重画，保证格点跟随视口对齐
+        cy.on('pan zoom cyCanvas.resize', drawDotGrid) // 性能：只在视口或画布尺寸变化时重画，避免每次 render 全量清屏与逐点绘制
         drawDotGrid() // 首次调用时，主动绘制一次格点背景
     }
 
@@ -351,7 +365,7 @@ export function useRenderer(containerRef?: Ref<HTMLElement | null>): RendererAPI
         }
 
         if (gridBackgroundLayer && cy) {
-            cy.off('render cyCanvas.resize', drawDotGrid) // 先于 cy.destroy() 解绑：off 依赖存活的 cy
+            cy.off('pan zoom cyCanvas.resize', drawDotGrid) // 先于 cy.destroy() 解绑：off 依赖存活的 cy
             gridBackgroundLayer = null
         }
 
@@ -360,6 +374,7 @@ export function useRenderer(containerRef?: Ref<HTMLElement | null>): RendererAPI
             cy = null
         }
 
+        syncedElements.clear()
         styleDeclarations.clear()
         effectiveStyles.clear()
         appliedStyleIds.clear()
@@ -371,9 +386,7 @@ export function useRenderer(containerRef?: Ref<HTMLElement | null>): RendererAPI
             return
         }
 
-        const cyElements = mapGraphDataToCyElements(graphData)
-        cy.json({ elements: cyElements })
-        cy.resize()
+        applyCyElements(mapGraphDataToCyElements(graphData))
 
         pruneDeclaredStyles()
         replayDeclaredStyles()
@@ -452,15 +465,20 @@ export function useRenderer(containerRef?: Ref<HTMLElement | null>): RendererAPI
             return
         }
 
-        const affected = collectAffectedIds(owner, targets)
-        if (affected.size === 0) {
+        const normalized = normalizeTargets(targets)
+        const previousDeclaration = styleDeclarations.get(owner)
+        if (normalized.size === 0 && !previousDeclaration) {
             return
         }
 
-        const previous = snapshotEffectiveStyles(affected) // 声明前的有效样式，用于求差异
-        replaceDeclaration(owner, targets) // 整体替换该 owner 的声明
-        recomputeEffectiveStyles(affected) // 只重算受影响元素的有效样式
-        applyDeclaredStyles(previous, snapshotEffectiveStyles(affected), motion) // 按新旧有效样式 diff 直接写入样式或补间
+        const changed = collectChangedIds(normalized, previousDeclaration)
+        const previous = snapshotEffectiveStyles(changed) // 声明前的有效样式，用于求差异
+        replaceDeclaration(owner, normalized) // 整体替换该 owner 的声明
+        if (changed.size === 0) {
+            return
+        }
+        recomputeEffectiveStyles(changed) // 只重算受影响元素的有效样式
+        applyDeclaredStyles(previous, snapshotEffectiveStyles(changed), motion) // 按新旧有效样式 diff 直接写入样式或补间
     }
 
     function attachPopper(
@@ -533,21 +551,300 @@ export function useRenderer(containerRef?: Ref<HTMLElement | null>): RendererAPI
         cy?.zoom({ level, renderedPosition: anchor })
     }
 
-    // ── 私有辅助：样式声明表 ──
+    // ── 私有辅助：图同步投影 ──
 
-    /** 受某 owner 声明变化影响的元素 ID：旧声明的目标与新声明的目标并集。 */
-    function collectAffectedIds(
-        owner: string,
-        targets: ReadonlyMap<string, Readonly<Record<string, number | string>>>,
-    ): Set<string> {
-        const affected = new Set<string>(targets.keys())
-        const previous = styleDeclarations.get(owner)
-        if (previous) {
-            for (const id of previous.targets.keys()) {
-                affected.add(id)
+    /** 以创建时实例内已有元素建立同步快照基线（正常创建时为空）。 */
+    function snapshotCurrentElements(): void {
+        const currentCy = cy
+        if (!currentCy) {
+            return
+        }
+
+        currentCy.elements().forEach((element) => {
+            const data = element.data() as Record<string, unknown> | undefined
+            const position = element.isNode() ? (element.position() as NodePosition) : undefined
+            syncedElements.set(element.id(), {
+                group: element.isNode() ? 'nodes' : 'edges',
+                data: data ? { ...data } : {},
+                position: position ? { x: position.x, y: position.y } : undefined,
+                classes: element.classes().join(' '),
+            })
+        })
+    }
+
+    /**
+     * 把映射结果增量写入 Cytoscape：只新增 / 删除 / 更新发生变化的元素。
+     *
+     * @remarks
+     * 全部变更包在一次 batch 内合并样式重算与渲染器通知；
+     * 删除先节点后边（删节点会级联删除相连边），新增节点与边一次加入；
+     * 同步结束后快照即当前图元素集合。
+     * 性能：只 patch 变化元素，避免全量 cy.json 引起的全图样式、包围盒与纹理缓存失效。
+     */
+    function applyCyElements(cyElements: CyElements): void {
+        const currentCy = cy
+        if (!currentCy) {
+            return
+        }
+
+        const nextIds = new Set<string>()
+        const addedNodes: CyElements['nodes'] = []
+        const addedEdges: CyElements['edges'] = []
+        const removedNodes: string[] = []
+        const removedEdges: string[] = []
+
+        currentCy.startBatch()
+        try {
+            for (const node of cyElements.nodes) {
+                nextIds.add(node.data.id)
+                const snapshot = syncedElements.get(node.data.id)
+                if (!snapshot) {
+                    addedNodes.push(node)
+                    continue
+                }
+                syncExistingElement(
+                    currentCy.getElementById(node.data.id),
+                    node.data,
+                    node.position,
+                    node.classes,
+                    snapshot,
+                )
+            }
+
+            for (const edge of cyElements.edges) {
+                nextIds.add(edge.data.id)
+                const snapshot = syncedElements.get(edge.data.id)
+                if (!snapshot) {
+                    addedEdges.push(edge)
+                    continue
+                }
+                syncExistingElement(
+                    currentCy.getElementById(edge.data.id),
+                    edge.data,
+                    undefined,
+                    edge.classes,
+                    snapshot,
+                )
+            }
+
+            for (const [id, snapshot] of syncedElements) {
+                if (nextIds.has(id)) {
+                    continue
+                }
+                if (snapshot.group === 'nodes') {
+                    removedNodes.push(id)
+                } else {
+                    removedEdges.push(id)
+                }
+            }
+
+            for (const id of removedNodes) {
+                const element = currentCy.getElementById(id)
+                if (element.length > 0) {
+                    element.remove()
+                }
+            }
+            for (const id of removedEdges) {
+                const element = currentCy.getElementById(id)
+                if (element.length > 0) {
+                    element.remove()
+                }
+            }
+
+            if (addedNodes.length > 0 || addedEdges.length > 0) {
+                currentCy.add({ nodes: addedNodes, edges: addedEdges })
+            }
+        } finally {
+            currentCy.endBatch()
+        }
+
+        for (const node of addedNodes) {
+            syncedElements.set(node.data.id, createElementSnapshot('nodes', node.data, node.position, node.classes))
+        }
+        for (const edge of addedEdges) {
+            syncedElements.set(edge.data.id, createElementSnapshot('edges', edge.data, undefined, edge.classes))
+        }
+        for (const id of removedNodes) {
+            syncedElements.delete(id)
+        }
+        for (const id of removedEdges) {
+            syncedElements.delete(id)
+        }
+    }
+
+    /**
+     * 对仍在图中的元素只写变化字段，并就地更新其快照。
+     *
+     * @remarks
+     * 性能：字段无变化时不调用 Cytoscape，避免无意义的样式重算与渲染通知。
+     */
+    function syncExistingElement(
+        element: ReturnType<Core['getElementById']>,
+        nextData: object,
+        nextPosition: NodePosition | undefined,
+        nextClasses: readonly string[] | undefined,
+        snapshot: SyncedElementSnapshot,
+    ): void {
+        if (element.length === 0) {
+            return
+        }
+
+        if (snapshot.group === 'edges') {
+            const endpoints = nextData as { source?: unknown; target?: unknown }
+            if (endpoints.source !== snapshot.data.source || endpoints.target !== snapshot.data.target) {
+                // 边的端点不经 data 改写，走公开 move
+                ;(element as unknown as { move(location: { source?: string; target?: string }): unknown }).move({
+                    source: endpoints.source as string,
+                    target: endpoints.target as string,
+                })
             }
         }
-        return affected
+
+        const dataChanges = diffElementData(snapshot.data, nextData)
+        if (dataChanges) {
+            element.data(dataChanges)
+            snapshot.data = { ...(nextData as Record<string, unknown>) }
+        }
+
+        if (nextPosition) {
+            if (
+                !snapshot.position ||
+                snapshot.position.x !== nextPosition.x ||
+                snapshot.position.y !== nextPosition.y
+            ) {
+                element.position(nextPosition)
+                snapshot.position = { x: nextPosition.x, y: nextPosition.y }
+            }
+        } else {
+            snapshot.position = undefined
+        }
+
+        const nextClassNames = nextClasses?.join(' ') ?? ''
+        if (snapshot.classes !== nextClassNames) {
+            element.classes(nextClasses ? [...nextClasses] : [])
+            snapshot.classes = nextClassNames
+        }
+    }
+
+    /** 逐字段比较 data：只产出变化键（含被移除键的 undefined），无变化返回 null。 */
+    function diffElementData(previous: Record<string, unknown>, next: object): Record<string, unknown> | null {
+        const nextRecord = next as Record<string, unknown>
+        const changes: Record<string, unknown> = {}
+        let changed = false
+
+        for (const [name, value] of Object.entries(nextRecord)) {
+            if (Object.is(previous[name], value)) {
+                continue
+            }
+            changes[name] = value
+            changed = true
+        }
+        for (const name of Object.keys(previous)) {
+            if (name in nextRecord) {
+                continue
+            }
+            changes[name] = undefined
+            changed = true
+        }
+
+        return changed ? changes : null
+    }
+
+    /** 为新加入的元素建立同步快照。 */
+    function createElementSnapshot(
+        group: SyncedElementSnapshot['group'],
+        data: object,
+        position: NodePosition | undefined,
+        classes: readonly string[] | undefined,
+    ): SyncedElementSnapshot {
+        return {
+            group,
+            data: { ...(data as Record<string, unknown>) },
+            position: position ? { x: position.x, y: position.y } : undefined,
+            classes: classes?.join(' ') ?? '',
+        }
+    }
+
+    // ── 私有辅助：样式声明表 ──
+
+    /** 归一化声明集合的属性名并复制成声明表自有的副本（调用方的 Map 不入表）。 */
+    function normalizeTargets(
+        targets: ReadonlyMap<string, Readonly<Record<string, number | string>>>,
+    ): Map<string, Record<string, number | string>> {
+        const normalizedTargets = new Map<string, Record<string, number | string>>()
+        for (const [id, styles] of targets) {
+            const normalized: Record<string, number | string> = {}
+            for (const [name, value] of Object.entries(styles)) {
+                normalized[normalizeStyleName(name)] = value
+            }
+            normalizedTargets.set(id, normalized)
+        }
+        return normalizedTargets
+    }
+
+    /** 归一化后的新旧目标记录是否逐属性相等。 */
+    function targetRecordsEqual(
+        previous: Readonly<Record<string, number | string>> | undefined,
+        next: Readonly<Record<string, number | string>>,
+    ): boolean {
+        if (!previous) {
+            return false
+        }
+        const previousKeys = Object.keys(previous)
+        if (previousKeys.length !== Object.keys(next).length) {
+            return false
+        }
+        return previousKeys.every((name) => Object.is(previous[name], next[name]))
+    }
+
+    /**
+     * 求本次声明真正需要重算有效样式的元素 ID。
+     *
+     * @remarks
+     * 目标记录变化的元素必算；记录不变但 owner 的次序后移、且后续 owner 在同元素上声明了同名属性时，
+     * 覆盖关系可能翻转，也须算。
+     * 性能：跳过目标未变的元素，避免每帧全量重算与写入样式。
+     */
+    function collectChangedIds(
+        normalized: ReadonlyMap<string, Readonly<Record<string, number | string>>>,
+        previousDeclaration: StyleDeclaration | undefined,
+    ): Set<string> {
+        const changed = new Set<string>()
+        for (const [id, styles] of normalized) {
+            if (!targetRecordsEqual(previousDeclaration?.targets.get(id), styles)) {
+                changed.add(id)
+            }
+        }
+        if (previousDeclaration) {
+            for (const id of previousDeclaration.targets.keys()) {
+                if (!normalized.has(id)) {
+                    changed.add(id)
+                }
+            }
+        }
+
+        if (previousDeclaration) {
+            const ownerOrder = previousDeclaration.order
+            for (const declaration of styleDeclarations.values()) {
+                if (declaration === previousDeclaration || declaration.order <= ownerOrder) {
+                    continue
+                }
+                for (const [id, styles] of declaration.targets) {
+                    if (changed.has(id)) {
+                        continue
+                    }
+                    const ownerStyles = normalized.get(id)
+                    if (!ownerStyles) {
+                        continue
+                    }
+                    if (Object.keys(styles).some((name) => name in ownerStyles)) {
+                        changed.add(id)
+                    }
+                }
+            }
+        }
+
+        return changed
     }
 
     /** 取指定元素当前有效样式的快照；无有效样式的元素不出现在结果中。 */
@@ -587,25 +884,17 @@ export function useRenderer(containerRef?: Ref<HTMLElement | null>): RendererAPI
         return [...styleDeclarations.values()].sort((left, right) => left.order - right.order)
     }
 
-    /** 一次调用替换该 owner 的完整声明；空映射即撤销。 */
+    /** 一次调用替换该 owner 的完整声明；归一化副本由调用方传入，空映射即撤销。 */
     function replaceDeclaration(
         owner: string,
-        targets: ReadonlyMap<string, Readonly<Record<string, number | string>>>,
+        normalizedTargets: Map<string, Readonly<Record<string, number | string>>>,
     ): void {
-        if (targets.size === 0) {
+        if (normalizedTargets.size === 0) {
             styleDeclarations.delete(owner)
             return
         }
 
-        const copy = new Map<string, Readonly<Record<string, number | string>>>()
-        for (const [id, styles] of targets) {
-            const normalized: Record<string, number | string> = {}
-            for (const [name, value] of Object.entries(styles)) {
-                normalized[normalizeStyleName(name)] = value
-            }
-            copy.set(id, normalized)
-        }
-        styleDeclarations.set(owner, { order: ++declarationOrder, targets: copy })
+        styleDeclarations.set(owner, { order: ++declarationOrder, targets: normalizedTargets })
     }
 
     /** 把有效样式写到元素上：变化或缺省 motion 时立刻写，可插值属性带 motion 时补间。 */
@@ -651,6 +940,7 @@ export function useRenderer(containerRef?: Ref<HTMLElement | null>): RendererAPI
                 }
             }
             if (Object.keys(immediate).length > 0) {
+                // 性能：合并为一次对象写入，避免逐属性触发样式重算
                 element.style(immediate)
             }
 
@@ -727,19 +1017,19 @@ export function useRenderer(containerRef?: Ref<HTMLElement | null>): RendererAPI
         return normalized
     }
 
-    /** 修剪声明表中已不在当前图的元素 ID，并丢弃其缓存的有效样式与写入记录。 */
+    /**
+     * 修剪声明表中已不在当前图的元素 ID，并丢弃其缓存的有效样式与写入记录。
+     *
+     * @remarks
+     * 性能：用同步快照判断元素存在，避免逐 ID 调 getElementById。
+     */
     function pruneDeclaredStyles(): void {
-        const currentCy = cy
-        if (!currentCy) {
-            return
-        }
-
         const missingIds = new Set<string>()
         for (const [owner, declaration] of styleDeclarations) {
-            // targets 是 replaceDeclaration 自建的副本，可就地改写
+            // targets 是 normalizeTargets 自建的副本，可就地改写
             // 将来若直接把调用方的 Map 放进声明表，这层前提就不成立
             for (const id of declaration.targets.keys()) {
-                if (currentCy.getElementById(id).length === 0) {
+                if (!syncedElements.has(id)) {
                     declaration.targets.delete(id)
                     missingIds.add(id)
                 }
@@ -762,6 +1052,7 @@ export function useRenderer(containerRef?: Ref<HTMLElement | null>): RendererAPI
      * @remarks
      * 已写入且仍在当前图的元素，其有效样式已在声明变更时写入，不重复重放；
      * 存活补间的属性跳过写入，让补间自然播到声明终值。
+     * 性能：避免每次同步重放全图声明，减少样式重算与渲染器通知。
      */
     function replayDeclaredStyles(): void {
         const currentCy = cy
