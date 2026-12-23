@@ -102,7 +102,13 @@ const harness = vi.hoisted(() => {
         const element: FakeElement = {
             length: 1,
             bypass,
-            style: vi.fn((name: string, value?: number | string) => {
+            style: vi.fn((name: string | StyleValues, value?: number | string) => {
+                if (typeof name === 'object') {
+                    for (const [key, val] of Object.entries(name)) {
+                        bypass.set(key, val)
+                    }
+                    return
+                }
                 if (value === undefined) {
                     return READ_STYLES[name]
                 }
@@ -272,7 +278,7 @@ describe('declareStyles 入口与完整集合语义', () => {
 
         renderer.declareStyles('tool-a', targets({ 'node-1': { opacity: 0.5 } }))
 
-        expect(harness.element('node-1').style).toHaveBeenCalledWith('opacity', 0.5)
+        expect(harness.element('node-1').style).toHaveBeenCalledWith({ opacity: 0.5 })
         expect(harness.element('node-1').bypass.get('opacity')).toBe(0.5)
         expect(harness.animationCalls).toHaveLength(0)
     })
@@ -342,7 +348,7 @@ describe('声明内补间', () => {
 
         renderer.declareStyles('tool-a', targets({ 'node-1': { opacity: 0.8 } }))
 
-        expect(harness.element('node-1').style).toHaveBeenCalledWith('opacity', 0.8)
+        expect(harness.element('node-1').style).toHaveBeenCalledWith({ opacity: 0.8 })
         expect(harness.animationCalls).toHaveLength(1)
         expect(harness.animationCalls[0]!.stopped).toBe(true)
     })
@@ -354,8 +360,7 @@ describe('声明内补间', () => {
             MOTION,
         )
 
-        expect(harness.element('node-1').style).toHaveBeenCalledWith('line-style', 'dashed')
-        expect(harness.element('node-1').style).toHaveBeenCalledWith('events', 'no')
+        expect(harness.element('node-1').style).toHaveBeenCalledWith({ 'line-style': 'dashed', events: 'no' })
         expect(harness.animationCalls.map((call) => call.name)).toEqual(['opacity'])
     })
 
@@ -372,7 +377,7 @@ describe('声明内补间', () => {
     test('枚举与多值混合的属性不可插值，立刻写入', () => {
         renderer.declareStyles('tool-a', targets({ 'node-1': { 'background-clip': 'node' } }), MOTION)
 
-        expect(harness.element('node-1').style).toHaveBeenCalledWith('background-clip', 'node')
+        expect(harness.element('node-1').style).toHaveBeenCalledWith({ 'background-clip': 'node' })
         expect(harness.animationCalls).toHaveLength(0)
     })
 
@@ -402,30 +407,41 @@ describe('声明内补间', () => {
 })
 
 describe('重放与修剪', () => {
-    test('图同步后声明仍在，重放无过渡', () => {
+    test('图同步后声明仍在，已写入元素不重复重放', () => {
         renderer.declareStyles('tool-a', targets({ 'node-1': { opacity: 0.4 } }), MOTION)
         harness.animationCalls[0]!.complete()
-
-        renderer.syncFromGraphData(buildGraph(['node-1', 'node-2']))
-
-        expect(harness.element('node-1').style).toHaveBeenCalledWith('opacity', 0.4)
-        expect(harness.element('node-1').bypass.get('opacity')).toBe(0.4)
-        expect(harness.animationCalls).toHaveLength(1)
-    })
-
-    test('重放按声明顺序进行，后声明的属性覆盖先声明的', () => {
-        renderer.declareStyles('tool-a', targets({ 'node-1': { opacity: 0.5, width: 20 } }))
-        renderer.declareStyles('tool-b', targets({ 'node-1': { opacity: 0.2 } }))
         harness.element('node-1').style.mockClear()
 
         renderer.syncFromGraphData(buildGraph(['node-1', 'node-2']))
 
-        expect(harness.element('node-1').style.mock.calls).toEqual([
-            ['opacity', 0.5],
-            ['width', 20],
-            ['opacity', 0.2],
-        ])
+        expect(harness.element('node-1').style).not.toHaveBeenCalled()
+        expect(harness.element('node-1').bypass.get('opacity')).toBe(0.4)
+        expect(harness.animationCalls).toHaveLength(1)
+    })
+
+    test('按声明顺序合并有效样式：后声明覆盖先声明，同步不重复写入', () => {
+        renderer.declareStyles('tool-a', targets({ 'node-1': { opacity: 0.5, width: 20 } }))
+        renderer.declareStyles('tool-b', targets({ 'node-1': { opacity: 0.2 } }))
         expect(harness.element('node-1').bypass.get('opacity')).toBe(0.2)
+        expect(harness.element('node-1').bypass.get('width')).toBe(20)
+        harness.element('node-1').style.mockClear()
+
+        renderer.syncFromGraphData(buildGraph(['node-1', 'node-2']))
+
+        expect(harness.element('node-1').style).not.toHaveBeenCalled()
+        expect(harness.element('node-1').bypass.get('opacity')).toBe(0.2)
+        expect(harness.element('node-1').bypass.get('width')).toBe(20)
+    })
+
+    test('元素首次出现后只补写一次，后续同步不重复写', () => {
+        renderer.declareStyles('tool-a', targets({ 'node-late': { opacity: 0.4 } }))
+        renderer.syncFromGraphData(buildGraph(['node-1', 'node-late']))
+        expect(harness.element('node-late').bypass.get('opacity')).toBe(0.4)
+
+        harness.element('node-late').style.mockClear()
+        renderer.syncFromGraphData(buildGraph(['node-1', 'node-late']))
+
+        expect(harness.element('node-late').style).not.toHaveBeenCalled()
     })
 
     test('修剪声明表中已不在当前图的元素 ID', () => {
@@ -480,7 +496,8 @@ describe('同步时的存活补间', () => {
         renderer.syncFromGraphData(buildGraph(['node-1', 'node-2', 'node-new']))
 
         expect(harness.element('node-1').style).not.toHaveBeenCalled()
-        expect(harness.element('node-2').style).toHaveBeenCalledWith('width', 40)
+        expect(harness.element('node-2').style).not.toHaveBeenCalled()
+        expect(harness.element('node-2').bypass.get('width')).toBe(40)
         expect(harness.element('node-new').style).not.toHaveBeenCalled()
         expect(harness.animationCalls[0]!.stopped).toBe(false)
     })
@@ -507,6 +524,27 @@ describe('次序变换与元素恢复', () => {
         expect(harness.element('node-1').bypass.get('opacity')).toBe(0.5)
 
         renderer.syncFromGraphData(buildGraph(['node-1', 'node-2']))
+        expect(harness.element('node-1').bypass.get('opacity')).toBe(0.5)
+    })
+
+    test('声明中仅个别元素的值变化时，只写入变化元素', () => {
+        renderer.declareStyles('tool-a', targets({ 'node-1': { width: 10 }, 'node-2': { width: 20 } }))
+        harness.element('node-1').style.mockClear()
+        harness.element('node-2').style.mockClear()
+
+        renderer.declareStyles('tool-a', targets({ 'node-1': { width: 10 }, 'node-2': { width: 30 } }))
+
+        expect(harness.element('node-1').style).not.toHaveBeenCalled()
+        expect(harness.element('node-2').style).toHaveBeenCalledWith({ width: 30 })
+    })
+
+    test('同一 owner 重复声明相同样式不重写元素', () => {
+        renderer.declareStyles('tool-a', targets({ 'node-1': { opacity: 0.5 } }))
+        harness.element('node-1').style.mockClear()
+
+        renderer.declareStyles('tool-a', targets({ 'node-1': { opacity: 0.5 } }))
+
+        expect(harness.element('node-1').style).not.toHaveBeenCalled()
         expect(harness.element('node-1').bypass.get('opacity')).toBe(0.5)
     })
 

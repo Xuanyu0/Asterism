@@ -286,6 +286,15 @@ export function useRenderer(containerRef?: Ref<HTMLElement | null>): RendererAPI
     /** 样式声明表：owner → 完整声明；按 order 排序即同一元素上各 owner 的声明先后。 */
     const styleDeclarations = new Map<string, StyleDeclaration>()
 
+    /** 按声明顺序合并出的每元素有效样式：元素 ID → 属性名 → 值。 */
+    const effectiveStyles = new Map<string, Record<string, number | string>>()
+
+    /** 已把当前有效样式写到元素上的元素 ID；图同步后只补写未记录的元素。 */
+    const appliedStyleIds = new Set<string>()
+
+    /** 样式属性名归一化缓存：原名 → Cytoscape 的连字符形式。 */
+    const normalizedStyleNames = new Map<string, string>()
+
     /** 声明次序计数：每次非空声明自增。 */
     let declarationOrder = 0
 
@@ -352,6 +361,8 @@ export function useRenderer(containerRef?: Ref<HTMLElement | null>): RendererAPI
         }
 
         styleDeclarations.clear()
+        effectiveStyles.clear()
+        appliedStyleIds.clear()
         activeDeclarationAnimations.clear()
     }
 
@@ -441,9 +452,15 @@ export function useRenderer(containerRef?: Ref<HTMLElement | null>): RendererAPI
             return
         }
 
-        const previous = computeEffectiveStyles() // 声明前的有效样式，用于求差异
+        const affected = collectAffectedIds(owner, targets)
+        if (affected.size === 0) {
+            return
+        }
+
+        const previous = snapshotEffectiveStyles(affected) // 声明前的有效样式，用于求差异
         replaceDeclaration(owner, targets) // 整体替换该 owner 的声明
-        applyDeclaredStyles(previous, computeEffectiveStyles(), motion) // 按新旧有效样式 diff 直接写入样式或补间
+        recomputeEffectiveStyles(affected) // 只重算受影响元素的有效样式
+        applyDeclaredStyles(previous, snapshotEffectiveStyles(affected), motion) // 按新旧有效样式 diff 直接写入样式或补间
     }
 
     function attachPopper(
@@ -518,15 +535,51 @@ export function useRenderer(containerRef?: Ref<HTMLElement | null>): RendererAPI
 
     // ── 私有辅助：样式声明表 ──
 
-    /** 按声明先后合并出每个元素的有效样式：后声明的同名属性覆盖前者。 */
-    function computeEffectiveStyles(): Map<string, Record<string, number | string>> {
-        const effective = new Map<string, Record<string, number | string>>()
-        for (const declaration of orderedDeclarations()) {
-            for (const [id, styles] of declaration.targets) {
-                effective.set(id, { ...effective.get(id), ...styles })
+    /** 受某 owner 声明变化影响的元素 ID：旧声明的目标与新声明的目标并集。 */
+    function collectAffectedIds(
+        owner: string,
+        targets: ReadonlyMap<string, Readonly<Record<string, number | string>>>,
+    ): Set<string> {
+        const affected = new Set<string>(targets.keys())
+        const previous = styleDeclarations.get(owner)
+        if (previous) {
+            for (const id of previous.targets.keys()) {
+                affected.add(id)
             }
         }
-        return effective
+        return affected
+    }
+
+    /** 取指定元素当前有效样式的快照；无有效样式的元素不出现在结果中。 */
+    function snapshotEffectiveStyles(ids: ReadonlySet<string>): Map<string, Record<string, number | string>> {
+        const snapshot = new Map<string, Record<string, number | string>>()
+        for (const id of ids) {
+            const styles = effectiveStyles.get(id)
+            if (styles) {
+                snapshot.set(id, styles)
+            }
+        }
+        return snapshot
+    }
+
+    /** 按声明顺序重算指定元素的有效样式：后声明的同名属性覆盖前者；无声明时移除该元素条目。 */
+    function recomputeEffectiveStyles(ids: ReadonlySet<string>): void {
+        const declarations = orderedDeclarations()
+        for (const id of ids) {
+            let merged: Record<string, number | string> | undefined
+            for (const declaration of declarations) {
+                const styles = declaration.targets.get(id)
+                if (!styles) {
+                    continue
+                }
+                merged = { ...merged, ...styles }
+            }
+            if (merged) {
+                effectiveStyles.set(id, merged)
+            } else {
+                effectiveStyles.delete(id)
+            }
+        }
     }
 
     /** 按 order 升序取全部声明。 */
@@ -585,6 +638,7 @@ export function useRenderer(containerRef?: Ref<HTMLElement | null>): RendererAPI
                 element.removeStyle(name)
             }
 
+            const immediate: Record<string, number | string> = {}
             for (const [name, value] of Object.entries(after)) {
                 if (before[name] === value) {
                     continue
@@ -593,8 +647,17 @@ export function useRenderer(containerRef?: Ref<HTMLElement | null>): RendererAPI
                 if (motion && isInterpolableStyle(propertyTable, name)) {
                     startDeclarationAnimation(id, name, value, motion, element)
                 } else {
-                    element.style(name, value)
+                    immediate[name] = value
                 }
+            }
+            if (Object.keys(immediate).length > 0) {
+                element.style(immediate)
+            }
+
+            if (next.has(id)) {
+                appliedStyleIds.add(id)
+            } else {
+                appliedStyleIds.delete(id)
             }
         }
     }
@@ -653,24 +716,32 @@ export function useRenderer(containerRef?: Ref<HTMLElement | null>): RendererAPI
         return Boolean(type && (type.number || type.color))
     }
 
-    /** 统一属性名为 Cytoscape 的连字符形式，保证不同拼写的同名属性可以互相覆盖。 */
+    /** 统一属性名为 Cytoscape 的连字符形式，保证不同拼写的同名属性可以互相覆盖；结果按原名缓存。 */
     function normalizeStyleName(name: string): string {
-        return name.replace(/[A-Z]/g, (char) => `-${char.toLowerCase()}`)
+        const cached = normalizedStyleNames.get(name)
+        if (cached !== undefined) {
+            return cached
+        }
+        const normalized = name.replace(/[A-Z]/g, dashLowercase)
+        normalizedStyleNames.set(name, normalized)
+        return normalized
     }
 
-    /** 修剪声明表中已不在当前图的元素 ID。 */
+    /** 修剪声明表中已不在当前图的元素 ID，并丢弃其缓存的有效样式与写入记录。 */
     function pruneDeclaredStyles(): void {
         const currentCy = cy
         if (!currentCy) {
             return
         }
 
+        const missingIds = new Set<string>()
         for (const [owner, declaration] of styleDeclarations) {
             // targets 是 replaceDeclaration 自建的副本，可就地改写
             // 将来若直接把调用方的 Map 放进声明表，这层前提就不成立
             for (const id of declaration.targets.keys()) {
                 if (currentCy.getElementById(id).length === 0) {
                     declaration.targets.delete(id)
+                    missingIds.add(id)
                 }
             }
 
@@ -678,13 +749,19 @@ export function useRenderer(containerRef?: Ref<HTMLElement | null>): RendererAPI
                 styleDeclarations.delete(owner)
             }
         }
+
+        for (const id of missingIds) {
+            effectiveStyles.delete(id)
+            appliedStyleIds.delete(id)
+        }
     }
 
     /**
-     * 按声明顺序立刻重写样式：图同步只新增 / 移除元素，同 ID 元素原地更新。
+     * 图同步后补写声明样式：只写尚未落到元素上的元素，且每元素合并为一次对象写入。
      *
      * @remarks
-     * 仍有存活补间的 id + 属性跳过写入，让补间自然播到声明终值；补间句柄只修剪已不在当前图的元素。
+     * 已写入且仍在当前图的元素，其有效样式已在声明变更时写入，不重复重放；
+     * 存活补间的属性跳过写入，让补间自然播到声明终值。
      */
     function replayDeclaredStyles(): void {
         const currentCy = cy
@@ -693,19 +770,25 @@ export function useRenderer(containerRef?: Ref<HTMLElement | null>): RendererAPI
         }
 
         pruneDeclarationAnimations()
-        for (const declaration of orderedDeclarations()) {
-            for (const [id, styles] of declaration.targets) {
-                const element = currentCy.getElementById(id)
-                if (element.length === 0) {
+        for (const [id, styles] of effectiveStyles) {
+            if (appliedStyleIds.has(id)) {
+                continue
+            }
+            const element = currentCy.getElementById(id)
+            if (element.length === 0) {
+                continue
+            }
+            const pending: Record<string, number | string> = {}
+            for (const [name, value] of Object.entries(styles)) {
+                if (hasDeclarationAnimation(id, name)) {
                     continue
                 }
-                for (const [name, value] of Object.entries(styles)) {
-                    if (hasDeclarationAnimation(id, name)) {
-                        continue
-                    }
-                    element.style(name, value)
-                }
+                pending[name] = value
             }
+            if (Object.keys(pending).length > 0) {
+                element.style(pending)
+            }
+            appliedStyleIds.add(id)
         }
     }
 
@@ -807,6 +890,11 @@ function resolveRendererContainer(container: RendererContainer | undefined): HTM
         return null
     }
     return isRef(container) ? container.value : container
+}
+
+/** 属性名中的大写字母转为「连字符 + 小写」，供 normalizeStyleName 替换用。 */
+function dashLowercase(char: string): string {
+    return `-${char.toLowerCase()}`
 }
 
 /** `ele.animation()` 未挂在集合类型上，只声明本文件用到的形状。 */
