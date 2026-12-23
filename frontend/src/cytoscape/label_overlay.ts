@@ -300,7 +300,9 @@ function showEntry(entry: LabelEntry): void {
 }
 
 function applyTransform(entry: LabelEntry, position: { x: number; y: number }, scale: number): void {
-    const transform = `translate3d(${position.x}px, ${position.y}px, 0) translate(-50%, -50%) scale(${formatScale(scale)})`
+    // 性能：用 2D translate 定位且静止态不附加 scale，避免标签被提升为合成层后在亚像素位置重采样发虚
+    const base = `translate(${position.x}px, ${position.y}px) translate(-50%, -50%)`
+    const transform = scale === 1 ? base : `${base} scale(${formatScale(scale)})`
     if (entry.transform === transform) return
     entry.transform = transform
     entry.element.style.transform = transform
@@ -385,7 +387,7 @@ function createLabelElement(): HTMLDivElement {
     element.style.width = 'max-content'
     element.style.textAlign = 'center'
     element.style.display = 'block'
-    element.style.willChange = 'transform'
+    // 性能：不设 will-change，避免每个公式标签被提升为独立合成层
     element.style.contain = 'layout style'
     element.style.setProperty('paint-order', 'stroke fill')
     return element

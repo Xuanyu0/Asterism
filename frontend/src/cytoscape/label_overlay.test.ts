@@ -189,7 +189,8 @@ test('公式节点创建 fixed 根层与标签 DOM，写入 HTML、样式与锚�
     expect(label.style.width).toBe('max-content')
     expect(label.style.textAlign).toBe('center')
     expect(label.style.display).toBe('block')
-    expect(label.style.transform).toBe('translate3d(120px, 80px, 0) translate(-50%, -50%) scale(1)')
+    expect(label.style.transform).toBe('translate(120px, 80px) translate(-50%, -50%)')
+    expect(label.style.willChange).toBe('')
     expect(label.style.fontSize).toBe('20px')
     expect(label.style.lineHeight).toBe('1.5')
     expect(label.style.fontFamily).toBe('Test Sans')
@@ -221,7 +222,7 @@ test('边用 renderedMidpoint 锚定，字号读取计算样式并随缩放变�
     overlay.sync()
 
     const label = findLabels()[0]!
-    expect(label.style.transform).toBe('translate3d(200px, 150px, 0) translate(-50%, -50%) scale(1)')
+    expect(label.style.transform).toBe('translate(200px, 150px) translate(-50%, -50%)')
     expect(label.style.fontSize).toBe('36px')
     expect(label.style.getPropertyValue('-webkit-text-stroke-width')).toBe('2px')
     expect(label.style.getPropertyValue('-webkit-text-stroke-color')).toBe('rgb(255, 255, 255)')
@@ -273,7 +274,7 @@ test('事件触发后刷新位置、缩放与样式，缩放停止后提交字�
     }
 
     const label = findLabels()[0]!
-    expect(label.style.transform).toBe('translate3d(10px, 20px, 0) translate(-50%, -50%) scale(1)')
+    expect(label.style.transform).toBe('translate(10px, 20px) translate(-50%, -50%)')
     expect(label.style.fontSize).toBe('14px')
 
     element.nodePosition.x = 300
@@ -286,14 +287,14 @@ test('事件触发后刷新位置、缩放与样式，缩放停止后提交字�
     fake.emit()
     await Promise.resolve()
 
-    expect(label.style.transform).toBe('translate3d(300px, 400px, 0) translate(-50%, -50%) scale(2)')
+    expect(label.style.transform).toBe('translate(300px, 400px) translate(-50%, -50%) scale(2)')
     expect(label.style.fontSize).toBe('18px')
     expect(label.style.color).toBe('rgb(9, 9, 9)')
     expect(label.style.opacity).toBe(String(0.9 * 0.5))
 
     await new Promise((resolve) => setTimeout(resolve, 160))
     expect(label.style.fontSize).toBe('36px')
-    expect(label.style.transform).toBe('translate3d(300px, 400px, 0) translate(-50%, -50%) scale(1)')
+    expect(label.style.transform).toBe('translate(300px, 400px) translate(-50%, -50%)')
     overlay.destroy()
 })
 
@@ -330,7 +331,7 @@ test('不可见元素隐藏 DOM，复出后恢复并刷新位置', () => {
     element.nodePosition.y = 60
     overlay.sync()
     expect(label.style.display).toBe('block')
-    expect(label.style.transform).toBe('translate3d(50px, 60px, 0) translate(-50%, -50%) scale(1)')
+    expect(label.style.transform).toBe('translate(50px, 60px) translate(-50%, -50%)')
     overlay.destroy()
 })
 
