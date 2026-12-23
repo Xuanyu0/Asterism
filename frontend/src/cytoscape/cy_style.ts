@@ -32,6 +32,7 @@ export function createCytoscapeStyle() {
                 'text-valign': 'center' as const,
                 'text-halign': 'center' as const,
                 // 节点在不透明时标签为 gray-800
+                // 一个有趣的发现：头部不动而仅转眼球时，同一灰色平视看起来比斜视更深
                 color: '#1e2939',
                 'text-opacity': CANVAS_NODE_TEXT_OPACITY,
                 'text-outline-color': '#f5f5f4',
