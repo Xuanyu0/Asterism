@@ -202,7 +202,7 @@ test('公式节点创建 fixed 根层与标签 DOM，写入 HTML、样式与锚�
     overlay.destroy()
 })
 
-test('边用 renderedMidpoint 锚定，字号读取计算样式并随缩放变化', () => {
+test('边用 renderedMidpoint 锚定，缩放由 transform 表达且字号不变', () => {
     const edge = createFakeElement({
         id: 'edge-1',
         kind: 'edge',
@@ -222,8 +222,8 @@ test('边用 renderedMidpoint 锚定，字号读取计算样式并随缩放变�
     overlay.sync()
 
     const label = findLabels()[0]!
-    expect(label.style.transform).toBe('translate(200px, 150px) translate(-50%, -50%)')
-    expect(label.style.fontSize).toBe('36px')
+    expect(label.style.transform).toBe('translate(200px, 150px) translate(-50%, -50%) scale(2)')
+    expect(label.style.fontSize).toBe('18px')
     expect(label.style.getPropertyValue('-webkit-text-stroke-width')).toBe('2px')
     expect(label.style.getPropertyValue('-webkit-text-stroke-color')).toBe('rgb(255, 255, 255)')
     overlay.destroy()
@@ -262,7 +262,7 @@ test('同一元素 ID 复用 DOM，html 变化时只写一次', () => {
     overlay.destroy()
 })
 
-test('事件触发后刷新位置、缩放与样式，缩放停止后提交字号', async () => {
+test('事件触发后刷新位置、缩放与样式，缩放结束不改字号', async () => {
     const element = createFakeElement({ id: 'node-1', kind: 'node', html: '<span>x</span>', x: 10, y: 20 })
     const fake = createFakeCy([element])
     const overlay = createLabelOverlay(fake.cy)
@@ -293,8 +293,8 @@ test('事件触发后刷新位置、缩放与样式，缩放停止后提交字�
     expect(label.style.opacity).toBe(String(0.9 * 0.5))
 
     await new Promise((resolve) => setTimeout(resolve, 160))
-    expect(label.style.fontSize).toBe('36px')
-    expect(label.style.transform).toBe('translate(300px, 400px) translate(-50%, -50%)')
+    expect(label.style.fontSize).toBe('18px')
+    expect(label.style.transform).toBe('translate(300px, 400px) translate(-50%, -50%) scale(2)')
     overlay.destroy()
 })
 
