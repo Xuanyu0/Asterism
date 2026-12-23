@@ -86,26 +86,54 @@
                         </div>
                     </div>
 
-                    <!-- 帮助：白底黑问号，指针悬停时临时列出快捷键 -->
+                    <!-- 帮助：白底黑问号，指针悬停时临时列出快捷键与 KaTeX 公式语法 -->
                     <!-- 浮层不接收指针事件，避免挡住画布的悬停与拖拽 -->
                     <div class="group relative self-start pt-1.5 pl-1">
                         <button
                             type="button"
                             class="flex size-5 items-center justify-center rounded-full bg-white text-xs font-bold text-stone-600 shadow-md outline-none"
-                            v-bind:aria-label="'快捷键帮助'"
+                            v-bind:aria-label="'快捷键与公式帮助'"
                         >
                             ?
                         </button>
 
                         <div
-                            class="pointer-events-none absolute top-full left-0 z-20 mt-2 grid w-max grid-cols-[auto_auto] gap-x-2 gap-y-1 rounded-md bg-white px-2 py-2 text-[10px] leading-none text-stone-600 opacity-0 shadow-md transition-opacity duration-120 group-focus-within:opacity-100 group-hover:opacity-100"
+                            class="pointer-events-none absolute top-full left-0 z-20 mt-2 grid w-max grid-cols-[auto_auto] items-baseline gap-x-3 gap-y-1.5 rounded-md bg-white px-2.5 py-2 text-[11px] leading-[1.4] text-stone-600 opacity-0 shadow-md transition-opacity duration-120 group-focus-within:opacity-100 group-hover:opacity-100"
                         >
+                            <div class="col-span-2 text-xs font-semibold tracking-wide text-stone-400">快捷键</div>
                             <kbd class="font-mono text-stone-700">Enter</kbd>
-                            <span>保存</span>
-                            <kbd class="font-mono text-stone-700">Esc / 右键</kbd>
-                            <span>取消</span>
+                            <span class="text-right">保存</span>
+                            <span>
+                                <kbd class="font-mono text-stone-700">Esc</kbd>
+                                <span class="mx-1.5 text-stone-400" aria-hidden="true">|</span>
+                                <kbd class="font-mono text-stone-700">右键</kbd>
+                            </span>
+                            <span class="text-right">取消</span>
                             <kbd class="font-mono text-stone-700">Ctrl+Enter</kbd>
-                            <span>换行</span>
+                            <span class="text-right">换行</span>
+
+                            <div class="col-span-2 my-0.5 border-t border-stone-200" aria-hidden="true"></div>
+
+                            <div
+                                class="col-span-2 flex items-baseline gap-1 text-xs font-semibold tracking-wide text-stone-400"
+                            >
+                                <!-- 内容来自本地 renderLabel 对固定 \KaTeX 宏的输出，无外部输入 -->
+                                <!-- eslint-disable-next-line vue/no-v-html -->
+                                <span class="katex-logo" v-html="katexLogoHtml" aria-hidden="true"></span>
+                                <span>公式</span>
+                            </div>
+                            <span>
+                                <kbd class="inline-block w-[7ch] font-mono text-stone-700">$...$</kbd>
+                                <span class="mx-1.5 text-stone-400" aria-hidden="true">|</span>
+                                <kbd class="font-mono text-stone-700">\(...\)</kbd>
+                            </span>
+                            <span class="text-right">行内公式</span>
+                            <span>
+                                <kbd class="inline-block w-[7ch] font-mono text-stone-700">$$...$$</kbd>
+                                <span class="mx-1.5 text-stone-400" aria-hidden="true">|</span>
+                                <kbd class="font-mono text-stone-700">\[...\]</kbd>
+                            </span>
+                            <span class="text-right">块级公式</span>
                         </div>
                     </div>
                 </div>
@@ -121,6 +149,8 @@
 
 import { computed, watch, ref, onBeforeUnmount, nextTick } from 'vue'
 
+import { renderLabel } from '@my-project/label-renderer'
+
 import { useToolMediator } from '@/feature-tools/mediator'
 import { useFloatingWindow } from '@/composables/useFloatingWindow'
 import { useRenderer } from '@/cytoscape/useRenderer'
@@ -128,6 +158,9 @@ import { isEventInModal } from '@/input/utils'
 
 import type { ComponentPublicInstance } from 'vue'
 import type { NodeData, EdgeData, KnowledgeNodeData } from '@my-project/graph-engine'
+
+/** KaTeX 官方字标（\KaTeX 宏）的 HTML，用于帮助面板的公式分区标题 */
+const katexLogoHtml = renderLabel('$\\KaTeX$').html
 
 const mediator = useToolMediator()
 const floatingWindow = useFloatingWindow()
@@ -606,6 +639,12 @@ function registerWindowRoot(el: Element | ComponentPublicInstance | null): void 
 /* 标签输入字体：中英文统一使用项目自带的思源黑体 */
 .label-input {
     font-family: 'Source Han Sans SC VF', 'Noto Sans SC', 'Microsoft YaHei', monospace;
+}
+
+/* KaTeX 官方字标：贴合帮助标题的字号与行高，避免默认 1.21em 撑高分区标题 */
+.katex-logo :deep(.katex) {
+    font-size: 1em;
+    line-height: 1;
 }
 
 /* 尊重系统"减少动态效果"设置：关掉过渡，不影响按键节奏 */
