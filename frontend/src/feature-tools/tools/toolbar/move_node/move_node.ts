@@ -5,7 +5,7 @@
  * 1. 两种子工具：`null`（待拾取）与 `picked`（已拾取）；`subTool()` 由 `isPicked` 派生。
  * 2. 待拾取时单击节点即拾取，节点跟随光标；已拾取时单击（任意命中）触发放置尝试。
  * 3. 跟手用的模型坐标直接读观测里的 `modelPosition`，不回读输入状态、不调渲染层换算。
- * 4. 放置碰撞时红色边框并弹 notification，保持已拾取；中间位置不写 GraphData，走 preview_move_node 整图 sync 预览。
+ * 4. 放置碰撞时红色边框并弹 notification，保持已拾取；中间位置不写 GraphData，走 preview_move_node 整图 sync 预览（性能：跟随的预览刷新按 rAF 帧合并，同一帧只应用最新指针位置）。
  * 5. 拾取当刻直接读事件携带的模型坐标，不依赖此前的移动事件；放置同样以按压坐标为准。
  * 6. 预览期间以独立 owner 声明图数据尺寸，退出预览时撤销，露出已提交图的尺寸声明。
  */
@@ -74,6 +74,15 @@ export function createMoveNodeTool(): MoveNodeToolAPI {
     /** 进行中的位移播放（拾取吸附或取消回弹）；null 表示无播放。 */
     let nodeMotion: MotionPlayback | null = null
 
+    /** 拾取期复用的工作图：首次拾取时克隆一次，后续跟随帧在其上滚动施加移动预览，避免每帧克隆整图。 */
+    let workingGraph: GraphData | null = null
+
+    /** 已调度但尚未执行的跟随预览帧句柄；性能：同帧内多次指针移动复用同一个帧调度。 */
+    let followFrameHandle: number | null = null
+
+    /** 待执行帧使用的最近一次指针模型坐标；合帧期间只保留最新值。 */
+    let pendingFollowPosition: NodePosition | null = null
+
     // ── 响应式状态 ──
     const isActive = ref(false)
     const isPicked = ref(false)
@@ -99,6 +108,8 @@ export function createMoveNodeTool(): MoveNodeToolAPI {
 
     function activate(): void {
         stopNodeMotion()
+        cancelPendingFollowPreview()
+        workingGraph = null
         isActive.value = true
         isPicked.value = false
         pickedNodeId = null
@@ -111,8 +122,10 @@ export function createMoveNodeTool(): MoveNodeToolAPI {
             cancelPick()
         }
 
-        // 工具已停用：丢弃未完成的回弹补间，直接收敛到真实图
+        // 工具已停用：丢弃未完成的回弹补间与待执行跟随帧，直接收敛到真实图
         stopNodeMotion()
+        cancelPendingFollowPreview()
+        workingGraph = null
         clearGraphSizeTransition(SIZE_OWNER)
         revokeVisuals()
         if (graphStore.graphView) {
@@ -135,6 +148,7 @@ export function createMoveNodeTool(): MoveNodeToolAPI {
         pickNode(hit.id, data.pointer.modelPosition)
     }
 
+    /** 已拾取时记录最新指针位置并按帧合并刷新预览；未拾取时为空操作。 */
     function followPicked(data: EventRuntimeData): void {
         if (pickedNodeId === null) return
 
@@ -144,7 +158,7 @@ export function createMoveNodeTool(): MoveNodeToolAPI {
             return
         }
 
-        applyPreviewMove(data.pointer.modelPosition)
+        scheduleFollowPreview(data.pointer.modelPosition)
     }
 
     /** 在本按压坐标尝试放置节点。 */
@@ -153,12 +167,14 @@ export function createMoveNodeTool(): MoveNodeToolAPI {
             return
         }
 
-        // 落点只认本次按压坐标：先停掉进行中的拾取 / 回弹滑行，避免补间帧改写预览
+        // 落点只认本次按压坐标：先停掉进行中的拾取 / 回弹滑行与待执行跟随帧，避免补间/旧帧改写预览
         stopNodeMotion()
+        cancelPendingFollowPreview()
         const desiredPosition = { x: data.pointer.modelPosition.x, y: data.pointer.modelPosition.y }
 
         // 预览、碰撞校验与提交统一用按压坐标
         const preview = previewMoveNode(graphStore.graphView, pickedNodeId, desiredPosition)
+        workingGraph = preview.previewGraph
         showPreviewGraph(preview.previewGraph)
         declareMoveVisuals(pickedNodeId, preview.collides)
 
@@ -183,6 +199,8 @@ export function createMoveNodeTool(): MoveNodeToolAPI {
 
         if (validation.valid) {
             stopNodeMotion()
+            cancelPendingFollowPreview()
+            workingGraph = null
             clearMoveVisuals(pickedNodeId)
 
             pickedNodeId = null
@@ -213,10 +231,40 @@ export function createMoveNodeTool(): MoveNodeToolAPI {
     function applyPreviewMove(pos: NodePosition): void {
         if (!graphStore.graphView || pickedNodeId === null) return
 
-        const { previewGraph, collides } = previewMoveNode(graphStore.graphView, pickedNodeId, pos)
+        // 性能：复用拾取期工作图增量步进，避免跟随帧逐帧克隆整图并从头结算
+        const { previewGraph, collides } =
+            workingGraph === null
+                ? previewMoveNode(graphStore.graphView, pickedNodeId, pos)
+                : previewMoveNodeStep(workingGraph, pickedNodeId, pos)
+        workingGraph = previewGraph
 
         showPreviewGraph(previewGraph)
         declareMoveVisuals(pickedNodeId, collides)
+    }
+
+    /** 取消尚未执行的跟随预览帧与待应用位置。 */
+    function cancelPendingFollowPreview(): void {
+        if (followFrameHandle !== null) {
+            cancelAnimationFrame(followFrameHandle)
+            followFrameHandle = null
+        }
+        pendingFollowPosition = null
+    }
+
+    /** 调度一帧跟随预览：性能上把同帧的多次指针移动合并为一次预览与同步。 */
+    function scheduleFollowPreview(position: NodePosition): void {
+        pendingFollowPosition = position
+        if (followFrameHandle !== null) return
+        followFrameHandle = requestAnimationFrame(flushFollowPreview)
+    }
+
+    /** 跟随预览帧回调：只应用最近一次指针位置，避免同帧重复计算与渲染。 */
+    function flushFollowPreview(): void {
+        followFrameHandle = null
+        const position = pendingFollowPosition
+        pendingFollowPosition = null
+        if (position === null || pickedNodeId === null) return
+        applyPreviewMove(position)
     }
 
     /** 先声明预览图尺寸再同步投影，保证边宽随预览位置实时更新。 */
@@ -238,6 +286,8 @@ export function createMoveNodeTool(): MoveNodeToolAPI {
         if (pickedNodeId === null) return
 
         stopNodeMotion()
+        cancelPendingFollowPreview()
+        workingGraph = null
 
         const graph = graphStore.graphView
         const nodeId = pickedNodeId
@@ -318,13 +368,15 @@ export function createMoveNodeTool(): MoveNodeToolAPI {
         // 拾取反馈立即生效：不等到补间首帧
         declareMoveVisuals(nodeId, false)
 
-        let workingGraph = structuredClone(graph)
+        workingGraph = structuredClone(graph)
 
         nodeMotion = playNodeMotion(from, to, {
             durationMs: NODE_GLIDE_DURATION_MS,
             easing: 'ease-out',
             onFrame: (position) => {
-                const { previewGraph, collides } = previewMoveNodeStep(workingGraph, nodeId, position)
+                const current = workingGraph
+                if (current === null) return
+                const { previewGraph, collides } = previewMoveNodeStep(current, nodeId, position)
                 workingGraph = previewGraph
                 showPreviewGraph(previewGraph)
                 declareMoveVisuals(nodeId, collides)
@@ -354,14 +406,14 @@ export function createMoveNodeTool(): MoveNodeToolAPI {
             return
         }
 
-        let workingGraph = structuredClone(graph)
+        let returnGraph = structuredClone(graph)
 
         nodeMotion = playNodeMotion(from, to, {
             durationMs: NODE_GLIDE_DURATION_MS,
             easing: 'ease-out',
             onFrame: (position) => {
-                const { previewGraph } = previewMoveNodeStep(workingGraph, nodeId, position)
-                workingGraph = previewGraph
+                const { previewGraph } = previewMoveNodeStep(returnGraph, nodeId, position)
+                returnGraph = previewGraph
                 showPreviewGraph(previewGraph)
             },
             onDone: () => {

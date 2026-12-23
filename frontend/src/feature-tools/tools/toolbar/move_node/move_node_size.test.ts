@@ -95,6 +95,8 @@ function pickNode(handler: ReturnType<typeof createMoveNodeTool>, nodeId: string
 
 function move(handler: ReturnType<typeof createMoveNodeTool>, position: Point): void {
     handler.followPicked(observe({ kind: 'unknown' }, position))
+    // 跟随预览按 rAF 帧合并：测试里按“下一帧”刷新
+    raf.flush(0)
 }
 
 async function place(handler: ReturnType<typeof createMoveNodeTool>, position: Point): Promise<void> {

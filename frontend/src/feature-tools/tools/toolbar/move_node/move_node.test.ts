@@ -158,8 +158,10 @@ function clickAny(handler: ReturnType<typeof createMoveNodeTool>, position: Poin
     return fire(handler, 'click', { hit: { kind: 'unknown' }, position })
 }
 
-function move(handler: ReturnType<typeof createMoveNodeTool>, position: Point): void | Promise<void> {
-    return fire(handler, 'move', { hit: { kind: 'unknown' }, position })
+function move(handler: ReturnType<typeof createMoveNodeTool>, position: Point): void {
+    fire(handler, 'move', { hit: { kind: 'unknown' }, position })
+    // 跟随预览按 rAF 帧合并：测试里按“下一帧”刷新，与浏览器行为一致
+    raf.flush(0)
 }
 
 function resetNodePositionsToGolden(): void {
@@ -298,6 +300,24 @@ describe('idle → picked 状态转换', () => {
         const moved = lastGraph.nodes.find((node: { id: string }) => node.id === 'node-g1')!
         expect(moved.position).toEqual({ x: 600, y: 350 })
         expect(mockDeclarePickedStyle).toHaveBeenCalledWith('move', ['node-g1'], 'node')
+    })
+
+    test('同一帧内多次移动合并为一次预览刷新，以最后位置为准', async () => {
+        const renderer = useRenderer()
+        await clickNode(handler, 'node-g1')
+        runGlide()
+        vi.mocked(renderer.syncFromGraphData).mockClear()
+
+        fire(handler, 'move', { hit: { kind: 'unknown' }, position: { x: 500, y: 300 } })
+        fire(handler, 'move', { hit: { kind: 'unknown' }, position: { x: 600, y: 350 } })
+        expect(renderer.syncFromGraphData).not.toHaveBeenCalled()
+
+        raf.flush(0)
+
+        expect(renderer.syncFromGraphData).toHaveBeenCalledTimes(1)
+        const lastGraph = vi.mocked(renderer.syncFromGraphData).mock.calls[0]![0]
+        const moved = lastGraph.nodes.find((node: { id: string }) => node.id === 'node-g1')!
+        expect(moved.position).toEqual({ x: 600, y: 350 })
     })
 
     test('移动到碰撞位置 → 警示声明含该节点', async () => {
