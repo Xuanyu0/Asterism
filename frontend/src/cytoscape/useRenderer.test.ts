@@ -214,6 +214,8 @@ const harness = vi.hoisted(() => {
         return element
     }
 
+    const eventHandlers = new Map<string, Set<() => void>>()
+
     const fakeCy = {
         elements: vi.fn(() => ({
             forEach: (callback: (element: FakeElement) => void) => {
@@ -274,8 +276,29 @@ const harness = vi.hoisted(() => {
         style: vi.fn(() => ({ properties: PROPERTIES })),
         pan: vi.fn(() => ({ x: 40, y: 20 })),
         zoom: vi.fn(() => 2),
-        on: vi.fn(),
-        off: vi.fn(),
+        on: vi.fn((events: string, handler: () => void) => {
+            const listeners = eventHandlers.get(events) ?? new Set<() => void>()
+            listeners.add(handler)
+            eventHandlers.set(events, listeners)
+        }),
+        off: vi.fn((events: string, handler?: () => void) => {
+            const listeners = eventHandlers.get(events)
+            if (!listeners) return
+            if (handler) {
+                listeners.delete(handler)
+            } else {
+                listeners.clear()
+            }
+            if (listeners.size === 0) eventHandlers.delete(events)
+        }),
+        emit(event: string) {
+            const matched: Array<() => void> = []
+            for (const [events, listeners] of eventHandlers) {
+                if (!events.split(' ').includes(event)) continue
+                matched.push(...listeners)
+            }
+            for (const listener of matched) listener()
+        },
         cyCanvas: vi.fn(() => ({
             getCanvas: () => ({ style: {} as Record<string, string>, getContext: () => null }),
             resetTransform: vi.fn(),
@@ -292,6 +315,7 @@ const harness = vi.hoisted(() => {
         animationCalls.length = 0
         elements.clear()
         elementData.clear()
+        eventHandlers.clear()
         for (const id of DEFAULT_IDS) {
             createElement(id)
         }
@@ -863,6 +887,7 @@ describe('公式标签浮层生命周期', () => {
         graph.nodes[0]!.label = '公式 $E=mc^2$'
 
         renderer.syncFromGraphData(graph)
+        harness.fakeCy.emit('render')
 
         const root = document.body.querySelector<HTMLDivElement>('div')
         expect(root).not.toBeNull()
@@ -878,11 +903,13 @@ describe('公式标签浮层生命周期', () => {
         const graph = buildGraph(['node-1'])
         graph.nodes[0]!.label = '公式 $E=mc^2$'
         renderer.syncFromGraphData(graph)
+        harness.fakeCy.emit('render')
         expect(harness.readData('node-1', 'labelHtml')).toContain('katex')
         expect(document.body.children).toHaveLength(1)
 
         graph.nodes[0]!.label = '普通标签'
         renderer.syncFromGraphData(graph)
+        harness.fakeCy.emit('render')
 
         expect(harness.readData('node-1', 'label')).toBe('普通标签')
         expect(harness.readData('node-1', 'labelHtml')).toBe('')

@@ -58,8 +58,9 @@
 - `utils/mapper-utils/cy_element_mapper.ts` 经 `@my-project/label-renderer` 把含公式的标签映射为 `data.labelHtml`，同时把原生 `label` 置空；普通标签仍走 Cytoscape 原生 label。
 - `label_overlay.ts` 只消费 `data.labelHtml`，以 fixed DOM + 渲染坐标叠加；依赖画布容器与视口等大且同原点（见 `frontend/src/AGENTS.md`）。
 - 映射必须始终输出 `labelHtml`（普通标签为空串）以覆盖旧值；其更新只经 `syncFromGraphData`，不要在别处直接写 `labelHtml`。
-- 浮层只由 `useRenderer` 挂载 / 销毁；视口、位置与样式事件合并到微任务刷新，元素增删与 HTML 更新走 `sync`。
-- 缩放期间只改位置与 `transform: scale(...)`，视口稳定后再提交 `font-size`；不要每帧改字号或强制同步布局。
+- 浮层只由 `useRenderer` 挂载 / 销毁；视口、位置与样式事件只置脏标记，`sync` 只标待同步；所有标签 DOM 更新在 Cytoscape `render` 事件后执行，与画布使用同一帧的 zoom 与位置。
+- `render` 回调必须捕获并隔离自身异常，不得传播回 Cytoscape 渲染循环；回调内不得调用 Cytoscape 写 API。
+- 字号固定为模型字号，缩放全程由 `transform: scale(cy.zoom())` 表达；不要按 zoom 改字号或强制同步布局。
 
 ## 对上级规则的覆盖
 

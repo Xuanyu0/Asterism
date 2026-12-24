@@ -1,9 +1,14 @@
+// ==================== 本文件完全交给AI维护 ====================
+// 如果你是AGENT，请确保这个文件的复杂度与外部核心代码的严格隔离。
+// 如果复杂度在某次改动进一步泄露，请及时告知用户。
+
 /**
  * 公式标签浮层：把带公式的节点与边标签按渲染坐标绘制成 DOM。
  *
  * @remarks
  * 只消费 mapper 写入的 data.labelHtml，不读不写 GraphData，也不直接使用原始标签文本。
- * 根元素惰性挂在 document.body 下，pointer-events 为 none；平移、缩放、尺寸与样式变化时随 Cytoscape 事件刷新。
+ * 根元素惰性挂在 document.body 下，pointer-events 为 none；视口、位置与样式事件只置脏标记，
+ * 标签 DOM 统一在 Cytoscape render 事件后与画布同帧刷新。
  * 字号固定为模型字号，缩放全程由 transform: scale 跟随视口，不触发重排，避免缩放结束时的垂直跳变。
  * 依赖画布容器与视口等大且同原点（见 frontend/src/AGENTS.md）。
  */
@@ -14,7 +19,7 @@ type CyLabelElement = NodeSingular | EdgeSingular
 
 /** 公式标签浮层句柄。 */
 export interface LabelOverlay {
-    /** 按当前 Cytoscape 元素同步标签 DOM：仅 data.labelHtml 非空的元素拥有标签。 */
+    /** 标记标签列表待同步（仅 data.labelHtml 非空的元素拥有标签）；实际 DOM 更新在下一帧 Cytoscape render 后与画布同帧完成。 */
     sync(): void
     /** 解绑事件并移除根 DOM 与全部子标签；重复调用安全。 */
     destroy(): void
@@ -39,10 +44,12 @@ interface LabelBaseStyles {
     textStrokeColor: string
 }
 
-type RefreshMode = 'viewport' | 'full'
-
 /**
  * 创建公式标签浮层。
+ *
+ * @remarks
+ * 事件只置脏标记；标签 DOM 只在 Cytoscape render 事件回调内更新，与画布同一帧、同一 zoom 快照。
+ * 刷新异常在本模块内捕获并上报，不得向 Cytoscape 渲染循环传播；回调内不得调用 Cytoscape 写 API。
  *
  * @param cy - 已创建的 Cytoscape 实例
  * @returns 同步与销毁句柄
@@ -51,59 +58,71 @@ export function createLabelOverlay(cy: Core): LabelOverlay {
     let root: HTMLDivElement | null = null
     const entries = new Map<string, LabelEntry>()
     let destroyed = false
-    let refreshScheduled = false
-    let pendingRefresh: RefreshMode | null = null
+    let entriesDirty = false
+    let styleDirty = false
+    let viewportDirty = false
 
     cy.on(VIEWPORT_EVENTS, handleViewportChange)
     cy.on(STYLE_EVENTS, handleStyleChange)
+    cy.on(RENDER_EVENT, handleRender)
 
     function handleViewportChange(): void {
-        scheduleRefresh('viewport')
+        viewportDirty = true
     }
 
     function handleStyleChange(): void {
-        scheduleRefresh('full')
+        styleDirty = true
     }
 
-    function scheduleRefresh(mode: RefreshMode): void {
+    /** render 事件回调：与画布同一帧刷新标签 DOM；异常不得向 Cytoscape 渲染循环传播。 */
+    function handleRender(): void {
         if (destroyed) return
-        if (mode === 'full' || pendingRefresh === null) {
-            pendingRefresh = mode
-        }
-        if (refreshScheduled) return
+        if (!entriesDirty && !styleDirty && !viewportDirty) return
 
-        refreshScheduled = true
-        queueMicrotask(() => {
-            if (!refreshScheduled) return
-            refreshScheduled = false
-            if (destroyed) return
+        const flushEntries = entriesDirty
+        const flushStyles = styleDirty
+        const flushViewport = viewportDirty
+        entriesDirty = false
+        styleDirty = false
+        viewportDirty = false
 
-            const current = pendingRefresh
-            pendingRefresh = null
-            if (current === 'full') {
+        try {
+            if (flushEntries) {
+                syncEntries()
+            } else if (flushStyles) {
                 refreshAllEntries()
-            } else if (current === 'viewport') {
+            } else if (flushViewport) {
                 refreshViewportEntries()
             }
-        })
+        } catch (error) {
+            reportFlushFailure(error)
+        }
     }
 
     function sync(): void {
         if (destroyed) return
-        refreshScheduled = false
-        pendingRefresh = null
+        entriesDirty = true
+    }
 
+    /** render 时扫描当前图元素：创建 / 更新 / 移除标签条目并全量刷新。 */
+    function syncEntries(): void {
         const liveIds = new Set<string>()
 
         cy.elements().forEach((ele) => {
-            const html = readLabelHtml(ele)
-            if (html === null) return
+            let id: string | null = null
+            try {
+                const html = readLabelHtml(ele)
+                if (html === null) return
 
-            const id = ele.id()
-            liveIds.add(id)
-            const entry = getOrCreateEntry(id)
-            applyHtml(entry, html)
-            refreshFullEntry(entry, ele)
+                id = ele.id()
+                liveIds.add(id)
+                const entry = getOrCreateEntry(id)
+                applyHtml(entry, html)
+                refreshFullEntry(entry, ele)
+            } catch (error) {
+                if (id !== null) liveIds.add(id)
+                reportFlushFailure(error)
+            }
         })
 
         for (const [id, entry] of entries) {
@@ -118,22 +137,30 @@ export function createLabelOverlay(cy: Core): LabelOverlay {
         }
     }
 
-    /** 视口、位置与样式事件合并到一次微任务，只刷新已有公式标签。 */
+    /** render 时刷新已有公式标签的位置与变换，跳过隐藏条目。 */
     function refreshViewportEntries(): void {
         for (const [id, entry] of entries) {
             if (entry.hidden) continue
-            const ele = cy.getElementById(id)
-            if (!ele || ele.length === 0) continue
-            refreshViewportEntry(entry, ele as CyLabelElement)
+            try {
+                const ele = cy.getElementById(id)
+                if (!ele || ele.length === 0) continue
+                refreshViewportEntry(entry, ele as CyLabelElement)
+            } catch (error) {
+                reportFlushFailure(error)
+            }
         }
     }
 
-    /** 样式变化时刷新透明度、颜色等非缩放样式，并保持当前变换比例。 */
+    /** render 时刷新透明度、颜色等非缩放样式与位置。 */
     function refreshAllEntries(): void {
         for (const [id, entry] of entries) {
-            const ele = cy.getElementById(id)
-            if (!ele || ele.length === 0) continue
-            refreshFullEntry(entry, ele as CyLabelElement)
+            try {
+                const ele = cy.getElementById(id)
+                if (!ele || ele.length === 0) continue
+                refreshFullEntry(entry, ele as CyLabelElement)
+            } catch (error) {
+                reportFlushFailure(error)
+            }
         }
     }
 
@@ -198,10 +225,12 @@ export function createLabelOverlay(cy: Core): LabelOverlay {
     function destroy(): void {
         if (destroyed) return
         destroyed = true
-        refreshScheduled = false
-        pendingRefresh = null
+        entriesDirty = false
+        styleDirty = false
+        viewportDirty = false
         cy.off(VIEWPORT_EVENTS, handleViewportChange)
         cy.off(STYLE_EVENTS, handleStyleChange)
+        cy.off(RENDER_EVENT, handleRender)
 
         for (const entry of entries.values()) {
             entry.element.remove()
@@ -338,7 +367,13 @@ function createLabelElement(): HTMLDivElement {
 
 const VIEWPORT_EVENTS = 'pan zoom resize position'
 const STYLE_EVENTS = 'style'
+const RENDER_EVENT = 'render'
 const OVERLAY_Z_INDEX = '10'
 const DEFAULT_FONT_SIZE_PX = 16
 const DEFAULT_LINE_HEIGHT = '1.5'
 const NODE_FORMULA_OUTLINE_WIDTH = 1
+
+/** 隔离 render 刷新异常：只上报开发者通道，不能向 Cytoscape 渲染循环传播。 */
+function reportFlushFailure(error: unknown): void {
+    console.error('[label_overlay] 标签 DOM 刷新异常（已隔离，不影响 Cytoscape 渲染循环）：', error)
+}
