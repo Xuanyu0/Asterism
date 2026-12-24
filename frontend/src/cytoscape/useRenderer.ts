@@ -42,6 +42,9 @@ type RendererContainer = HTMLElement | Ref<HTMLElement | null> | null
 /** 最近一次绑定的容器来源；每次 useRenderer(ref) 或 mount(container) 重绑。 */
 let boundContainer: RendererContainer | undefined
 
+/** 格点分批填充的每批圆点数（性能：限制单条 canvas 路径规模）。 */
+const DOT_GRID_BATCH_SIZE = 1024
+
 /** 某 owner 最近一次的完整样式声明，以及它在声明序列中的次序。 */
 interface StyleDeclaration {
     order: number
@@ -289,6 +292,9 @@ export function useRenderer(containerRef?: Ref<HTMLElement | null>): RendererAPI
     /** cyCanvas 格点背景层。destroy() 时置 null。 */
     let gridBackgroundLayer: ReturnType<Core['cyCanvas']> | null = null
 
+    /** 格点层是否需要在本帧重画：性能：同一帧的 zoom+pan 等多次事件只画一次。 */
+    let gridDirty = false
+
     /** 公式标签浮层。destroy() 时置 null。 */
     let labelOverlay: LabelOverlay | null = null
 
@@ -355,7 +361,9 @@ export function useRenderer(containerRef?: Ref<HTMLElement | null>): RendererAPI
         // zIndex 0 使其垫在 Cytoscape 主画布之下，格点从主画布透明像素中透出，不遮节点/边。
         gridBackgroundLayer = cy.cyCanvas({ zIndex: 0 })
         gridBackgroundLayer.getCanvas().style.pointerEvents = 'none' // 鼠标穿透到主画布，否则平移/点击会被本层挡住
-        cy.on('pan zoom cyCanvas.resize', drawDotGrid) // 性能：只在视口或画布尺寸变化时重画，避免每次 render 全量清屏与逐点绘制
+        cy.on('pan zoom resize cyCanvas.resize', markDotGridDirty) // 性能：事件只置脏，同帧统一重画一次
+        cy.on('render', flushDotGrid)
+        gridDirty = false
         drawDotGrid() // 首次调用时，主动绘制一次格点背景
     }
 
@@ -366,9 +374,11 @@ export function useRenderer(containerRef?: Ref<HTMLElement | null>): RendererAPI
         }
 
         if (gridBackgroundLayer && cy) {
-            cy.off('pan zoom cyCanvas.resize', drawDotGrid) // 先于 cy.destroy() 解绑：off 依赖存活的 cy
+            cy.off('pan zoom resize cyCanvas.resize', markDotGridDirty) // 先于 cy.destroy() 解绑：off 依赖存活的 cy
+            cy.off('render', flushDotGrid)
             gridBackgroundLayer = null
         }
+        gridDirty = false
 
         if (cy) {
             cy.destroy()
@@ -1109,11 +1119,30 @@ export function useRenderer(containerRef?: Ref<HTMLElement | null>): RendererAPI
 
     // ── 私有辅助：格点背景 ──
 
+    /** 置格点重画标记；同一帧的多个视口事件在 render 回调合并为一次重画。 */
+    function markDotGridDirty(): void {
+        gridDirty = true
+    }
+
+    /** render 事件回调：按 dirty 重画格点，异常隔离不向渲染循环传播。 */
+    function flushDotGrid(): void {
+        if (!gridDirty || !gridBackgroundLayer || !cy) {
+            return
+        }
+        gridDirty = false
+        try {
+            drawDotGrid()
+        } catch (error) {
+            console.error('[useRenderer] 格点背景刷新异常（已隔离）：', error)
+        }
+    }
+
     /**
      * 在 canvas overlay 上绘制离散格点背景。
      *
      * @remarks
      * 格点间距取 DEFAULT_LAYOUT_PARAMETERS.unitDistance。
+     * 性能：同一批圆点共用一条路径后统一填充，避免逐点 beginPath/fill 的调用开销。
      */
     function drawDotGrid(): void {
         if (!gridBackgroundLayer || !cy) {
@@ -1143,12 +1172,23 @@ export function useRenderer(containerRef?: Ref<HTMLElement | null>): RendererAPI
         const endX = Math.ceil(extent.x2 / unitDistance) * unitDistance
         const endY = Math.ceil(extent.y2 / unitDistance) * unitDistance
         ctx.fillStyle = 'rgba(100, 116, 139, 0.22)'
+
+        let pendingDots = 0
+        ctx.beginPath()
         for (let x = startX; x <= endX; x += unitDistance) {
             for (let y = startY; y <= endY; y += unitDistance) {
-                ctx.beginPath()
+                ctx.moveTo(x + dotRadius, y)
                 ctx.arc(x, y, dotRadius, 0, 2 * Math.PI)
-                ctx.fill()
+                pendingDots++
+                if (pendingDots >= DOT_GRID_BATCH_SIZE) {
+                    ctx.fill()
+                    ctx.beginPath()
+                    pendingDots = 0
+                }
             }
+        }
+        if (pendingDots > 0) {
+            ctx.fill()
         }
     }
 
